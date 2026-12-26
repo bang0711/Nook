@@ -2,6 +2,38 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.0.0
+
+### New
+- **Site permissions**: click the lock in the address bar (or right-click a tab › Site permissions) to allow or block a site's location, camera, microphone, notifications, clipboard and sound, or reset them all. Changes apply right away.
+- **Mute tab** and **Mute site** in a tab's right-click menu. A muted site stays muted after a restart.
+- **Horizontal tabs**: keep your tabs in a row at the top of the window instead of the sidebar. Switch in Settings › Appearance › Tab layout, or from a tab's right-click menu.
+- **Bookmark folders in a tree**, like Chrome's, on the Bookmarks page (Ctrl+Shift+O): folders inside folders, drag bookmarks and folders where you want them, make, rename, sort and delete them, edit a bookmark's address, and undo your last change. Folders stay when they're empty.
+- **Bookmarks bar**, like Chrome's, under the address bar: your bookmarks and folders one click away. Drag to arrange them, right-click to edit, delete or undo. Show it always, only on new tabs, or never in Settings › Appearance › Bookmarks bar, or press Ctrl+Shift+B.
+- **Bookmarks show their site's icon**, kept with the bookmark: importing bookmarks brings their icons along, and the rest get theirs the first time you visit the site.
+- **Bookmarks panel**: a button at the right of the toolbar opens all your bookmarks as a folder tree with a search box.
+- **A speaker on tabs that play sound**. It stays for 3 seconds after the last sound, so you can see which tab a notification came from. Click it to mute or unmute the tab.
+
+### Privacy
+- macOS: websites now have to ask before using your camera or microphone. Before, every site was allowed once Nook itself was.
+
+### Improved
+- Menus, tab search, address suggestions and tab hover cards are real frosted glass: the page behind them shows through, blurred, and the tint adapts so text stays readable.
+- The bookmark button moved to the left of the address bar, as in Brave, with a bookmark icon instead of a star.
+- **The active tab's highlight slides** to the tab you switch to, and in the sidebar its accent line is now on the left. Turn the sliding off in Settings › Appearance › Tabs.
+- **Glass sidebar**: the sidebar takes on the blurred colours of the page you're on, and is see-through when it slides out over the page. Turn it off in Settings › Appearance › Glass sidebar. (Windows and Linux)
+- macOS: Settings › Appearance has the Tab layout choice too.
+- The sidebar button is highlighted while the sidebar is expanded.
+- Linux: Nook remembers your answer when a site asks for a permission, instead of asking every time.
+- A tab's right-click menu opens right next to the tab, instead of leaving a gap.
+
+### Fixed
+- Windows' list of installed apps shows Nook's current version after an update, not the one you first installed.
+- YouTube, and other sites with the same strict security rules, have rounded page corners like the rest, and Find in page (Ctrl+F) counts and scrolls to matches there.
+- Windows: a page's corners are round from the start, instead of square until it has loaded.
+- Hovering a tab shows its picture again after you switch tabs with the keyboard, tab search or several clicks in a row. Before, many tabs were left without one.
+- A new tab left before it finished loading no longer shows a loading spinner forever.
+
 ## 0.1.2
 
 ### Fixed

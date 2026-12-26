@@ -8,6 +8,8 @@ pub(crate) enum Msg {
     Title(u32, String),
     /// A picture of a tab for its preview (platform::snapshot), as a data: URL.
     Thumb(u32, String),
+    /// A tab has been on screen for a moment (Win::picture_soon): take its picture if it still is.
+    Picture(u32),
     /// A tab started (true) or finished (false) loading.
     Load(u32, bool),
     /// Shields blocked more requests on a tab's page (Windows), for its button's count.
@@ -37,6 +39,15 @@ pub(crate) enum Msg {
     /// Another `nook` was started: open its links here (or a new window if it had none).
     #[cfg(unix)]
     Links(Vec<String>),
+    /// A tab started (true) or stopped playing sound (site.rs), and went quiet a moment ago (its Tab::sounds then).
+    #[cfg(not(target_os = "macos"))]
+    Sound(u32, bool),
+    Quiet(u32, u32),
+    /// Windows: what the engine lets a tab's site do, for its card (site.rs).
+    #[cfg(target_os = "windows")]
+    Site(u32, std::collections::BTreeMap<String, bool>),
+    /// A picture of the page for the glass of the menu over it: the window, the menu's number, a data: URL.
+    Frost(WindowId, String, String),
     /// Linux: a page asks for the camera, microphone, location... (tab, request, what).
     #[cfg(target_os = "linux")]
     Permission(u32, u32, &'static str),
@@ -55,6 +66,8 @@ pub(crate) struct App {
     pub(crate) pw_offer: Option<String>,
     /// The sites open in normal tabs, with the hosts seen on each, for "Forget me when I close this site".
     pub(crate) open_sites: Vec<(String, Vec<String>)>,
+    /// The bookmarks before the last change made on nook://bookmarks, for its Undo; None once anything else changes them.
+    pub(crate) bookmarks_before: Option<Vec<Value>>,
 }
 
 pub(crate) struct Sent {
@@ -106,19 +119,23 @@ impl App {
     }
 
     pub(crate) fn run(&mut self, w: usize, cmd: &str, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
+        if self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? {
+            return Ok(());
+        }
         match cmd {
-            // Ctrl+D has no position: the star's click sends one, the right end of the star for the card to hang from.
+            // Ctrl+D has no position: the bookmark button's click sends one, its left end, for the card to hang from.
             "bookmark" if arg.is_empty() => return self.wins[w].bar.evaluate_script("$('star').click()"),
-            // The star: bookmarks the tab, then shows the card to rename, file or remove it (just the card when
+            // The bookmark button: bookmarks the tab, then shows the card to rename, file or remove it (just the card when
             // it's bookmarked already).
             "bookmark" => {
                 let win = &self.wins[w];
                 let Some(tab) = win.tabs.get(win.active).filter(|t| store::origin(&t.url()).is_some()) else { return Ok(()) };
-                let url = tab.url();
+                let (url, icon) = (tab.url(), tab.icon.clone());
                 let added = !self.s.bookmarks.iter().any(|b| b["url"] == url.as_str());
                 if added {
-                    store::toggle_bookmark(&mut self.s.bookmarks, &url, &tab.title, store::now_secs());
-                    self.bookmarks_changed()?;
+                    bookmarks::toggle(&mut self.s.bookmarks, &url, &tab.title, store::now_secs());
+                    bookmarks::set_icon(&mut self.s.bookmarks, &url, &icon, false);
+                    self.bookmarks_changed(None)?;
                 }
                 return self.wins[w].bookmark_card(&self.s, added, arg.parse().unwrap_or(0));
             }
@@ -136,6 +153,13 @@ impl App {
                 }
                 return Ok(());
             }
+            // From a tab's menu: the other of the two (Settings › Appearance › Tab layout).
+            "tab-layout" => {
+                let other = store::TAB_LAYOUTS.iter().find(|l| **l != self.s.settings.tab_layout).unwrap_or(&store::TAB_LAYOUTS[0]);
+                self.s.settings.tab_layout = other.to_string();
+                self.s.save_settings();
+                return self.wins.iter_mut().try_for_each(|w| w.set_tab_layout(&self.s));
+            }
             "shields-settings" => {
                 self.wins[w].hide_overlay()?;
                 let url = format!("{}#shields", page("settings"));
@@ -149,7 +173,7 @@ impl App {
                 let (title, folder) = (clean(&edit["title"]), clean(&edit["folder"]));
                 b["title"] = if title.is_empty() { b["title"].clone() } else { title.into() };
                 b["folder"] = folder.into();
-                return self.bookmarks_changed();
+                return self.bookmarks_changed(None);
             }
             // The "Save password?" card. The site is the one Nook offered it for, not anything the card sends.
             "pw-save" => {
@@ -183,7 +207,7 @@ impl App {
             "bookmark-remove" => {
                 self.s.bookmarks.retain(|b| b["url"] != arg);
                 self.wins[w].close_menu()?;
-                return self.bookmarks_changed();
+                return self.bookmarks_changed(None);
             }
             _ => {}
         }
@@ -238,12 +262,21 @@ impl App {
         self.wins[w].bar.evaluate_script(&format!("checkUpdate({})", json!(update::LATEST)))
     }
 
-    /// Saves bookmarks.json and redraws the stars.
-    fn bookmarks_changed(&self) -> wry::Result<()> {
+    /// Saves bookmarks.json, redraws the bookmark buttons and updates any open nook://bookmarks tabs. `before`: the
+    /// bookmarks its Undo brings back.
+    fn bookmarks_changed(&mut self, before: Option<Vec<Value>>) -> wry::Result<()> {
+        bookmarks::tidy(&mut self.s.bookmarks);
+        self.bookmarks_before = before;
+        self.save_bookmarks()?;
+        self.render_all()
+    }
+
+    fn save_bookmarks(&self) -> wry::Result<()> {
         if let Some(path) = store::file("bookmarks.json") {
             store::write(&path, &Value::Array(self.s.bookmarks.clone()));
         }
-        self.render_all()
+        self.wins.iter().try_for_each(|w| w.show_bookmarks(&self.s))?;
+        self.tell_pages("bookmarks", &format!("window.__nookBookmarks?.({}, {})", Value::Array(self.s.bookmarks.clone()), self.bookmarks_before.is_some()))
     }
 
     /// Runs `script` in every open tab showing Nook's page `name`.
@@ -291,8 +324,8 @@ impl App {
                         if let Some(path) = store::file("sites.json") {
                             store::merge_sites(&path, got.sites);
                         }
-                        let bookmarks = store::add_bookmarks(&mut self.s.bookmarks, got.bookmarks, &format!("Imported from {name}"));
-                        self.bookmarks_changed()?;
+                        let bookmarks = bookmarks::add(&mut self.s.bookmarks, got.bookmarks, &format!("Imported from {name}"));
+                        self.bookmarks_changed(None)?;
                         json!({ "history": history, "bookmarks": bookmarks })
                     }
                     Err(error) => json!({ "error": error }),
@@ -325,11 +358,33 @@ impl App {
                 }
                 self.downloads_changed()?;
             }
+            #[cfg(not(target_os = "macos"))]
+            Msg::Sound(tab, playing) => self.sound(tab, playing)?,
+            Msg::Quiet(tab, sounds) => self.quiet(tab, sounds)?,
+            #[cfg(target_os = "windows")]
+            Msg::Site(tab, found) => self.site_found(tab, &found)?,
+            Msg::Frost(id, menu, picture) => {
+                if let Some(w) = self.win_index(id) {
+                    let win = &self.wins[w];
+                    let (left, (w, h)) = (win.sidebar_w(), win.host.size());
+                    // The page's place, stretched over the thin gap right of and below it, so the glass has no seam there.
+                    let (w, h) = (w.saturating_sub(left), h.saturating_sub(win.top()));
+                    win.overlay.evaluate_script(&format!("frost({}, {}, {left}, {}, {w}, {h})", json!(menu), json!(picture), win.top()))?;
+                }
+            }
             #[cfg(target_os = "linux")]
             Msg::Permission(tab, request, what) => {
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(permissions::answer(request, false)) };
-                let site = store::host(&self.wins[w].tabs[i].url()).unwrap_or("This page").to_string();
-                self.wins[w].prompts.push((tab, request, format!("{site} wants to use your {what}")));
+                let url = self.wins[w].tabs[i].url();
+                // Answered before, or set on the site's card.
+                let all = self.s.permissions(self.wins[w].private);
+                let known: Vec<_> = permissions::kinds(what).iter().map(|k| store::permission(all, &url, k)).collect();
+                if known.contains(&Some(false)) || (!known.is_empty() && known.iter().all(|k| *k == Some(true))) {
+                    permissions::answer(request, !known.contains(&Some(false)));
+                    return Ok(());
+                }
+                let site = store::host(&url).unwrap_or("This page").to_string();
+                self.wins[w].prompts.push((tab, request, format!("{site} wants to use your {what}"), url, what));
                 if self.wins[w].prompts.len() == 1 {
                     self.wins[w].show_prompt()?;
                 }
@@ -356,17 +411,23 @@ impl App {
                 self.offer_login(tab)?; // a page that sent a sign-in moved on
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 let win = &mut self.wins[w];
-                win.tabs[i].loading = started;
+                win.tabs[i].loading = started && win.tabs[i].view.is_some(); // not one put to sleep meanwhile
                 if started {
                     // A new page: its own count, and on Linux and macOS the rules for its site (Shields up or down).
                     win.tabs[i].blocked.0.store(0, std::sync::atomic::Ordering::Relaxed);
                     if let Some(view) = &win.tabs[i].view {
                         adblock::apply(view, self.s.settings.block_ads && self.s.settings.shields_up(&win.tabs[i].url()));
                     }
+                    win.apply_site(&self.s, i); // it may have come from another site
+                    // The bookmarks bar comes or goes with the start page.
+                    if let (true, "newtab", Some(view)) = (i == win.active, win.bar_when.as_str(), win.active_view()) {
+                        win.place(view, win.sidebar_w())?;
+                    }
                 }
                 if !started {
                     if i == win.active {
                         win.layout()?;
+                        win.picture_soon(&self.s);
                     }
                     let t = &win.tabs[i];
                     if !win.private {
@@ -374,6 +435,11 @@ impl App {
                     }
                 }
                 win.render(&self.s)?;
+            }
+            Msg::Picture(tab) => {
+                if let Some((w, _)) = self.find_tab(tab).filter(|&(w, i)| i == self.wins[w].active) {
+                    self.wins[w].picture(&self.s);
+                }
             }
             Msg::Thumb(tab, url) => {
                 if let Some((w, _)) = self.find_tab(tab) {
@@ -398,11 +464,12 @@ impl App {
                     "ready" => {
                         self.s.reduce_motion = arg == "reduce";
                         win.render(&self.s)?;
+                        win.show_bookmarks(&self.s)?;
                         if !win.private {
                             self.fetch_lists(w)?;
                         }
                     }
-                    // The ad blocking lists, downloaded by toolbar.html's fetchLists.
+                    // The ad blocking lists, downloaded by toolbar.js's fetchLists.
                     "adlists" => {
                         if let Some(dir) = store::file("adblock") {
                             let ready = self.s.proxy.clone();
@@ -417,7 +484,7 @@ impl App {
                         }
                         self.s.settings.sidebar_collapsed = win.collapsed;
                         self.s.save_settings();
-                        // toolbar.html animates the sidebar and reports its width each frame ("width:N"), then "width:done".
+                        // toolbar.js animates the sidebar and reports its width each frame ("width:N"), then "width:done".
                         win.render(&self.s)?;
                     }
                     "width" => match arg.parse::<u32>() {
@@ -431,13 +498,20 @@ impl App {
                     "peek" => win.peek(arg == "1")?,
                     // The downloads bubble's ✕ and "Clear all": same as the downloads page's (the tab index isn't used).
                     "forget-download" | "clear-downloads" => self.internal_message(w, 0, cmd, arg)?,
-                    // The peek sidebar's drawer animation, one frame at a time (toolbar.html's drawer()).
+                    // The peek sidebar's drawer animation, one frame at a time (toolbar.js's drawer()).
                     "shown" => {
                         if let Some((seq, x, y, w, h)) = win.overlay_at {
                             if arg == seq.to_string() {
                                 win.overlay_at = None;
                                 win.overlay.set_bounds(rect(x, y, w, h))?;
                             }
+                        }
+                    }
+                    // A menu over the page is opening: a picture of the page, to blur behind it (toolbar.js's frost()).
+                    "frost" => {
+                        if let Some(view) = win.active_view() {
+                            let (proxy, menu) = (self.s.proxy.clone(), arg.to_string());
+                            snapshot(view, move |picture| drop(proxy.send_event(Msg::Frost(id, menu, picture))));
                         }
                     }
                     // Windows: the panels on show (a submenu opened or closed), to clip the overlay to.
@@ -476,8 +550,8 @@ impl App {
         let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
         let url = self.wins[w].tabs[i].url();
         let (cmd, arg) = msg.split_once(':').unwrap_or((msg, ""));
-        if msg == "media:1" || msg == "media:0" {
-            self.wins[w].tabs[i].playing = msg == "media:1";
+        if cfg!(target_os = "macos") && cmd == "media" {
+            self.sound(tab, arg == "1")?; // MEDIA_JS
         } else if let Some((changed, icon)) =
             msg.strip_prefix("icon:").map(|i| (false, i)).or_else(|| msg.strip_prefix("icon-change:").map(|i| (true, i))).filter(|(_, u)| valid_icon(u))
         {
@@ -492,8 +566,11 @@ impl App {
                 if let Some(path) = store::file("history.json") {
                     store::set_history_icon(&path, &url, icon);
                 }
+                if bookmarks::set_icon(&mut self.s.bookmarks, &url, icon, changed) {
+                    self.save_bookmarks()?;
+                }
             }
-            win.render(&self.s)?;
+            self.wins[w].render(&self.s)?;
         } else if cmd == "ctx" {
             // CONTEXT_JS: a right-click. Like shortcuts, only from the tab you're looking at in the window you're using.
             let win = &mut self.wins[w];
@@ -696,9 +773,19 @@ impl App {
                     self.tell_pages("settings", &format!("window.__nookDownloadDir?.({})", Value::from(self.s.settings.download_dir.as_str())))?;
                 }
             }
-            "forget-bookmark" => {
-                self.s.bookmarks.retain(|b| b["url"] != arg);
-                self.bookmarks_changed()?;
+            // nook://bookmarks
+            "bookmark-edit" => {
+                let Ok(change) = serde_json::from_str::<Value>(arg) else { return Ok(()) };
+                let before = self.s.bookmarks.clone();
+                if bookmarks::edit(&mut self.s.bookmarks, &change, store::now_secs()) {
+                    self.bookmarks_changed(Some(before))?;
+                }
+            }
+            "bookmark-undo" => {
+                if let Some(before) = self.bookmarks_before.take() {
+                    self.s.bookmarks = before;
+                    self.bookmarks_changed(None)?;
+                }
             }
             // Updates: the toolbar's answer (checkUpdate), and Settings › About's and the menu's buttons.
             "update-info" => {
@@ -783,8 +870,14 @@ impl App {
                     for w in &mut self.wins {
                         match key {
                             "theme" => w.set_theme(theme(&self.s.settings.theme))?,
+                            "tab_layout" => w.set_tab_layout(&self.s)?,
+                            "bookmarks_bar" => w.set_bar(&self.s)?,
                             "page_zoom" => w.rezoom(&self.s, old_zoom)?,
-                            "home_button" | "tab_search_button" | "tab_pictures" => w.render(&self.s)?,
+                            "home_button" | "tab_search_button" | "tab_slide" => w.render(&self.s)?,
+                            "tab_pictures" | "sidebar_glass" => {
+                                w.render(&self.s)?;
+                                w.picture(&self.s);
+                            }
                             _ => {}
                         }
                     }
@@ -826,6 +919,9 @@ impl App {
     /// "Forget me when I close this site": a site no normal tab has open any more loses its cookies and data.
     /// Runs after every event, so it's a few string compares per tab.
     pub(crate) fn forget_closed(&mut self) {
+        if !self.wins.iter().any(|w| w.private) {
+            self.s.private_permissions.clear();
+        }
         if !self.s.settings.forget_sites {
             self.open_sites.clear();
             return;
@@ -894,6 +990,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
             tab.title = t["title"].as_str().unwrap_or_default().into();
             tab.icon = t["icon"].as_str().filter(|i| valid_icon(i)).unwrap_or_default().into();
             tab.pinned = pinned;
+            tab.muted = t["muted"] == true;
             tab.group = t["group"].as_u64().map(|g| g as u32);
             tabs.push(tab);
         }

@@ -17,17 +17,40 @@ fn main() {
     }
 
     // Nook's pages and scripts are compiled in (see asset! in main.rs) without their comments and indentation:
-    // about 12 KB less. The files in src keep their comments.
+    // about 12 KB less. The files in src keep their comments. The style sheets and scripts a page links to
+    // (src/styles, src/scripts) go into it, so it's one piece and never shows unstyled; base.css, which most share, is
+    // added when a page is served (pages.rs).
     let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
-    for dir in ["ui", "pages", "js"] {
+    println!("cargo:rerun-if-changed=src/scripts");
+    for dir in ["ui", "pages", "js", "styles"] {
         println!("cargo:rerun-if-changed=src/{dir}");
         fs::create_dir_all(Path::new(&out).join(dir)).expect("OUT_DIR is writable");
-        for entry in fs::read_dir(Path::new("src").join(dir)).expect("src/ui, src/pages and src/js exist") {
+        for entry in fs::read_dir(Path::new("src").join(dir)).expect("src/ui, src/pages, src/js and src/styles exist") {
             let path = entry.expect("readable directory").path();
             let text = fs::read_to_string(&path).expect("pages and scripts are UTF-8");
-            fs::write(Path::new(&out).join(dir).join(path.file_name().unwrap()), minify(&text)).expect("OUT_DIR is writable");
+            fs::write(Path::new(&out).join(dir).join(path.file_name().unwrap()), inline(&minify(&text))).expect("OUT_DIR is writable");
         }
     }
+}
+
+/// Puts the style sheets and scripts a page links to into it: `<link rel="stylesheet" href="../styles/….css">` and
+/// `<script src="../scripts/….js"></script>`, each on its own line.
+fn inline(html: &str) -> String {
+    let file = |line: &str, before: &str, after: &str| line.strip_prefix(before)?.strip_suffix(after).map(|path| format!("src/{path}"));
+    let read = |path: &str| minify(&fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}")));
+    let mut out = String::with_capacity(html.len());
+    for line in html.lines() {
+        let css = file(line, r#"<link rel="stylesheet" href="../"#, r#"">"#).filter(|path| path != "src/styles/base.css");
+        if let Some(path) = css {
+            out.push_str(&format!("<style>\n{}</style>\n", read(&path)));
+        } else if let Some(path) = file(line, r#"<script src="../"#, r#""></script>"#) {
+            out.push_str(&format!("<script>\n{}</script>\n", read(&path)));
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// Drops whole-line comments (`//…`, `/* … */`, `<!-- … -->`), blank lines and indentation. Nothing inside a

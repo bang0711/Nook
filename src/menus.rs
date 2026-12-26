@@ -1,24 +1,27 @@
 //! The overlay: one small webview above the page that shows the peek sidebar, menus, prompts and address
-//! suggestions (toolbar.html draws them; see showMenu there).
+//! suggestions (toolbar.js draws them; see showMenu there).
 
 use crate::*;
 
-pub(crate) const MENU_ROW: u32 = 36; // must match .item in toolbar.html
-const MENU_ROW2: u32 = 52; // a row with a second line (detail), must match .item.two in toolbar.html
-pub(crate) const MENU_SEP: u32 = 9; // must match .sep in toolbar.html
-pub(crate) const QR_H: u32 = 232; // must match .qr in toolbar.html
-const BOOKMARK_H: u32 = 132 + 176; // the bookmark card's picture and form, must match .bm-pic and .bm in toolbar.html
+pub(crate) const MENU_ROW: u32 = 36; // must match .item in toolbar.css
+const MENU_ROW2: u32 = 52; // a row with a second line (detail), must match .item.two in toolbar.css
+pub(crate) const MENU_SEP: u32 = 9; // must match .sep in toolbar.css
+pub(crate) const QR_H: u32 = 232; // must match .qr in toolbar.css
+const BOOKMARK_H: u32 = 132 + 176; // the bookmark card's picture and form, must match .bm-pic and .bm in toolbar.css
 const BOOKMARK_W: u32 = 320;
-const LOGIN_H: u32 = 176; // the "Save password?" card's form, .bm in toolbar.html
-const SHIELDS_H: u32 = 176; // the Shields panel, .sh in toolbar.html
+const LOGIN_H: u32 = 176; // the "Save password?" card's form, .bm in toolbar.css
+const SHIELDS_H: u32 = 176; // the Shields panel, .sh in toolbar.css
 const SHIELDS_W: u32 = 300;
-const TABSEARCH_H: u32 = 520; // the tab search panel at most (less in a short window), .ts in toolbar.html
+const SITE_H: u32 = 36 + 9 + 36; // the site card's connection line, separator and Reset, .sc in toolbar.css
+const SITE_ROW: u32 = 40; // and each permission
+pub(crate) const SITE_W: u32 = 320;
+const TABSEARCH_H: u32 = 520; // the tab search panel at most (less in a short window), .ts in toolbar.css
 const TABSEARCH_W: u32 = 360;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub(crate) const MENU_RADIUS: u32 = 10; // must match #menu's border-radius in toolbar.html
+pub(crate) const MENU_RADIUS: u32 = 10; // must match #menu's border-radius in toolbar.css
 const SUB_W: u32 = 340; // the ⋯ menu's History panel
 const SUB_GAP: u32 = 4; // between it and the menu
-const PREVIEW_W: u32 = 300; // the tab preview card, must match --preview-w in toolbar.html
+const PREVIEW_W: u32 = 300; // the tab preview card, must match --preview-w in toolbar.css
 
 /// Heights of menu rows, as toolbar.html draws them.
 fn rows_height(items: &[Value]) -> u32 {
@@ -28,12 +31,16 @@ fn rows_height(items: &[Value]) -> u32 {
 /// A menu panel's height: its title, QR code and rows (one for the empty text), 6px padding and a 1px border.
 fn menu_height(spec: &Value) -> u32 {
     let items = spec["items"].as_array().map_or(&[][..], |v| v);
-    let rows = if spec["bookmark"].is_object() {
+    let rows = if let Some(h) = spec["h"].as_u64() {
+        h as u32
+    } else if spec["bookmark"].is_object() {
         BOOKMARK_H
     } else if spec["login"].is_object() {
         LOGIN_H
     } else if spec["shields"].is_object() {
         SHIELDS_H
+    } else if let Some(perms) = spec["site"]["perms"].as_array() {
+        SITE_H + SITE_ROW * perms.len() as u32
     } else if let Some(h) = spec["tabsearch"]["h"].as_u64() {
         h as u32
     } else if items.is_empty() { MENU_ROW } else { rows_height(items) };
@@ -61,15 +68,15 @@ impl Win {
     /// `width` is less while it slides out or back.
     pub(crate) fn flyout_rect(&self, width: u32) -> Rect {
         let (_, h) = self.host.size();
-        rect(0, TOP_H, width.clamp(RAIL_W, SIDEBAR_W), h.saturating_sub(TOP_H))
+        rect(0, self.top(), width.clamp(RAIL_W, SIDEBAR_W), h.saturating_sub(self.top()))
     }
 
     pub(crate) fn peek(&mut self, show: bool) -> wry::Result<()> {
-        if show && self.collapsed && self.overlay_mode != Overlay::Menu {
+        if show && self.rail() && self.overlay_mode != Overlay::Menu {
             self.overlay_mode = Overlay::Peek;
             self.overlay_at = None;
             // Drawn parked; drawer()'s first "peekw" frame brings it in.
-            self.overlay.set_bounds(parked(RAIL_W, self.host.size().1.saturating_sub(TOP_H)))?;
+            self.overlay.set_bounds(parked(RAIL_W, self.host.size().1.saturating_sub(self.top())))?;
             #[cfg(target_os = "windows")]
             round_corners(&self.overlay, &[], 1.0);
             self.overlay.evaluate_script("peeked()")
@@ -81,14 +88,19 @@ impl Win {
     }
 
     /// Hovering a tab in the full sidebar: its preview card, right of the sidebar over the page and level with the
-    /// tab. toolbar.html measured it (`top`, `height`: window coordinates). Menus and suggestions come first.
-    pub(crate) fn preview(&mut self, id: u32, top: u32, height: u32) -> wry::Result<()> {
-        if self.collapsed || !matches!(self.overlay_mode, Overlay::Hidden | Overlay::Preview) {
+    /// tab; with the tabs on top, under the tab, at `left`. toolbar.js measured it (`left`, `top`, `height`: window
+    /// coordinates). Menus and suggestions come first.
+    pub(crate) fn preview(&mut self, id: u32, left: u32, top: u32, height: u32) -> wry::Result<()> {
+        if self.rail() || !matches!(self.overlay_mode, Overlay::Hidden | Overlay::Preview) {
             return Ok(());
         }
-        let h = self.host.size().1;
+        let (w, h) = self.host.size();
         let height = height.clamp(40, 400);
-        let (x, y) = (SIDEBAR_W + GAP, top.saturating_sub(6).min(h.saturating_sub(height + GAP)).max(TOP_H));
+        let (x, y) = if self.on_top {
+            (left.min(w.saturating_sub(PREVIEW_W + GAP)), top)
+        } else {
+            (SIDEBAR_W + GAP, top.saturating_sub(6).min(h.saturating_sub(height + GAP)).max(self.top()))
+        };
         // Already showing: moves and changes in place. Otherwise drawn parked, then brought in ("shown").
         let seq = if self.overlay_mode == Overlay::Preview {
             self.overlay_at = None;
@@ -103,7 +115,7 @@ impl Win {
         self.overlay_mode = Overlay::Preview;
         #[cfg(target_os = "windows")]
         round_corners(&self.overlay, &[(0, 0, PREVIEW_W, height)], self.host.window.scale_factor());
-        self.overlay.evaluate_script(&format!("previewCard({id}, {x}, {y}, {seq})"))
+        self.overlay.evaluate_script(&format!("previewCard({id}, {x}, {y}, {seq}, {PREVIEW_W}, {height})"))
     }
 
     pub(crate) fn hide_overlay(&mut self) -> wry::Result<()> {
@@ -112,11 +124,11 @@ impl Win {
         self.logins = false;
         self.over_peek = false;
         self.overlay_at = None;
-        self.overlay.set_bounds(parked(SIDEBAR_W, self.host.size().1.saturating_sub(TOP_H)))
+        self.overlay.set_bounds(parked(SIDEBAR_W, self.host.size().1.saturating_sub(self.top())))
     }
 
     /// Closes the menu (or suggestions). One opened over the peek sidebar goes back to the sidebar, which then
-    /// closes too if the pointer has left it (toolbar.html's unmenu).
+    /// closes too if the pointer has left it (toolbar.js's unmenu).
     pub(crate) fn close_menu(&mut self) -> wry::Result<()> {
         if !(self.over_peek && self.overlay_mode == Overlay::Menu) {
             return self.hide_overlay();
@@ -134,17 +146,17 @@ impl Win {
     /// A tab's menu while the peek sidebar is out: beside the sidebar, which stays out under it. The overlay widens
     /// to the right to hold both (its left part doesn't move, so the sidebar doesn't flicker); close_menu narrows it.
     pub(crate) fn peek_menu(&mut self, mut spec: Value, y: u32, width: u32) -> wry::Result<()> {
-        let height = self.host.size().1.saturating_sub(TOP_H);
+        let height = self.host.size().1.saturating_sub(self.top());
         let menu_h = menu_height(&spec);
-        let panel = (SIDEBAR_W + GAP, y.saturating_sub(TOP_H).min(height.saturating_sub(menu_h + 4)), width, menu_h);
+        let panel = (SIDEBAR_W - GAP / 2, y.saturating_sub(self.top()).min(height.saturating_sub(menu_h + 4)), width, menu_h);
         spec["layout"] = json!([panel]);
         spec["peeking"] = true.into();
         self.bubble = false;
         self.over_peek = true;
         self.overlay_mode = Overlay::Menu;
-        spec["at"] = json!([0, TOP_H]); // the peek sidebar's place
-        self.overlay.set_bounds(rect(0, TOP_H, panel.0 + width, height))?;
-        // Windows can't see through the overlay: clipped to the sidebar and the menu, the page shows in the gap.
+        spec["at"] = json!([0, self.top(), panel.0 + width, height]); // the peek sidebar's place
+        self.overlay.set_bounds(rect(0, self.top(), panel.0 + width, height))?;
+        // Windows can't see through the overlay: clipped to the sidebar and the menu, the page shows around them.
         #[cfg(target_os = "windows")]
         clip(&self.overlay, &[(0, 0, SIDEBAR_W, height)], &[panel], self.host.window.scale_factor());
         self.overlay.evaluate_script(&format!("showMenu({spec}, 0)"))?;
@@ -192,7 +204,8 @@ impl Win {
             self.overlay_seq
         };
         self.overlay_mode = mode;
-        spec["at"] = json!([x, y]); // where the overlay will sit, so the glass lines its backdrop up with the window's
+        self.menu_at = (x, y, width);
+        spec["at"] = json!([x, y, width, height]); // where the overlay will sit, so the glass lines its backdrop up with the window's
         #[cfg(target_os = "windows")]
         round_corners(&self.overlay, &[panel], self.host.window.scale_factor());
         self.overlay.evaluate_script(&format!("showMenu({spec}, {seq})"))?;
@@ -202,6 +215,24 @@ impl Win {
         Ok(())
     }
 
+    /// The open card is `rows` px tall now, without its padding (the bookmarks panel's, as its folders open).
+    pub(crate) fn resize_menu(&mut self, rows: u32) -> wry::Result<()> {
+        if self.overlay_mode != Overlay::Menu {
+            return Ok(());
+        }
+        let (x, y, width) = self.menu_at;
+        let height = (rows + 14).min(self.host.size().1.saturating_sub(y + GAP));
+        #[cfg(target_os = "windows")]
+        round_corners(&self.overlay, &[(0, 0, width, height)], self.host.window.scale_factor());
+        match &mut self.overlay_at {
+            Some(at) => { // still drawn off the window: it comes in at this size
+                at.4 = height;
+                self.overlay.set_bounds(parked(width, height))
+            }
+            None => self.overlay.set_bounds(rect(x, y, width, height)),
+        }
+    }
+
     /// The ⋯ menu, under its button at the right end of the address row.
     /// The page's right-click menu, from CONTEXT_JS: { x, y, link, image, text }, all from the page.
     pub(crate) fn context_menu(&mut self, s: &Shared, c: &Value) -> wry::Result<()> {
@@ -209,7 +240,7 @@ impl Win {
         let web = |key: &str| c[key].as_str().filter(|u| is_web(u)).map(str::to_string);
         let text: String = c["text"].as_str().unwrap_or("").chars().take(2000).collect();
         let item = |icon: &str, label: &str, cmd: String| json!({ "icon": icon, "label": label, "cmd": cmd });
-        // Copying happens in the overlay (toolbar.html's copyText), on the click itself.
+        // Copying happens in the overlay (toolbar.js's copyText), on the click itself.
         let copy = |label: &str, value: &str| json!({ "icon": "copy", "label": label, "cmd": "menu-close", "copy": value });
         let sep = json!({ "sep": true });
         let mut items = Vec::new();
@@ -249,7 +280,7 @@ impl Win {
         // The page's coordinates are CSS pixels inside the page, which sits at the sidebar's edge and is zoomed.
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
-        let (x, y) = (at("x", self.sidebar_w()), at("y", TOP_H));
+        let (x, y) = (at("x", self.sidebar_w()), at("y", self.top()));
         self.menu(Overlay::Menu, json!({ "items": items }), x, y, 280)
     }
 
@@ -259,32 +290,29 @@ impl Win {
         // Fails only past ~2900 bytes, more than a QR code holds.
         let Ok(code) = qrcode::QrCode::new(url.as_bytes()) else { return Ok(()) };
         let svg = code.render::<qrcode::render::svg::Color>().max_dimensions(208, 208).quiet_zone(true).build();
-        // Copying keeps the card open (toolbar.html shows "Copied" for a moment); its ✕ closes it.
+        // Copying keeps the card open (toolbar.js shows "Copied" for a moment); its ✕ closes it.
         let copy = json!({ "icon": "copy", "label": "Copy link", "copy": url, "done": "Copied" });
         let (w, _) = self.host.size();
         let spec = json!({ "title": "Scan to open this page", "close": true, "qr": svg, "items": [copy], "origin": "top right" });
         self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 280), TOP_H - 6, 280)
     }
 
-    /// The star's card, like Brave's: a picture of the page, its name and folder to edit, Remove and Done.
-    /// `right`: the star's right end, which the card lines up with.
-    pub(crate) fn bookmark_card(&mut self, s: &Shared, added: bool, right: u32) -> wry::Result<()> {
+    /// The bookmark button's card, like Brave's: a picture of the page, its name and folder to edit, Remove and Done.
+    /// `left`: the button's left end, which the card lines up with.
+    pub(crate) fn bookmark_card(&mut self, s: &Shared, added: bool, left: u32) -> wry::Result<()> {
         let Some(tab) = self.tabs.get(self.active) else { return Ok(()) };
         let url = tab.url();
         let Some(mark) = s.bookmarks.iter().find(|b| b["url"] == url.as_str()) else { return Ok(()) };
-        let mut folders: Vec<&str> = s.bookmarks.iter().filter_map(|b| b["folder"].as_str()).filter(|f| !f.is_empty()).collect();
-        folders.sort_unstable();
-        folders.dedup();
+        let folders: Vec<&Value> = s.bookmarks.iter().filter(|b| bookmarks::is_folder(b)).map(|b| &b["folder"]).collect();
         let card = json!({ "tab": tab.id, "url": url, "name": mark["title"], "folder": mark["folder"], "folders": folders });
         let title = if added { "Bookmark added" } else { "Edit bookmark" };
-        let spec = json!({ "title": title, "close": true, "items": [], "bookmark": card, "origin": "top right" });
+        let spec = json!({ "title": title, "close": true, "items": [], "bookmark": card, "origin": "top left" });
         // A fresh picture of the page for the card (the overlay's thumb() puts it in).
         if let Some(view) = self.active_view() {
             let (proxy, id) = (s.proxy.clone(), tab.id);
             snapshot(view, move |pic| drop(proxy.send_event(Msg::Thumb(id, pic))));
         }
-        let x = if right > 0 { right + 8 } else { self.host.size().0.saturating_sub(GAP) };
-        self.menu(Overlay::Menu, spec, x.saturating_sub(BOOKMARK_W), TOP_H - 6, BOOKMARK_W)
+        self.menu(Overlay::Menu, spec, left.saturating_sub(8), TOP_H - 6, BOOKMARK_W)
     }
 
     /// The Shields panel, under its button (`right`: the button's right edge; 0 redraws it where it is): Shields up
@@ -311,7 +339,7 @@ impl Win {
     }
 
     /// Tab search (its toolbar button, or Ctrl+Shift+A): this window's tabs, then recently closed ones, which
-    /// toolbar.html filters as you type. Under its button, the toolbar's second (8px padding, 32px buttons, 2px gaps).
+    /// toolbar.js filters as you type. Under its button, the toolbar's second (8px padding, 32px buttons, 2px gaps).
     /// shortcut: one window's tabs, not every window's as in Brave; fine while most people use one window.
     pub(crate) fn tab_search(&mut self, s: &Shared, update: bool) -> wry::Result<()> {
         let name = |title: &str, url: &str| if title.is_empty() { store::host(url).unwrap_or(url).to_string() } else { title.to_string() };
@@ -336,7 +364,7 @@ impl Win {
         let closed: Vec<_> = s.closed.iter().enumerate().rev().take(10).map(|(i, c)| row(&c.title, &c.url, &c.icon, format!("reopen:{i}"))).collect();
         let h = TABSEARCH_H.min(self.host.size().1.saturating_sub(TOP_H + GAP));
         let spec = json!({ "items": [], "tabsearch": { "open": open, "closed": closed, "h": h - 14 }, "origin": "top left", "update": update });
-        let x = if s.settings.tab_search_button { GAP + 34 } else { GAP };
+        let x = if s.settings.tab_search_button && !self.on_top { GAP + 34 } else { GAP }; // no sidebar button before it on top
         self.menu(Overlay::Menu, spec, x - 4, TOP_H - 6, TABSEARCH_W)
     }
 
@@ -370,7 +398,7 @@ impl Win {
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
         let width = (c["w"].as_f64().unwrap_or(0.0) * zoom).clamp(260.0, 420.0) as u32;
         self.typing.2.clear(); // late address suggestions mustn't replace these
-        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true }), at("x", self.sidebar_w()), at("y", TOP_H) + 4, width)?;
+        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true }), at("x", self.sidebar_w()), at("y", self.top()) + 4, width)?;
         self.logins = true;
         Ok(())
     }
@@ -378,7 +406,7 @@ impl Win {
     pub(crate) fn main_menu(&mut self, s: &Shared) -> wry::Result<()> {
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
-        // icon: a key of toolbar.html's SVG map.
+        // icon: a key of toolbar.js's SVG map.
         let item = |icon: &str, label: &str, cmd: &str, kbd: String| json!({ "icon": icon, "label": label, "cmd": cmd, "kbd": kbd });
         let update = match update::state() {
             update::State::Available { version, .. } => vec![item("update", &format!("Update Nook to {version}"), "install-update", String::new()), json!({ "sep": true })],
@@ -487,7 +515,7 @@ impl Win {
     }
 
     pub(crate) fn show_prompt(&mut self) -> wry::Result<()> {
-        let Some((_, _, question)) = self.prompts.first() else { return Ok(()) };
+        let Some((_, _, question, ..)) = self.prompts.first() else { return Ok(()) };
         let spec = json!({ "title": question, "items": [
             { "label": "Allow", "cmd": "perm:allow" },
             { "label": "Block", "cmd": "perm:deny" },
@@ -523,12 +551,12 @@ impl Win {
         } else {
             json!({ "label": text, "icon": "globe", "cmd": format!("go:{text}"), "value": text })
         });
-        // Bookmarks, with a star, like Brave; then history not already shown, each with its site's icon.
+        // Bookmarks, with their icon, like Brave; then history not already shown, each with its site's icon.
         let marks = store::suggest(&s.bookmarks, text, 3);
         for b in &marks {
             let url = b["url"].as_str().unwrap_or_default();
             let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
-            items.push(json!({ "label": title, "sub": url.strip_prefix("https://").unwrap_or(url), "hl": true, "icon": "star", "cmd": format!("go:{url}"), "value": url }));
+            items.push(json!({ "label": title, "sub": url.strip_prefix("https://").unwrap_or(url), "hl": true, "icon": "bookmarks", "cmd": format!("go:{url}"), "value": url }));
         }
         let pages = store::suggest(&history, text, 6 + marks.len());
         for e in pages.iter().filter(|e| !marks.iter().any(|b| b["url"] == e["url"])).take(5 - marks.len().min(5)) {
@@ -583,6 +611,7 @@ mod tests {
         assert_eq!(menu_height(&json!({ "items": [] })), 36 + 14);
         assert_eq!(menu_height(&json!({ "title": "t", "items": [{ "label": "a" }] })), 44 + 36 + 14);
         assert_eq!(menu_height(&json!({ "items": [{ "label": "a", "detail": "b" }] })), 52 + 14, "two-line rows");
+        assert_eq!(menu_height(&json!({ "title": "t", "items": [], "site": { "perms": [["camera", null], ["sound", false]] } })), 44 + 36 + 2 * 40 + 9 + 36 + 14);
         assert_eq!(menu_height(&json!({ "items": [], "tabsearch": { "h": 300 } })), 300 + 14, "tab search says its own");
     }
 

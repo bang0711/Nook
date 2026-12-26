@@ -172,11 +172,35 @@ pub fn relaunch() -> bool {
     std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(RELAUNCHED).spawn()).is_ok()
 }
 
-/// At startup: the program an update replaced.
+/// At startup: removes the program an update replaced, and tells Windows which version is installed now.
 pub fn cleanup() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(sibling(&exe, "old"));
+        #[cfg(target_os = "windows")]
+        set_installed_version(windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nook"), &exe, env!("CARGO_PKG_VERSION"));
     }
+}
+
+/// Windows' list of installed apps shows the version the installer wrote, which updates don't go through. Only for
+/// the installed Nook: `key` (the installer's, in HKEY_CURRENT_USER) has to name the folder `exe` runs from.
+#[cfg(target_os = "windows")]
+fn set_installed_version(key: windows::core::PCWSTR, exe: &Path, version: &str) {
+    use windows::{Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW}, core::{PCWSTR, w}};
+    let read = |name: PCWSTR| {
+        let mut text = [0u16; 1024];
+        let mut size = size_of_val(&text) as u32;
+        // SAFETY: `size` is the buffer's size in bytes; Windows writes at most that, ending in a 0.
+        let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size)) };
+        found.is_ok().then(|| String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]))
+    };
+    let Some(folder) = read(w!("InstallLocation")) else { return };
+    let here = exe.parent().unwrap_or(exe).to_string_lossy();
+    if !folder.trim_matches('"').trim_end_matches('\\').eq_ignore_ascii_case(&here) || read(w!("DisplayVersion")).as_deref() == Some(version) {
+        return;
+    }
+    let text: Vec<u16> = version.encode_utf16().chain([0]).collect();
+    // SAFETY: `text` is a 0-terminated string of the given size in bytes. A failure only leaves the old version there.
+    let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, w!("DisplayVersion"), REG_SZ.0, Some(text.as_ptr().cast()), size_of_val(&text[..]) as u32) };
 }
 
 #[cfg(test)]
@@ -193,6 +217,29 @@ mod tests {
         assert!(!newer("v0.0.9", "0.1.0"));
         assert!(!newer("v0.2.0-beta", "0.1.0"));
         assert!(!newer("latest", "0.1.0"));
+    }
+
+    /// In a key of its own, never the real one.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_shows_the_installed_version() {
+        use std::process::Command;
+        let reg = |args: &[&str]| String::from_utf8_lossy(&Command::new("reg").args(args).output().unwrap().stdout).into_owned();
+        let key = r"HKCU\Software\NookUpdateTest";
+        let set = |exe: &str| set_installed_version(windows::core::w!(r"Software\NookUpdateTest"), Path::new(exe), "9.8.7");
+        let version = || reg(&["query", key, "/v", "DisplayVersion"]);
+        reg(&["delete", key, "/f"]);
+        set(r"C:\Apps\Nook\nook.exe");
+        assert!(version().is_empty(), "not installed: no entry is made");
+        reg(&["add", key, "/v", "InstallLocation", "/d", "\"C:\\Apps\\Nook\"", "/f"]);
+        reg(&["add", key, "/v", "DisplayVersion", "/d", "0.1.0", "/f"]);
+        set(r"D:\code\nook.exe");
+        let other = version();
+        set(r"c:\apps\nook\nook.exe");
+        let own = version();
+        reg(&["delete", key, "/f"]);
+        assert!(other.contains("0.1.0"), "another copy leaves it alone: {other}");
+        assert!(own.contains("9.8.7"), "{own}");
     }
 
     #[test]

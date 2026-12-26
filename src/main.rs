@@ -1,6 +1,8 @@
 // Release builds on Windows: no console window next to the browser. Debug builds keep it for error output.
+#![recursion_limit = "256"] // Settings::to_json's json! has more keys than the default allows
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-/// A page or script from src/ui, src/pages or src/js, as build.rs stripped it (no comments or indentation).
+/// A page (src/ui, src/pages, with its CSS and JavaScript in it), src/styles/base.css or a script from src/js, as
+/// build.rs made it: no comments or indentation.
 macro_rules! asset {
     ($path:literal) => {
         include_str!(concat!(env!("OUT_DIR"), "/", $path))
@@ -9,6 +11,7 @@ macro_rules! asset {
 
 mod adblock;
 mod app;
+mod bookmarks;
 mod downloads;
 mod import;
 mod menus;
@@ -18,6 +21,7 @@ mod platform;
 mod scripts;
 mod secure;
 mod shields;
+mod site;
 mod sqlite;
 mod store;
 mod suggest;
@@ -91,13 +95,16 @@ fn main() -> wry::Result<()> {
     // Cookies, cache and site data live next to settings.json (on Windows that's %APPDATA%, which
     // is writable even when Nook is installed in Program Files).
     let context = WebContext::new(store::config_dir().map(|dir| dir.join("web")));
+    let mut marks = store::file("bookmarks.json").map(|p| store::read_list(&p)).unwrap_or_default();
+    bookmarks::tidy(&mut marks);
     let s = Shared {
         proxy: proxy.clone(),
         settings,
         downloads: Download::load(),
-        bookmarks: store::file("bookmarks.json").map(|p| store::read_list(&p)).unwrap_or_default(),
+        bookmarks: marks,
         vault: passwords::Vault::new(),
         closed: Vec::new(),
+        private_permissions: store::Permissions::new(),
         next_tab: 0,
         reduce_motion: false,
         last_new_window: None,
@@ -110,7 +117,7 @@ fn main() -> wry::Result<()> {
         adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
     }
     passwords::load(proxy.clone());
-    let mut app = App { wins: Vec::new(), s, saved: String::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new() };
+    let mut app = App { wins: Vec::new(), s, saved: String::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None };
     let restored = restore(&mut app.s);
     let welcome = first_run && restored.is_empty();
     if restored.is_empty() {

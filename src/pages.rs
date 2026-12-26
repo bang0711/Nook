@@ -86,7 +86,11 @@ fn dns_logo(id: &str) -> Option<String> {
     Some(format!("data:image/png;base64,{}", store::base64(bytes)))
 }
 
-/// Nook's own pages, with their data filled in. Data goes inside a <script>, so `<` is escaped.
+/// How a page asks for the look they share; build.rs has put its own CSS in already.
+const BASE_LINK: &str = r#"<link rel="stylesheet" href="../styles/base.css">"#;
+
+/// Nook's own pages, with their data filled in. Data goes inside a <script>, so `<` is escaped. The markers are filled
+/// from the last in the file to the first, so a page titled like one can't be taken for it.
 pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     let data = |v: Value| v.to_string().replace('<', "\\u003c");
     let list = |name: &str| store::file(name).map(|p| store::read_list(&p)).unwrap_or_default();
@@ -114,9 +118,13 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         Some("downloads") => asset!("pages/downloads.html").replacen("/*DOWNLOADS*/[]", &data(Value::Array(list("downloads.json"))), 1),
         Some("history") => {
             // History keeps few icons; the start page's sites list has one per site.
-            asset!("pages/history.html").replacen("/*HISTORY*/[]", &data(Value::Array(list("history.json"))), 1).replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1)
+            asset!("pages/history.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1).replacen("/*HISTORY*/[]", &data(Value::Array(list("history.json"))), 1)
         }
-        Some("bookmarks") => asset!("pages/bookmarks.html").replacen("/*BOOKMARKS*/[]", &data(Value::Array(list("bookmarks.json"))), 1).replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
+        Some("bookmarks") => {
+            let mut marks = list("bookmarks.json");
+            bookmarks::tidy(&mut marks);
+            asset!("pages/bookmarks.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1).replacen("/*BOOKMARKS*/[]", &data(Value::Array(marks)), 1)
+        }
         // Its logins come after it loads ("pw-list"), so the page's source never holds a password.
         Some("passwords") => asset!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
         Some("insecure") => asset!("pages/insecure.html").to_string(),
@@ -133,7 +141,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
             asset!("pages/newtab.html").replacen("/*SITES*/[]", &data(Value::Array(top)), 1)
         }
     };
-    let html = html.replacen("/*BASE*/", asset!("pages/base.css"), 1);
+    let html = html.replacen(BASE_LINK, &format!("<style>\n{}</style>", asset!("styles/base.css")), 1);
     wry::http::Response::builder()
         .header("Content-Type", "text/html; charset=utf-8")
         .body(std::borrow::Cow::Owned(html.into_bytes()))
@@ -141,7 +149,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
 }
 
 /// `{origin: icon}` from the start page's sites list, for pages listing addresses.
-fn site_icons() -> serde_json::Map<String, Value> {
+pub(crate) fn site_icons() -> serde_json::Map<String, Value> {
     let sites = store::file("sites.json").map(|p| store::read_list(&p)).unwrap_or_default();
     sites.into_iter().filter_map(|s| Some((s["url"].as_str()?.to_string(), s["icon"].as_str().filter(|i| valid_icon(i))?.into()))).collect()
 }
@@ -198,7 +206,8 @@ mod tests {
         for (uri, marker) in [("nook://settings/", "<title>Settings"), ("nook://history/", "<title>History"), ("nook://downloads/", "<title>Downloads"), (page("downloads").as_str(), "<title>Downloads"), ("nook://bookmarks/", "<title>Bookmarks")] {
             let body = nook_page(uri).into_body();
             let html = std::str::from_utf8(&body).unwrap().to_string();
-            assert!(html.contains(marker) && html.contains(".side a") && !html.contains("/*BASE*/"), "{uri}");
+            assert!(html.contains(marker) && html.contains(".side a") && !html.contains("rel=\"stylesheet\"") && !html.contains("<script src"), "{uri}");
+            assert_eq!(html.contains("<select"), html.contains("dropdown(select)"), "{uri}: its lists are glass (pick.js)");
         }
     }
 }

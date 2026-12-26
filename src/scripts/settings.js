@@ -1,0 +1,255 @@
+// Filled in by pages.rs: { settings, engines: [{ id, name, logo }], webrtc: [{ id, name }], dns: [{ id, name, policy }],
+// started: { webrtc, dns } (what the engine runs with), windows, folder, version }.
+const STATE = /*STATE*/{};
+const send = (m) => window.ipc.postMessage(m);
+const $ = (id) => document.getElementById(id);
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// Search engines: each one's logo (built into Nook, see pages.rs), and Brave's picker dialog.
+const engineOf = (id) => STATE.engines.find((e) => e.id === id) || STATE.engines[0];
+const badge = (id) => el('img', { className: 'logo', src: engineOf(id).logo || '', alt: '' });
+const engineName = (id) => engineOf(id).name;
+function showEngines() {
+  for (const key of ['search', 'search_private']) {
+    const id = STATE.settings[key];
+    $('current-' + key).replaceChildren(badge(id), engineName(id));
+  }
+}
+showEngines();
+let pickingFor = 'search';
+for (const engine of STATE.engines) {
+  const text = el('div', {}, engine.name);
+  if (engine.id === 'duckduckgo') text.append(el('p', { textContent: 'Private search that doesn’t track you. Nook’s default.' }));
+  const choice = el('label', { className: 'choice' + (engine.id === 'duckduckgo' ? ' rec' : '') }, badge(engine.id), text);
+  if (engine.id === 'duckduckgo') choice.append(el('span', { className: 'pill', textContent: 'Recommended' }));
+  choice.append(el('input', { type: 'radio', name: 'engine', value: engine.id }));
+  $('choices').append(choice);
+}
+for (const button of document.querySelectorAll('button.change[data-key]')) {
+  button.addEventListener('click', () => {
+    pickingFor = button.dataset.key;
+    $('engines-for').textContent = pickingFor === 'search' ? 'Used in the address bar and on the start page of normal windows.' : 'Used in private windows.';
+    const current = $('choices').querySelector(`input[value="${STATE.settings[pickingFor]}"]`);
+    current.checked = true;
+    $('engines').showModal();
+    current.focus();
+  });
+}
+// Cancel isn't a submit button, so Enter on a choice means "Set as default".
+$('engines-cancel').addEventListener('click', () => $('engines').close());
+$('engines').querySelector('form').addEventListener('submit', (e) => {
+  const picked = $('choices').querySelector('input:checked');
+  if (e.submitter?.value !== 'set' || !picked) return;
+  STATE.settings[pickingFor] = picked.value;
+  send('set:' + pickingFor + '=' + picked.value);
+  showEngines();
+});
+for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass']) {
+  $(key).checked = STATE.settings[key];
+  $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
+}
+// Rows for what only Windows' engine can do.
+if (!STATE.windows) for (const row of document.querySelectorAll('[data-os="windows"]')) row.hidden = true;
+for (const option of STATE.webrtc) $('webrtc').append(el('option', { value: option.id, textContent: option.name }));
+// Logos show in the dropdown (see dropdown()); OS default and custom get drawn icons.
+const glyph = (d) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8496" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`);
+$('dns').options[0].dataset.logo = glyph('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>');
+$('dns').options[1].dataset.logo = glyph('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>');
+for (const option of STATE.dns) {
+  const o = el('option', { value: option.id, textContent: option.name });
+  o.dataset.logo = option.logo || '';
+  $('dns').append(o);
+}
+for (const key of ['history_days', 'webrtc', 'dns', 'sleep_minutes', 'cookies', 'theme', 'tab_layout', 'bookmarks_bar', 'page_zoom']) {
+  $(key).value = String(STATE.settings[key]);
+  $(key).addEventListener('change', () => { send('set:' + key + '=' + $(key).value); notes(); });
+}
+// The engine reads the WebRTC policy and secure DNS only when it starts; the policy link follows the provider.
+function notes() {
+  const started = STATE.started || {};
+  $('webrtc-restart').hidden = $('webrtc').value === (started.webrtc ?? $('webrtc').value);
+  const custom = $('dns').value === 'custom';
+  const differs = $('dns').value !== (started.dns ?? $('dns').value) || (custom && STATE.settings.dns_custom !== started.dns_custom);
+  $('dns-restart').hidden = !differs || (custom && !STATE.settings.dns_custom);
+  $('cookies-restart').hidden = !STATE.windows || $('cookies').value === (started.cookies ?? $('cookies').value);
+  $('safe-restart').hidden = STATE.settings.safe_browsing === (started.safe_browsing ?? STATE.settings.safe_browsing);
+  $('jit-restart').hidden = $('js_optimize').checked === (started.js_optimize ?? $('js_optimize').checked);
+  $('dns-custom-box').hidden = !custom;
+  if (!custom) $('dns-bad').hidden = true;
+  const provider = STATE.dns.find((d) => d.id === $('dns').value);
+  $('dns-policy-line').hidden = !provider;
+  if (provider) $('dns-policy').href = provider.policy;
+}
+// A custom provider: checked here as Nook checks it (https, no spaces), saved when you leave the field or press Enter.
+$('dns-custom').value = STATE.settings.dns_custom || '';
+$('dns-custom').addEventListener('change', () => {
+  const url = $('dns-custom').value.trim();
+  const ok = /^https:\/\/[^\/\s]/.test(url) && url.length <= 500 && !/[\s\x00-\x1f]/.test(url);
+  $('dns-bad').hidden = ok || !url;
+  $('dns-custom').setAttribute('aria-invalid', String(!ok && !!url));
+  if (!ok) return;
+  STATE.settings.dns_custom = url;
+  send('set:dns_custom=' + url);
+  notes();
+});
+$('dns').addEventListener('change', () => { if ($('dns').value === 'custom') $('dns-custom').focus(); });
+
+// Memory saver: its choices only matter while it's on. The sites list is checked here as Nook checks it
+// (store::valid_site) and saved whole.
+const saver = () => { $('sleep-row').hidden = $('keep-row').hidden = !$('memory_saver').checked; };
+$('memory_saver').addEventListener('change', saver);
+let keep = STATE.settings.keep_active || [];
+function site(typed) {
+  let h = typed.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[\/?#:]/)[0].replace(/^\*\./, '').replace(/^www\./, '');
+  const label = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
+  return h.length <= 253 && (h.includes('.') || h === 'localhost') && h.split('.').every((l) => label.test(l)) ? h : null;
+}
+function drawKeep() {
+  $('keep-list').replaceChildren(...keep.map((s) => {
+    const remove = el('button', { type: 'button', className: 'icon', title: 'Remove', ariaLabel: 'Stop keeping ' + s + ' active' });
+    remove.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+    remove.onclick = () => { keep = keep.filter((k) => k !== s); send('set:keep_active=' + keep.join(',')); drawKeep(); $('keep-input').focus(); };
+    return el('li', {}, el('span', { textContent: s }), remove);
+  }));
+}
+$('keep-add').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const s = site($('keep-input').value);
+  $('keep-bad').hidden = !!s || !$('keep-input').value.trim();
+  $('keep-input').setAttribute('aria-invalid', String(!s && !!$('keep-input').value.trim()));
+  if (!s) return;
+  if (!keep.includes(s)) keep = [...keep, s].slice(0, 100);
+  send('set:keep_active=' + keep.join(','));
+  $('keep-input').value = '';
+  drawKeep();
+});
+drawKeep();
+saver();
+// Shields. Trackers & ads blocking is two settings in Nook (block_ads, aggressive), one choice here.
+const TRACKERS = { aggressive: 'Also blocks ads and trackers on a site’s own domains, which can break a few sites.', standard: 'Blocks ads and trackers from other companies on every site.', off: 'Nothing is blocked.' };
+$('trackers').value = !STATE.settings.block_ads ? 'off' : STATE.settings.aggressive ? 'aggressive' : 'standard';
+const trackersNote = () => { $('trackers-note').textContent = TRACKERS[$('trackers').value]; };
+$('trackers').addEventListener('change', () => { send('set:trackers=' + $('trackers').value); trackersNote(); });
+trackersNote();
+// Cookies: macOS's engine decides on its own; Windows' can't block all of them.
+$('cookies-row').hidden = STATE.os === 'macos';
+$('bar-keys').textContent = STATE.os === 'macos' ? '⌘⇧B' : 'Ctrl+Shift+B';
+$('ts-keys').textContent = STATE.os === 'macos' ? '⌘⇧A' : 'Ctrl+Shift+A';
+// macOS's engine gives Nook no pictures of tabs (platform::snapshot), so its cards never have one, nor its sidebar glass.
+for (const id of ['tab_pictures', 'sidebar_glass']) $(id).closest('.row').hidden = STATE.os === 'macos';
+if (STATE.windows) $('cookies').querySelector('[value=all]').remove();
+// Content filtering: a switch per list (store::FILTERS), saved as the whole set.
+let filters = STATE.settings.filters || [];
+for (const f of STATE.filters || []) {
+  const box = el('input', { type: 'checkbox', className: 'switch', role: 'switch', checked: filters.includes(f.id) });
+  box.addEventListener('change', () => {
+    filters = box.checked ? [...filters, f.id] : filters.filter((id) => id !== f.id);
+    send('set:filters=' + filters.join(','));
+  });
+  const row = el('label', { className: 'row' }, el('div', {}, f.name, el('p', { textContent: f.about })), box);
+  $(f.regional ? 'filters-regional' : 'filters-main').append(row);
+}
+
+// Security. Safe Browsing (SmartScreen) and the JavaScript optimizer are engine switches, read when it starts.
+for (const radio of document.querySelectorAll('[name=safe_browsing]')) {
+  radio.checked = radio.value === (STATE.settings.safe_browsing ? '1' : '0');
+  radio.addEventListener('change', () => { STATE.settings.safe_browsing = radio.value === '1'; send('set:safe_browsing=' + radio.value); notes(); });
+}
+$('js_optimize').addEventListener('change', notes);
+// Secure connections: the switch, and which sites it warns about (kept while it's off, for turning it back on).
+const secureMode = () => $('secure-on').checked ? document.querySelector('[name=secure]:checked').value : 'off';
+function drawSecure() { for (const radio of document.querySelectorAll('[name=secure]')) radio.disabled = !$('secure-on').checked; }
+$('secure-on').checked = STATE.settings.secure_connections !== 'off';
+document.querySelector(`[name=secure][value=${STATE.settings.secure_connections === 'all' ? 'all' : 'public'}]`).checked = true;
+$('secure-on').addEventListener('change', () => { send('set:secure_connections=' + secureMode()); drawSecure(); });
+for (const radio of document.querySelectorAll('[name=secure]')) radio.addEventListener('change', () => send('set:secure_connections=' + secureMode()));
+drawSecure();
+// Windows and macOS have a certificate manager to open; macOS's engine has no switch for its JavaScript optimizer.
+$('certificates').hidden = STATE.os === 'linux';
+$('jit-row').hidden = STATE.os === 'macos';
+$('certificates').addEventListener('click', () => send('certificates'));
+// Downloads: Change opens the system's folder picker, and Nook answers with the folder chosen.
+$('download-place').textContent = STATE.download_place || '';
+$('download-change').addEventListener('click', () => send('download-dir'));
+window.__nookDownloadDir = (dir) => { $('download-place').textContent = dir; };
+notes();
+
+$('folder').textContent = STATE.folder || '';
+$('import-link').href = location.href.replace(/settings\/?.*$/, 'welcome/#import');
+$('version').textContent = 'Version ' + (STATE.version || '');
+// Updates (update.rs): Nook pushes each change here.
+const UPDATE = {
+  idle: ['', 'Check for updates', 'check-update'],
+  checking: ['Checking for updates…'],
+  current: ['Nook is up to date', 'Check again', 'check-update'],
+  available: ['Version {v} is available', 'Update', 'install-update'],
+  downloading: ['Downloading version {v}…'],
+  ready: ['Version {v} is ready. Relaunch to finish updating.', 'Relaunch', 'relaunch'],
+  failed: ['{e}', 'Try again', 'check-update'],
+};
+window.__nookUpdate = (u) => {
+  const [text, label, cmd] = UPDATE[u.state] || UPDATE.idle;
+  const line = $('update');
+  line.textContent = text.replace('{v}', u.version || '').replace('{e}', u.error || '');
+  line.classList.toggle('bad', u.state === 'failed');
+  if (u.page) line.append(' ', el('a', { href: u.page, target: '_blank', textContent: 'Get it from the release page' }), '.');
+  line.hidden = !line.textContent;
+  $('update-btn').hidden = !label;
+  $('update-btn').textContent = label || '';
+  $('update-btn').dataset.cmd = cmd || '';
+};
+$('update-btn').addEventListener('click', () => send($('update-btn').dataset.cmd));
+window.__nookUpdate(STATE.update || {});
+$('see-history').href = location.href.replace(/settings\/?.*$/, 'history/');
+$('passwords-link').href = location.href.replace(/settings\/?.*$/, 'passwords/');
+
+// The address's #section picks what shows, so the back button and links like settings#privacy work.
+const sections = [...document.querySelectorAll('section')];
+function route() {
+  const id = sections.some((s) => s.id === location.hash.slice(1)) ? location.hash.slice(1) : 'startup';
+  for (const s of sections) s.classList.toggle('on', s.id === id);
+  const parent = document.getElementById(id).dataset.parent || id; // a sub-page lights up its section in the menu
+  for (const a of document.querySelectorAll('.side a')) a.toggleAttribute('aria-current', a.hash === '#' + parent);
+}
+addEventListener('hashchange', route);
+for (const a of document.querySelectorAll('.side a')) a.addEventListener('click', () => { $('q').value = ''; search(); });
+route();
+
+function search() {
+  const words = $('q').value.toLowerCase().split(/\s+/).filter(Boolean);
+  document.body.classList.toggle('searching', words.length > 0);
+  let any = false;
+  for (const s of sections) {
+    let found = false;
+    for (const row of s.querySelectorAll('.row')) {
+      const text = (s.querySelector('h2').textContent + ' ' + row.textContent).toLowerCase();
+      const match = words.every((w) => text.includes(w));
+      row.classList.toggle('match', match);
+      found ||= match;
+    }
+    s.classList.toggle('match', found);
+    any ||= found;
+  }
+  $('none').hidden = !words.length || any;
+}
+$('q').addEventListener('input', search);
+
+// Delete browsing data: the dialog sends `clear-browsing:<seconds back, 0 = all>,<letters for what>`.
+const boxes = [...$('clear').querySelectorAll('.check input')];
+const canDelete = () => { $('delete').disabled = !boxes.some((b) => b.checked); };
+for (const b of boxes) b.addEventListener('change', canDelete);
+$('open-clear').addEventListener('click', () => { canDelete(); $('clear').showModal(); });
+let statusTimer;
+$('clear').querySelector('form').addEventListener('submit', (e) => {
+  if (e.submitter?.value !== 'delete') return;
+  send('clear-browsing:' + $('range').value + ',' + boxes.filter((b) => b.checked).map((b) => b.value).join(''));
+  const status = $('clear-status');
+  clearTimeout(statusTimer);
+  status.textContent = 'Browsing data deleted';
+  status.setAttribute('role', 'status');
+  statusTimer = setTimeout(() => { status.textContent = 'Delete history, cookies, cache, and more'; }, 3000);
+});

@@ -22,7 +22,7 @@ pub struct Imported {
     pub history: Vec<Value>,
     /// `{url: origin, icon, visits}`, most visited first, at most store::MAX_SITES.
     pub sites: Vec<Value>,
-    /// `{url, title, folder, time}`, in the browser's order.
+    /// `{url, title, folder, time}` and its `icon` if the browser has one, in the browser's order.
     pub bookmarks: Vec<Value>,
 }
 
@@ -129,21 +129,25 @@ fn from_1601(us: i64) -> u64 {
 
 fn chromium(dir: &Path, history: bool, bookmarks: bool) -> Option<Imported> {
     let mut out = Imported::default();
+    let db = Db::open(&dir.join("Favicons"));
+    let table = |name| db.as_ref().and_then(|db| db.table(name));
+    let icons = Icons::new(
+        table("icon_mapping").map(|t| pairs(&t, "page_url", "icon_id")).unwrap_or_default(),
+        table("favicon_bitmaps").map(|t| images(&t, "icon_id", "width", "image_data")).unwrap_or_default(),
+    );
     if history {
         let urls = Db::open(&dir.join("History"))?.table("urls")?;
         let (url, title, visits, last, hidden) = (urls.col("url"), urls.col("title"), urls.col("visit_count"), urls.col("last_visit_time"), urls.col("hidden"));
         let rows = urls.rows.iter().filter(|r| web(url(r).text()) && hidden(r).int() == 0 && last(r).int() > 0);
         let pages: Vec<_> = rows.map(|r| (url(r).text(), title(r).text(), from_1601(last(r).int()), visits(r).int())).collect();
-        let icons = Db::open(&dir.join("Favicons"));
-        let page_icons = icons.as_ref().and_then(|db| db.table("icon_mapping")).map(|t| pairs(&t, "page_url", "icon_id")).unwrap_or_default();
-        let bitmaps = icons.as_ref().and_then(|db| db.table("favicon_bitmaps")).map(|t| images(&t, "icon_id", "width", "image_data")).unwrap_or_default();
-        fill_history(&mut out, &pages, &page_icons, &bitmaps);
+        fill_history(&mut out, &pages, &icons);
     }
     if bookmarks && let Ok(text) = std::fs::read_to_string(dir.join("Bookmarks")) {
         let tree: Value = serde_json::from_str(&text).ok()?;
         for (root, name) in [("bookmark_bar", "Bookmarks bar"), ("other", "Other bookmarks"), ("synced", "Mobile bookmarks")] {
             walk(&tree["roots"][root], name, &mut out.bookmarks);
         }
+        icons.fill(&mut out.bookmarks);
     }
     Some(out)
 }
@@ -167,16 +171,18 @@ fn firefox(dir: &Path, history: bool, bookmarks: bool) -> Option<Imported> {
     let moz = places.table("moz_places")?;
     let (id, url, title, visits, last, hidden) = (moz.col("id"), moz.col("url"), moz.col("title"), moz.col("visit_count"), moz.col("last_visit_date"), moz.col("hidden"));
     let mut out = Imported::default();
+    let db = Db::open(&dir.join("favicons.sqlite"));
+    let table = |name| db.as_ref().and_then(|db| db.table(name));
+    let page_urls: HashMap<i64, String> = table("moz_pages_w_icons").map(|t| pairs(&t, "id", "page_url").into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect()).unwrap_or_default();
+    let page_icons = table("moz_icons_to_pages").map(|t| pairs(&t, "page_id", "icon_id")).unwrap_or_default();
+    let icons = Icons::new(
+        page_icons.into_iter().filter_map(|(page, icon)| Some((page_urls.get(&page.parse().ok()?)?.clone(), icon))).collect(),
+        table("moz_icons").map(|t| images(&t, "id", "width", "data")).unwrap_or_default(),
+    );
     if history {
         let rows = moz.rows.iter().filter(|r| web(url(r).text()) && hidden(r).int() == 0 && last(r).int() > 0);
         let pages: Vec<_> = rows.map(|r| (url(r).text(), title(r).text(), (last(r).int() / 1_000_000) as u64, visits(r).int())).collect();
-        let icons = Db::open(&dir.join("favicons.sqlite"));
-        let table = |name| icons.as_ref().and_then(|db| db.table(name));
-        let page_urls: HashMap<i64, String> = table("moz_pages_w_icons").map(|t| pairs(&t, "id", "page_url").into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect()).unwrap_or_default();
-        let page_icons = table("moz_icons_to_pages").map(|t| pairs(&t, "page_id", "icon_id")).unwrap_or_default();
-        let page_icons = page_icons.into_iter().filter_map(|(page, icon)| Some((page_urls.get(&page.parse().ok()?)?.clone(), icon))).collect::<Vec<_>>();
-        let bitmaps = table("moz_icons").map(|t| images(&t, "id", "width", "data")).unwrap_or_default();
-        fill_history(&mut out, &pages, &page_icons, &bitmaps);
+        fill_history(&mut out, &pages, &icons);
     }
     if bookmarks && let Some(marks) = places.table("moz_bookmarks") {
         let (bid, kind, fk, parent, position, btitle, added, guid) =
@@ -207,6 +213,7 @@ fn firefox(dir: &Path, history: bool, bookmarks: bool) -> Option<Imported> {
         }
         items.sort_by(|x, y| (x.0, &x.1, x.2).cmp(&(y.0, &y.1, y.2)));
         out.bookmarks = items.into_iter().map(|i| i.3).collect();
+        icons.fill(&mut out.bookmarks);
     }
     Some(out)
 }
@@ -233,9 +240,41 @@ fn images(t: &Table, id: &str, width: &str, data: &str) -> HashMap<String, Vec<(
     map
 }
 
-/// The newest pages as history, and the most visited sites (visits added up per site) with an icon: the one
-/// for the site's home page if it has one, else any of its pages'.
-fn fill_history(out: &mut Imported, pages: &[(&str, &str, u64, i64)], page_icons: &[(String, String)], bitmaps: &HashMap<String, Vec<(i64, Vec<u8>)>>) {
+/// A browser's icons: page → icon id, site → the id of one of its pages, and id → its pictures.
+struct Icons {
+    pages: HashMap<String, String>,
+    sites: HashMap<String, String>,
+    pics: HashMap<String, Vec<(i64, Vec<u8>)>>,
+}
+
+impl Icons {
+    fn new(pairs: Vec<(String, String)>, pics: HashMap<String, Vec<(i64, Vec<u8>)>>) -> Icons {
+        let mut sites = HashMap::new();
+        for (page, icon) in &pairs {
+            if let Some(origin) = crate::store::origin(page) {
+                sites.entry(origin).or_insert_with(|| icon.clone());
+            }
+        }
+        Icons { pages: pairs.into_iter().collect(), sites, pics }
+    }
+
+    /// The page's own icon, else any of its site's, as a data: URL.
+    fn of(&self, url: &str) -> Option<String> {
+        let site = crate::store::origin(url).and_then(|o| self.sites.get(&o));
+        self.pages.get(url).into_iter().chain(site).find_map(|id| data_url(self.pics.get(id)?))
+    }
+
+    fn fill(&self, bookmarks: &mut [Value]) {
+        for b in bookmarks {
+            if let Some(icon) = b["url"].as_str().and_then(|u| self.of(u)) {
+                b["icon"] = icon.into();
+            }
+        }
+    }
+}
+
+/// The newest pages as history, and the most visited sites (visits added up per site) with an icon.
+fn fill_history(out: &mut Imported, pages: &[(&str, &str, u64, i64)], icons: &Icons) {
     let mut newest: Vec<_> = pages.to_vec();
     newest.sort_by_key(|p| std::cmp::Reverse(p.2));
     newest.truncate(crate::store::MAX_HISTORY);
@@ -249,19 +288,10 @@ fn fill_history(out: &mut Imported, pages: &[(&str, &str, u64, i64)], page_icons
     let mut sites: Vec<_> = visits.into_iter().collect();
     sites.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     sites.truncate(crate::store::MAX_SITES);
-    let mut icon_of: HashMap<String, (bool, &str)> = HashMap::new(); // origin → (is the home page, icon id)
-    for (page, icon) in page_icons {
-        if let Some(origin) = crate::store::origin(page) {
-            let home = *page == origin;
-            if icon_of.get(&origin).is_none_or(|old| home && !old.0) {
-                icon_of.insert(origin, (home, icon));
-            }
-        }
-    }
     out.sites = sites
         .into_iter()
         .map(|(origin, n)| {
-            let icon = icon_of.get(&origin).and_then(|(_, id)| bitmaps.get(*id)).and_then(|pics| data_url(pics)).unwrap_or_default();
+            let icon = icons.of(&origin).unwrap_or_default();
             json!({ "url": origin, "icon": icon, "visits": n })
         })
         .collect();
@@ -307,7 +337,8 @@ mod tests {
         assert_eq!(got.sites[1]["icon"], "");
         let marks: Vec<_> = got.bookmarks.iter().map(|b| (b["folder"].as_str().unwrap(), b["title"].as_str().unwrap())).collect();
         assert_eq!(marks, [("Bookmarks bar", "News"), ("Bookmarks bar/Work∕Play", "Docs"), ("Other bookmarks", "Later")]);
-        assert!(chromium(&dir.join("Profile 1"), false, true).unwrap().history.is_empty());
+        let only = chromium(&dir.join("Profile 1"), false, true).unwrap();
+        assert!(only.history.is_empty() && only.bookmarks[0]["icon"].as_str().unwrap().starts_with("data:image/png"), "bookmarks alone bring their icons");
     }
 
     #[test]

@@ -16,13 +16,15 @@ after Zen (tabs down the side) and the settings after Brave.
 ## Features
 
 **Tabs**
-- Vertical tabs in a sidebar you can collapse, with hover previews of each tab
+- Vertical tabs in a sidebar you can collapse, or horizontal tabs on top, with hover previews of each tab
 - Pinned tabs, and tab groups you can name, fold and move
 - Memory saver, like Chrome's (off until you turn it on): tabs you haven't used for 15 minutes (or 1 or 4 hours) unload to free memory and reload when you go back. Pinned tabs, tabs playing sound and sites you choose stay active, so chats and mail keep notifying
+- A speaker on tabs playing sound (click it to mute), and mute for a tab or a whole site
 - Reopens your tabs from last time; private windows are never saved
 
 **Privacy** (Shields)
 - Shields, like Brave's: blocks ads and trackers with EasyList and EasyPrivacy (updated weekly, plus optional annoyance and regional lists), skips YouTube's video ads, blocks third-party cookies and fingerprinting, can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
+- Site permissions under the address bar's lock: location, camera, microphone, notifications, clipboard and sound (macOS: camera, microphone and sound; Linux: all but the clipboard)
 - Skips click-tracking redirects (Google, Facebook, YouTube and others) and AMP pages
 - Sites only see your main language, to make you harder to fingerprint
 - Optional Do Not Track; WebRTC IP handling and secure DNS (DNS over HTTPS) on Windows
@@ -30,7 +32,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - Delete browsing data by time range, and choose how long history is kept
 
 **Everyday**
-- Bookmarks: the star in the address bar or Ctrl+D, and a Bookmarks page with your folders
+- Bookmarks: the button left of the address bar or Ctrl+D, a bookmarks bar, a panel with all of them, and a Bookmarks page with your folders in a tree, like Chrome's: nest, drag, rename, sort, and undo
 - Import bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera or Firefox
 - Saved passwords: Nook offers to save them when you sign in and fills them when you pick one; a Passwords page to see, edit, import and export them (CSV)
 - Address bar suggestions from your bookmarks and history, which stay on your computer, and a choice of seven search engines (their search suggestions are off unless you turn them on)
@@ -84,6 +86,7 @@ On macOS, use ⌘ for Ctrl.
 | Alt+← / Alt+→ | Back / forward |
 | Ctrl+D | Bookmark the page |
 | Ctrl+Shift+O | Bookmarks |
+| Ctrl+Shift+B | Show or hide the bookmarks bar |
 | Ctrl+H / Ctrl+J | History / downloads |
 | Ctrl+F | Find in page |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
@@ -144,8 +147,10 @@ named for its system.
 | `src/main.rs` | Startup and the event loop |
 | `src/app.rs`, `src/window.rs` | The browser: windows, tabs, commands |
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
-| `src/store.rs` | Settings, history, bookmarks and other saved data |
+| `src/store.rs` | Settings, history and other saved data |
+| `src/bookmarks.rs` | Bookmarks and their folders |
 | `src/adblock.rs` | Ad and tracker blocking |
+| `src/site.rs` | Site permissions, muting and the tabs' speaker |
 | `src/shields.rs` | Shields' page protections: script blocking and fingerprint randomizing |
 | `src/secure.rs` | "Always use secure connections": https:// first, a warning before http:// |
 | `src/passwords.rs` | Saved passwords and the system keystores that keep them |
@@ -154,5 +159,7 @@ named for its system.
 | `src/platform.rs` | Windows, Linux and macOS specifics |
 | `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
 | `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome, the insecure-site warning |
+| `src/styles/` | The CSS of `src/ui` and `src/pages`, one file per page; `base.css` is shared. The build puts it into the pages |
+| `src/scripts/` | The JavaScript of those pages, one file per page; put in the same way |
 | `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) |
 | `assets/` | Icons and logos |

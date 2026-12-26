@@ -125,7 +125,7 @@ fn saved_rules(dir: &Path) -> Rules {
     Rules { domains: read_lines(dir, "domains.txt"), hide: read_lines(dir, "hide.txt"), youtube: read_lines(dir, "youtube.txt") }
 }
 
-/// Saves freshly downloaded lists (`lists`: the JSON array of their texts, from toolbar.html's fetchLists) and
+/// Saves freshly downloaded lists (`lists`: the JSON array of their texts, from toolbar.js's fetchLists) and
 /// puts them to use; `ready` runs once the engines have them. Bad or partial downloads are ignored.
 pub fn update(dir: &Path, lists: &str, wanted: &[&str], ready: Box<dyn FnOnce()>) {
     let Some(rules) = serde_json::from_str::<Vec<String>>(lists).ok().and_then(|l| parse(&l)) else {

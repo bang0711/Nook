@@ -4,10 +4,31 @@
 use crate::*;
 
 /// Windows: clips the overlay's window to rounded rectangles (`panels`: logical x, y, width, height), or back to
-/// square for the peek sidebar (none). Must match the menu's border-radius in toolbar.html.
+/// square for the peek sidebar (none). Must match the menu's border-radius in toolbar.css.
 #[cfg(target_os = "windows")]
 pub(crate) fn round_corners(view: &WebView, panels: &[(u32, u32, u32, u32)], scale: f64) {
     clip(view, &[], panels, scale);
+}
+
+/// Windows: rounds the corners of a page's own window, so they're round before the page has drawn anything. CORNERS_JS
+/// then draws them smooth on top (this cut has hard edges, just outside its curve). Only when the size changed: it's
+/// called for every frame of the sidebar's animation.
+#[cfg(target_os = "windows")]
+pub(crate) fn round_page(view: &WebView, bounds: &Rect, scale: f64) {
+    use windows::Win32::{Foundation::{HWND, RECT}, Graphics::Gdi::GetWindowRgnBox};
+    use wry::WebViewExtWindows;
+    let (mut hwnd, mut now) = (HWND::default(), RECT::default());
+    let size = bounds.size.to_logical::<u32>(scale);
+    let px = |v: u32| (v as f64 * scale).round() as i32;
+    // SAFETY: Win32 calls on the window wry made to hold this webview.
+    unsafe {
+        if view.controller().ParentWindow(&mut hwnd).is_ok() {
+            GetWindowRgnBox(hwnd, &mut now);
+        }
+    }
+    if (now.right, now.bottom) != (px(size.width), px(size.height)) {
+        round_corners(view, &[(0, 0, size.width, size.height)], scale);
+    }
 }
 
 /// Clips the overlay to some square panels (the peek sidebar) and some rounded ones (menus); none: no clip.
@@ -161,7 +182,7 @@ pub(crate) fn do_not_track(view: &WebView) {
 }
 
 /// A picture of what `view` shows, for the sidebar's tab previews: `done` gets it as a data: URL. Windows hands
-/// back the full-size JPEG (toolbar.html shrinks it); Linux shrinks it here. macOS: none yet (WKWebView's
+/// back the full-size JPEG (toolbar.js shrinks it); Linux shrinks it here. macOS: none yet (WKWebView's
 /// takeSnapshot needs more AppKit than Nook pulls in), so its previews have no picture.
 pub(crate) fn snapshot(view: &WebView, done: impl FnOnce(String) + 'static) {
     #[cfg(target_os = "windows")]
@@ -310,6 +331,20 @@ pub(crate) mod permissions {
             let _ = proxy.send_event(Msg::Permission(tab, id, what));
             true
         });
+    }
+
+    /// The store::PERMISSIONS a question (watch's `what`) is about. Sharing the screen is asked every time.
+    // shortcut: WebKit itself remembers allowed notifications until Nook quits, so blocking them later in the same
+    // session takes effect at the next start; its initialize-notification-permissions signal could fix that.
+    pub fn kinds(what: &str) -> &'static [&'static str] {
+        match what {
+            "camera and microphone" => &["camera", "microphone"],
+            "camera" => &["camera"],
+            "microphone" => &["microphone"],
+            "location" => &["location"],
+            "notifications" => &["notifications"],
+            _ => &[],
+        }
     }
 
     pub fn answer(id: u32, allow: bool) {

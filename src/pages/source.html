@@ -3,44 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Page source</title>
-<style>
-  /* Same palette as history.html. */
-  :root {
-    --text: #2b2633; --muted: #6f6878; --line: rgb(40 20 60 / .1); --base: #f5f0f4; --card: #fff;
-    font: 14px system-ui, sans-serif; color-scheme: light;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root { --text: #ece8f1; --muted: #a59eb0; --line: rgb(255 255 255 / .08); --base: #211b25; --card: #2a2330; color-scheme: dark; }
-  }
-  body { margin: 0; background: var(--base); color: var(--text); }
-  header { position: sticky; top: 0; padding: 14px 20px; background: var(--base); border-bottom: 1px solid var(--line); }
-  h1 { margin: 0; font-size: 15px; font-weight: 600; }
-  #url { margin: 2px 0 0; color: var(--muted); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  /* Line numbers and code are two columns of the same lines (no wrapping, so they stay aligned). */
-  main { display: flex; font: 12.5px/1.55 ui-monospace, "Cascadia Code", Consolas, monospace; }
-  pre { margin: 0; padding: 12px 0; white-space: pre; }
-  #nums { flex: none; padding: 12px 12px 12px 20px; text-align: right; color: var(--muted); user-select: none; border-right: 1px solid var(--line); }
-  #code { flex: 1; min-width: 0; padding-left: 14px; overflow-x: auto; tab-size: 4; }
-  #gone { margin: 48px 24px; color: var(--muted); }
-</style>
+<link rel="stylesheet" href="../styles/source.css">
 </head>
 <body>
 <header><h1>Page source</h1><p id="url"></p></header>
 <main><pre id="nums" aria-hidden="true"></pre><pre id="code"></pre></main>
 <p id="gone" hidden>This source isn't available any more. Open the page again and choose View page source.</p>
-<script>
-  // Filled in by pages.rs: { url, text }, the page's HTML as the site sent it. Text only, never HTML.
-  const SOURCE = /*SOURCE*/{};
-  if (!SOURCE.text) {
-    document.querySelector('main').hidden = true;
-    document.getElementById('gone').hidden = false;
-  } else {
-    const lines = SOURCE.text.split('\n').length;
-    document.getElementById('url').textContent = SOURCE.url;
-    document.getElementById('code').textContent = SOURCE.text;
-    document.getElementById('nums').textContent = Array.from({ length: lines }, (_, i) => i + 1).join('\n');
-    document.title = 'Source of ' + SOURCE.url;
-  }
-</script>
+<script src="../scripts/source.js"></script>
 </body>
 </html>

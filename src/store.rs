@@ -1,5 +1,6 @@
 //! Everything Nook remembers between runs, as small JSON files next to each other in the config folder.
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Visited sites remembered for the start page's tiles, and history entries kept.
@@ -88,6 +89,9 @@ pub struct Settings {
     pub filters: Vec<String>,
     /// Sites with Shields down (valid_site, each covering its subdomains): nothing above applies there.
     pub shields_down: Vec<String>,
+    /// What each site may do, set from its card (menus.rs's site_card). On Windows only its sound: the engine keeps
+    /// the rest itself.
+    pub permissions: Permissions,
     /// Reopen the last session's tabs on start (pinned tabs always come back).
     pub restore: bool,
     /// Days of history kept; 0 keeps it all (up to MAX_HISTORY entries). One of HISTORY_DAYS.
@@ -123,12 +127,20 @@ pub struct Settings {
     pub download_show: bool,
     /// Appearance: one of THEMES ("system" follows the computer's light or dark mode).
     pub theme: String,
+    /// One of TAB_LAYOUTS: tabs in the sidebar, or in a row at the top of the window.
+    pub tab_layout: String,
+    /// One of BOOKMARKS_BARS: when the bookmarks bar shows.
+    pub bookmarks_bar: String,
     /// A home button next to reload, which opens the start page.
     pub home_button: bool,
     /// The tab search button next to the sidebar button (Ctrl+Shift+A works either way).
     pub tab_search_button: bool,
     /// Tab hover cards show a picture of the page (taking it costs a little each time the pointer enters the tabs).
     pub tab_pictures: bool,
+    /// The active tab's highlight glides to the tab you pick.
+    pub tab_slide: bool,
+    /// The sidebar as a pane of glass in the page's own colours (from the same pictures; not on macOS, which has none).
+    pub sidebar_glass: bool,
     /// The zoom new tabs start at, in percent: one of window::ZOOM_STEPS.
     pub page_zoom: u32,
     /// Windows: send "DNT: 1".
@@ -167,6 +179,44 @@ pub fn dns_switches(id: &str, custom: &str) -> Option<String> {
     Some(format!(
         "--enable-features=DnsOverHttps<NookDoH --force-fieldtrials=NookDoH/On --force-fieldtrial-params=NookDoH.On:Fallback/false/Templates/{escaped}"
     ))
+}
+
+/// What sites may do: origin (as store::origin) -> kind -> allowed (true) or blocked (false). Not there: asks, or
+/// for "sound", plays.
+pub type Permissions = BTreeMap<String, BTreeMap<String, bool>>;
+
+/// The kinds a site's card offers, as far as each engine can: WebKit has no clipboard permission, and WKWebView
+/// asks an app about the camera and microphone only.
+pub const PERMISSIONS: &[&str] = if cfg!(target_os = "windows") {
+    &["location", "camera", "microphone", "notifications", "clipboard", "sound"]
+} else if cfg!(target_os = "macos") {
+    &["camera", "microphone", "sound"]
+} else {
+    &["location", "camera", "microphone", "notifications", "sound"]
+};
+
+/// Permissions as saved: web origins and known kinds only.
+fn permissions(v: &Value) -> Permissions {
+    let kinds = |v: &Value| v.as_object().into_iter().flatten().filter(|(k, _)| PERMISSIONS.contains(&k.as_str())).filter_map(|(k, v)| Some((k.clone(), v.as_bool()?))).collect::<BTreeMap<_, _>>();
+    v.as_object().into_iter().flatten().filter(|(o, _)| origin(o).as_ref() == Some(o)).map(|(o, v)| (o.clone(), kinds(v))).filter(|(_, k)| !k.is_empty()).collect()
+}
+
+/// Whether `url`'s site is allowed (true) or blocked (false) to use `kind`; None if it wasn't decided.
+pub fn permission(all: &Permissions, url: &str, kind: &str) -> Option<bool> {
+    all.get(&origin(url)?)?.get(kind).copied()
+}
+
+/// Allows or blocks `kind` for `url`'s site, or forgets the choice (None).
+pub fn set_permission(all: &mut Permissions, url: &str, kind: &str, allow: Option<bool>) {
+    let Some(origin) = origin(url) else { return };
+    let site = all.entry(origin.clone()).or_default();
+    match allow {
+        Some(allow) => drop(site.insert(kind.to_string(), allow)),
+        None => drop(site.remove(kind)),
+    }
+    if site.is_empty() {
+        all.remove(&origin);
+    }
 }
 
 /// Shields' "Block cookies": third-party ones (the default), all, or none.
@@ -229,6 +279,11 @@ pub const SECURE: &[&str] = &["off", "public", "all"];
 
 /// Settings › Appearance › Theme.
 pub const THEMES: &[&str] = &["system", "light", "dark"];
+
+/// Settings › Appearance › Tab layout.
+pub const TAB_LAYOUTS: &[&str] = &["vertical", "horizontal"];
+/// When the bookmarks bar shows: always, only on the start page, or never.
+pub const BOOKMARKS_BARS: &[&str] = &["always", "newtab", "never"];
 
 /// A default page zoom (percent) the zoom buttons can also reach.
 fn page_zoom_ok(n: u32) -> bool {
@@ -311,6 +366,7 @@ impl Default for Settings {
             blocked_count: true,
             filters: Vec::new(),
             shields_down: Vec::new(),
+            permissions: Permissions::new(),
             restore: true,
             history_days: 0,
             webrtc: "default".into(),
@@ -329,9 +385,13 @@ impl Default for Settings {
             js_optimize: true,
             download_show: true,
             theme: "system".into(),
+            tab_layout: "vertical".into(),
+            bookmarks_bar: "always".into(),
             home_button: false,
             tab_search_button: true,
             tab_pictures: true,
+            tab_slide: true,
+            sidebar_glass: true,
             page_zoom: 100,
             dnt: false,
             dns: "off".into(),
@@ -358,6 +418,7 @@ impl Settings {
             blocked_count: v["blocked_count"].as_bool().unwrap_or(d.blocked_count),
             filters: v["filters"].as_array().map_or(d.filters, |a| filters(a.iter().filter_map(Value::as_str))),
             shields_down: v["shields_down"].as_array().map_or(d.shields_down, |a| sites(a.iter().filter_map(Value::as_str))),
+            permissions: permissions(&v["permissions"]),
             restore: v["restore"].as_bool().unwrap_or(d.restore),
             history_days: v["history_days"].as_u64().map(|n| n as u32).filter(|n| HISTORY_DAYS.contains(n)).unwrap_or(d.history_days),
             webrtc: v["webrtc"].as_str().filter(|s| WEBRTC.iter().any(|e| e.0 == *s)).map_or(d.webrtc, String::from),
@@ -376,9 +437,13 @@ impl Settings {
             js_optimize: v["js_optimize"].as_bool().unwrap_or(d.js_optimize),
             download_show: v["download_show"].as_bool().unwrap_or(d.download_show),
             theme: v["theme"].as_str().filter(|t| THEMES.contains(t)).map_or(d.theme, String::from),
+            tab_layout: v["tab_layout"].as_str().filter(|t| TAB_LAYOUTS.contains(t)).map_or(d.tab_layout, String::from),
+            bookmarks_bar: v["bookmarks_bar"].as_str().filter(|t| BOOKMARKS_BARS.contains(t)).map_or(d.bookmarks_bar, String::from),
             home_button: v["home_button"].as_bool().unwrap_or(d.home_button),
             tab_search_button: v["tab_search_button"].as_bool().unwrap_or(d.tab_search_button),
             tab_pictures: v["tab_pictures"].as_bool().unwrap_or(d.tab_pictures),
+            tab_slide: v["tab_slide"].as_bool().unwrap_or(d.tab_slide),
+            sidebar_glass: v["sidebar_glass"].as_bool().unwrap_or(d.sidebar_glass),
             page_zoom: v["page_zoom"].as_u64().map(|n| n as u32).filter(|n| page_zoom_ok(*n)).unwrap_or(d.page_zoom),
             dnt: v["dnt"].as_bool().unwrap_or(d.dnt),
             dns: v["dns"].as_str().filter(|s| *s == "custom" || DNS.iter().any(|e| e.0 == *s)).map_or(d.dns, String::from),
@@ -421,10 +486,10 @@ impl Settings {
             "history_days": self.history_days, "webrtc": self.webrtc, "amp": self.amp, "debounce": self.debounce,
             "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "memory_saver": self.memory_saver, "sleep_minutes": self.sleep_minutes, "keep_active": self.keep_active,
             "aggressive": self.aggressive, "block_scripts": self.block_scripts, "fingerprinting": self.fingerprinting, "cookies": self.cookies,
-            "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down,
+            "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down, "permissions": self.permissions,
             "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
             "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
-            "theme": self.theme, "home_button": self.home_button, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "page_zoom": self.page_zoom,
+            "theme": self.theme, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "page_zoom": self.page_zoom,
         })
     }
 
@@ -466,9 +531,13 @@ impl Settings {
             },
             "dnt" => self.dnt = value == "1",
             "theme" if THEMES.contains(&value) => self.theme = value.into(),
+            "tab_layout" if TAB_LAYOUTS.contains(&value) => self.tab_layout = value.into(),
+            "bookmarks_bar" if BOOKMARKS_BARS.contains(&value) => self.bookmarks_bar = value.into(),
             "home_button" => self.home_button = value == "1",
             "tab_search_button" => self.tab_search_button = value == "1",
             "tab_pictures" => self.tab_pictures = value == "1",
+            "tab_slide" => self.tab_slide = value == "1",
+            "sidebar_glass" => self.sidebar_glass = value == "1",
             "page_zoom" => match value.parse() {
                 Ok(n) if page_zoom_ok(n) => self.page_zoom = n,
                 _ => return false,
@@ -671,9 +740,9 @@ fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Icons longer than this (big data: URLs) aren't copied into every history entry; the page falls back to the
+/// Icons longer than this (big data: URLs) aren't copied into every history entry or bookmark; the page falls back to the
 /// start page's list for those.
-const MAX_HISTORY_ICON: usize = 8_000;
+pub const MAX_HISTORY_ICON: usize = 8_000;
 
 /// The page's icon on its history entry, for the history page and suggestions. Nothing if it has no entry yet.
 pub fn set_history_icon(path: &Path, url: &str, icon: &str) {
@@ -706,32 +775,6 @@ pub fn suggest(history: &[Value], query: &str, limit: usize) -> Vec<Value> {
 
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// Bookmarks, in bookmarks.json: `{url, title, folder, time}` in the order shown. `folder` is a path like
-/// "Bookmarks bar/Work" ("" for the top level).
-pub fn toggle_bookmark(list: &mut Vec<Value>, url: &str, title: &str, now: u64) -> bool {
-    if let Some(i) = list.iter().position(|b| b["url"] == url) {
-        list.remove(i);
-        return false;
-    }
-    list.push(json!({ "url": url, "title": title, "folder": "", "time": now }));
-    true
-}
-
-/// Adds imported bookmarks (same shape) that aren't bookmarked yet, under `folder` when Nook already has
-/// some, so they don't mix with yours. Returns how many were added.
-pub fn add_bookmarks(list: &mut Vec<Value>, new: Vec<Value>, folder: &str) -> usize {
-    let prefix = if list.is_empty() { String::new() } else { format!("{folder}/") };
-    let before = list.len();
-    for mut b in new {
-        if list.iter().any(|old| old["url"] == b["url"]) {
-            continue;
-        }
-        b["folder"] = format!("{prefix}{}", b["folder"].as_str().unwrap_or("")).trim_end_matches('/').into();
-        list.push(b);
-    }
-    list.len() - before
 }
 
 /// Imported history (`{url, title, time}`) into Nook's: one entry per URL at its latest visit, newest first,
@@ -834,9 +877,27 @@ mod tests {
     }
 
     #[test]
+    fn site_permissions() {
+        let mut all = Permissions::new();
+        set_permission(&mut all, "https://meet.example.com/abc?x=1", "camera", Some(true));
+        set_permission(&mut all, "https://meet.example.com/", "sound", Some(false));
+        set_permission(&mut all, "nook://settings", "camera", Some(true));
+        assert_eq!(permission(&all, "https://meet.example.com/other", "camera"), Some(true));
+        assert_eq!(permission(&all, "http://meet.example.com/", "camera"), None, "not over an insecure connection");
+        assert_eq!(permission(&all, "https://example.com/", "camera"), None, "nor its other hosts");
+        assert_eq!(permissions(&json!(all)), all, "survives a restart");
+        set_permission(&mut all, "https://meet.example.com/", "camera", None);
+        set_permission(&mut all, "https://meet.example.com/", "sound", None);
+        assert!(all.is_empty(), "nothing left behind, so nothing says you were there");
+        assert!(permissions(&json!({ "file:///x": { "camera": true }, "https://a.b/": { "root": true, "camera": "yes" } })).is_empty());
+    }
+
+    #[test]
     fn appearance_settings() {
         let mut s = Settings::default();
-        assert!(s.theme == "system" && !s.home_button && s.tab_pictures && s.page_zoom == 100);
+        assert!(s.bookmarks_bar == "always" && !s.set("bookmarks_bar", "maybe") && s.set("bookmarks_bar", "newtab"));
+        assert!(s.tab_layout == "vertical" && !s.set("tab_layout", "round") && s.set("tab_layout", "horizontal"));
+        assert!(s.theme == "system" && !s.home_button && s.tab_pictures && s.sidebar_glass && s.set("sidebar_glass", "0") && !s.sidebar_glass && s.tab_slide && s.set("tab_slide", "0") && !s.tab_slide && s.page_zoom == 100);
         assert!(s.set("theme", "dark") && !s.set("theme", "blue") && s.theme == "dark");
         assert!(s.set("page_zoom", "67") && s.set("page_zoom", "125") && s.page_zoom == 125);
         assert!(!s.set("page_zoom", "120") && !s.set("page_zoom", "x"), "only the zoom buttons' steps");
@@ -895,16 +956,6 @@ mod tests {
         merge_sites(&sites, vec![json!({ "url": "https://a/", "icon": "a.png", "visits": 9 }), json!({ "url": "https://b/", "icon": "x.png", "visits": 1 })]);
         assert_eq!(read_list(&sites), vec![json!({ "url": "https://a/", "icon": "a.png", "visits": 11 }), json!({ "url": "https://b/", "icon": "b.png", "visits": 6 })]);
         let _ = std::fs::remove_dir_all(&dir);
-
-        let mut marks = Vec::new();
-        assert!(toggle_bookmark(&mut marks, "https://a/", "A", 1));
-        let imported = vec![json!({ "url": "https://a/", "title": "A", "folder": "Bookmarks bar", "time": 0 }), json!({ "url": "https://n/", "title": "N", "folder": "", "time": 0 })];
-        assert_eq!(add_bookmarks(&mut marks, imported.clone(), "Imported from Brave"), 1);
-        assert_eq!(marks[1]["folder"], "Imported from Brave");
-        assert!(!toggle_bookmark(&mut marks, "https://a/", "A", 2));
-        let mut fresh = Vec::new();
-        assert_eq!(add_bookmarks(&mut fresh, imported, "Imported from Brave"), 2);
-        assert_eq!(fresh[0]["folder"], "Bookmarks bar"); // nothing to keep apart from
     }
 
     #[test]

@@ -1,0 +1,15 @@
+.card + .card { margin-top: 16px; }
+.card h2 { margin: 0; padding: 16px 18px 8px; font-size: 13px; color: var(--muted); }
+.entry { height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 8px 0 18px; }
+.entry:hover, .entry.picked { background: var(--hover); }
+.card .entry:last-child { margin-bottom: 8px; }
+time { width: 64px; flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.fav { width: 16px; height: 16px; flex: none; border-radius: 3px; color: var(--muted); }
+.entry a { min-width: 0; color: inherit; text-decoration: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.entry a:hover { text-decoration: underline; }
+/* A long title gives way first; the site keeps its name up to 40% of the row, and ⋮ stays at the end. */
+.host { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.entry > button.icon { margin-left: auto; }
+/* Selecting rows turns the top bar into Brave's "N selected · Cancel · Delete" bar. */
+#picked { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; font-size: 15px; font-weight: 600; }
+#picked span { flex: 1; }

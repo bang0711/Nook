@@ -5,7 +5,9 @@
   const corner = (at, pos) => `radial-gradient(circle at ${at}, transparent 11.5px, #000 12px) ${pos} / 12px 12px no-repeat`;
   const mask = [corner('100% 100%', 'top left'), corner('0 100%', 'top right'), corner('100% 0', 'bottom left'), corner('0 0', 'bottom right')].join(',');
   const root = host.attachShadow({ mode: 'closed' });
-  root.innerHTML = `<style>
+  // Made without innerHTML and <style>, which sites can forbid (YouTube does: Trusted Types).
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`
     :host { --left: 240px; --top: 76px;
       --bg: linear-gradient(160deg, #ece7f6, #f4ece6);
       --shadow: 0 1px 2px rgb(40 20 60 / .08), 0 4px 16px rgb(40 20 60 / .10); }
@@ -18,8 +20,12 @@
     .corners { -webkit-mask: ${mask}; mask: ${mask}; }
     .veil { opacity: 0; transition: opacity 0s ease; }
     .card { position: absolute; inset: 0; border-radius: 12px; box-shadow: var(--shadow); }
-  </style><div class="bg veil"></div><div class="bg corners"><div class="card"></div></div>`;
-  const veil = root.querySelector('.veil');
+  `);
+  root.adoptedStyleSheets = [sheet];
+  const div = (className) => Object.assign(document.createElement('div'), { className });
+  const veil = div('bg veil'), corners = div('bg corners');
+  corners.append(div('card'));
+  root.append(veil, corners);
   window.__nookVeil = (opacity, ms) => {
     veil.style.transitionDuration = ms + 'ms';
     veil.style.opacity = opacity;

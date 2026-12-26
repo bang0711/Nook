@@ -25,24 +25,25 @@
     return out;
   }
 
+  // Style sheets made this way, not with innerHTML or <style>: sites can forbid those (YouTube: Trusted Types).
+  const sheet = (css) => { const made = new CSSStyleSheet(); made.replaceSync(css); return made; };
+  const colours = sheet('::highlight(nook-find){background-color:#ffe168;color:#1d1a10}::highlight(nook-find-now){background-color:#ff9440;color:#1d1a10}');
+
   function paint() {
     if (painter) {
       CSS.highlights.set('nook-find', new Highlight(...hits.map((h) => h.range)));
       CSS.highlights.set('nook-find-now', new Highlight(...(at >= 0 ? [hits[at].range] : [])));
-      if (!document.getElementById('nook-find-style')) {
-        const style = Object.assign(document.createElement('style'), { id: 'nook-find-style' });
-        style.textContent = '::highlight(nook-find){background-color:#ffe168;color:#1d1a10}::highlight(nook-find-now){background-color:#ff9440;color:#1d1a10}';
-        (document.head || document.documentElement).append(style);
-      }
+      if (!document.adoptedStyleSheets.includes(colours)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, colours];
     }
     if (!hits.length) return host?.remove();
     if (!host) {
       host = document.createElement('nook-findmap');
       host.style.cssText = 'all:initial!important;display:block!important;position:fixed!important;top:0!important;right:0!important;bottom:0!important;width:12px!important;z-index:2147483646!important;pointer-events:none!important';
       map = host.attachShadow({ mode: 'closed' });
+      map.adoptedStyleSheets = [sheet('i{position:absolute;right:2px;width:8px;height:3px;margin-top:-1px;border-radius:2px;background:#e8b800;pointer-events:auto;cursor:pointer}i.now{height:5px;margin-top:-2px;background:#ff7a1a;z-index:1}')];
     }
     const height = Math.max(document.documentElement.scrollHeight, innerHeight);
-    map.innerHTML = '<style>i{position:absolute;right:2px;width:8px;height:3px;margin-top:-1px;border-radius:2px;background:#e8b800;pointer-events:auto;cursor:pointer}i.now{height:5px;margin-top:-2px;background:#ff7a1a;z-index:1}</style>';
+    map.replaceChildren();
     hits.forEach((h, k) => {
       const mark = document.createElement('i');
       mark.style.top = (h.y / height * 100) + '%';

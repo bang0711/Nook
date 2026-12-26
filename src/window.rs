@@ -2,10 +2,10 @@
 
 use crate::*;
 
-pub(crate) const SIDEBAR_W: u32 = 240; // must match --sidebar in toolbar.html
-pub(crate) const RAIL_W: u32 = 52; // collapsed sidebar; must match --rail in toolbar.html
-pub(crate) const GAP: u32 = 8; // must match --gap in toolbar.html
-pub(crate) const TOP_H: u32 = 72; // title row + address row; must match --top in toolbar.html
+pub(crate) const SIDEBAR_W: u32 = 240; // must match --sidebar in toolbar.css
+pub(crate) const RAIL_W: u32 = 52; // collapsed sidebar; must match --rail in toolbar.css
+pub(crate) const GAP: u32 = 8; // must match --gap in toolbar.css
+pub(crate) const TOP_H: u32 = 72; // title row + address row; must match --top in toolbar.css. Pages start at Win::top()
 pub(crate) const ZOOM_STEPS: &[f64] = &[0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
 /// Settings as Nook started with them: the engine reads its switches (WebRTC policy, secure DNS) only then.
@@ -13,7 +13,7 @@ pub(crate) static STARTUP: std::sync::OnceLock<Settings> = std::sync::OnceLock::
 
 /// The closing animation plays inside the window, so it looks the same on every OS. Minimize and
 /// maximize are left to the OS, which animates the live window (animating the contents first left
-/// an empty window growing or shrinking). Keep in sync with the .15s "out" transition in toolbar.html.
+/// an empty window growing or shrinking). Keep in sync with the .15s "out" transition in toolbar.css.
 pub(crate) const LEAVE_MS: u64 = 160;
 
 pub(crate) struct Tab {
@@ -27,6 +27,13 @@ pub(crate) struct Tab {
     pub(crate) last_used: Instant,
     /// The page is playing sound: keep it awake.
     pub(crate) playing: bool,
+    /// Its speaker shows in the sidebar: while it plays and a moment after (App::sound). `sounds` counts the changes.
+    pub(crate) speaker: bool,
+    pub(crate) sounds: u32,
+    /// Muted from its menu or speaker, wherever it goes.
+    pub(crate) muted: bool,
+    /// The muted site (store::origin) this tab was unmuted on by hand.
+    pub(crate) loud: Option<String>,
     /// Pinned tabs stay at the top of the sidebar and always come back after a restart.
     pub(crate) pinned: bool,
     /// The tab group it's in (a Group's id). Pinned tabs are never in one.
@@ -40,7 +47,7 @@ pub(crate) struct Tab {
 /// of new ones it hasn't shown yet (one Msg::Blocked per burst, not one per request).
 pub(crate) type Blocked = std::sync::Arc<(std::sync::atomic::AtomicU32, std::sync::atomic::AtomicBool)>;
 
-/// Colours a tab group can have; toolbar.html's .g-<name> classes hold the shades.
+/// Colours a tab group can have; toolbar.css's .g-<name> classes hold the shades.
 pub(crate) const GROUP_COLORS: [&str; 8] = ["purple", "blue", "cyan", "green", "yellow", "orange", "red", "pink"];
 
 /// A named, coloured set of tabs that sit together in the sidebar and can be folded away.
@@ -110,7 +117,7 @@ pub(crate) fn move_group(tabs: &mut Vec<Tab>, id: u32, to: usize) {
 
 impl Tab {
     pub(crate) fn new(id: u32, url: &str) -> Tab {
-        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, pinned: false, group: None, loading: false, zoom: 1.0, blocked: Blocked::default() }
+        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, zoom: 1.0, blocked: Blocked::default() }
     }
 
     pub(crate) fn url(&self) -> String {
@@ -290,14 +297,16 @@ pub(crate) struct Shared {
     pub(crate) proxy: EventLoopProxy<Msg>,
     pub(crate) settings: Settings,
     pub(crate) downloads: Vec<Download>,
-    /// bookmarks.json (store::toggle_bookmark), kept here for the address bar's star and suggestions.
+    /// bookmarks.json (bookmarks.rs), kept here for the bookmark button and suggestions.
     pub(crate) bookmarks: Vec<Value>,
     /// Saved passwords (passwords.rs), read from the system keystore at startup.
     pub(crate) vault: passwords::Vault,
     /// Recently closed tabs' URLs, for Ctrl+Shift+T. Not kept for private windows.
     pub(crate) closed: Vec<Closed>,
+    /// Private windows' version of Settings::permissions: only in memory, gone when the last one closes.
+    pub(crate) private_permissions: store::Permissions,
     pub(crate) next_tab: u32,
-    /// The system asks for less motion (reported by toolbar.html): no closing fade.
+    /// The system asks for less motion (reported by toolbar.js): no closing fade.
     pub(crate) reduce_motion: bool,
     /// Pages may ask for new windows via shortcut messages: at most one a second.
     pub(crate) last_new_window: Option<Instant>,
@@ -320,7 +329,7 @@ pub(crate) struct Win {
     pub(crate) bar: WebView,
     pub(crate) overlay: WebView,
     pub(crate) overlay_mode: Overlay,
-    /// A menu drawn while parked, waiting for toolbar.html's "shown:N" to come in: N, then its x, y, w, h.
+    /// A menu drawn while parked, waiting for toolbar.js's "shown:N" to come in: N, then its x, y, w, h.
     pub(crate) overlay_at: Option<(u32, u32, u32, u32, u32)>,
     pub(crate) overlay_seq: u32,
     /// The overlay shows the downloads bubble, which redraws as downloads change.
@@ -329,6 +338,8 @@ pub(crate) struct Win {
     pub(crate) logins: bool,
     /// Where the Shields button's right edge is, so its panel stays put when its switch redraws it.
     pub(crate) shields_right: u32,
+    /// Where the address bar's lock is, for the site card under it (site.rs).
+    pub(crate) site_x: u32,
     /// The address field's place and text at the last keystroke (x, width, text), for redrawing suggestions.
     pub(crate) typing: (u32, u32, String),
     /// The search engine's suggestions (suggest.rs), and the text they're for.
@@ -342,12 +353,25 @@ pub(crate) struct Win {
     pub(crate) groups: Vec<Group>,
     /// The sidebar's Pinned section is folded away.
     pub(crate) pins_collapsed: bool,
+    /// The sidebar is folded to a rail of icons (only while it's showing: see rail()).
     pub(crate) collapsed: bool,
+    /// Settings › Appearance › Tab layout: the tabs are in the title row and there's no sidebar.
+    pub(crate) on_top: bool,
+    /// Settings › Appearance › Bookmarks bar (see has_bar()).
+    pub(crate) bar_when: String,
+    /// Where the open menu is, and its width (menus.rs's resize_menu).
+    pub(crate) menu_at: (u32, u32, u32),
     /// Private windows: no history, no saved session, and site data that's forgotten when they close.
     pub(crate) private: bool,
     pub(crate) quitting: bool,
-    /// Permission requests waiting for an answer (Linux; WebView2 and WebKit on macOS show their own): (tab, request, question).
-    pub(crate) prompts: Vec<(u32, u32, String)>,
+    /// Permission requests waiting for an answer (Linux; WebView2 and WebKit on macOS show their own): (tab, request,
+    /// question, the page asking, what it wants).
+    pub(crate) prompts: Vec<(u32, u32, String, String, &'static str)>,
+}
+
+/// Settings › Appearance › Glass sidebar. macOS gives no pictures of pages to make it from (platform::snapshot).
+fn glass(s: &Shared) -> bool {
+    s.settings.sidebar_glass && !cfg!(target_os = "macos")
 }
 
 impl Win {
@@ -378,7 +402,7 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
-        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, private, quitting: false, prompts: Vec::new() })
+        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), menu_at: (0, 0, 0), private, quitting: false, prompts: Vec::new() })
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -386,13 +410,26 @@ impl Win {
     }
 
     pub(crate) fn sidebar_w(&self) -> u32 {
-        if self.collapsed { RAIL_W } else { SIDEBAR_W }
+        if self.on_top { GAP } else if self.collapsed { RAIL_W } else { SIDEBAR_W }
+    }
+
+    /// Whether the sidebar shows as a rail of icons, which opens the peek sidebar.
+    pub(crate) fn rail(&self) -> bool {
+        self.collapsed && !self.on_top
+    }
+
+    /// Moves the tabs to where the setting says: the sidebar, or the title row.
+    pub(crate) fn set_tab_layout(&mut self, s: &Shared) -> wry::Result<()> {
+        self.on_top = s.settings.tab_layout == "horizontal";
+        self.hide_overlay()?;
+        self.layout()?;
+        self.render(s)
     }
 
     /// Where pages go when the sidebar is `left` px wide.
     pub(crate) fn page_rect(&self, left: u32) -> Rect {
         let (w, h) = self.host.size();
-        rect(left, TOP_H, w.saturating_sub(left + GAP), h.saturating_sub(TOP_H + GAP))
+        rect(left, self.top(), w.saturating_sub(left + GAP), h.saturating_sub(self.top() + GAP))
     }
 
     pub(crate) fn content_rect(&self) -> Rect {
@@ -401,17 +438,24 @@ impl Win {
 
     /// Moves one page to follow a sidebar that's `left` px wide, including its rounded-corner layer.
     pub(crate) fn place(&self, view: &WebView, left: u32) -> wry::Result<()> {
-        view.set_bounds(self.page_rect(left))?;
-        view.evaluate_script(&format!("window.__nookLayout?.({left}, {TOP_H})"))
+        self.set_page_bounds(view, self.page_rect(left))?;
+        view.evaluate_script(&format!("window.__nookLayout?.({left}, {})", self.top()))
+    }
+
+    fn set_page_bounds(&self, view: &WebView, bounds: Rect) -> wry::Result<()> {
+        view.set_bounds(bounds)?;
+        #[cfg(target_os = "windows")]
+        round_page(view, &bounds, self.host.window.scale_factor());
+        Ok(())
     }
 
     /// Like `place`, but only moves the page: during the sidebar animation it keeps its widest (rail) size,
     /// so the site lays out once instead of every frame. Its right edge briefly runs past the window.
     pub(crate) fn slide(&self, view: &WebView, left: u32) -> wry::Result<()> {
         let mut bounds = self.page_rect(RAIL_W);
-        bounds.position = LogicalPosition::new(left, TOP_H).into();
-        view.set_bounds(bounds)?;
-        view.evaluate_script(&format!("window.__nookLayout?.({left}, {TOP_H})"))
+        bounds.position = LogicalPosition::new(left, self.top()).into();
+        self.set_page_bounds(view, bounds)?;
+        view.evaluate_script(&format!("window.__nookLayout?.({left}, {})", self.top()))
     }
 
     pub(crate) fn active_view(&self) -> Option<&WebView> {
@@ -467,7 +511,7 @@ impl Win {
         if register {
             builder = builder.with_custom_protocol("nook".into(), |_, req| nook_page(&req.uri().to_string()));
         }
-        // Nook's pages start on their own colour (--base in newtab.html) instead of the engine's white, which
+        // Nook's pages start on their own colour (--base in newtab.css) instead of the engine's white, which
         // flashed for a moment on every new tab. Websites keep the engine's default.
         if internal(url).is_some() {
             let dark = self.host.window.theme() == Theme::Dark;
@@ -495,6 +539,10 @@ impl Win {
         if s.settings.one_language {
             builder = builder.with_initialization_script_for_main_only(ONE_LANGUAGE_JS, false);
         }
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.with_initialization_script(MEDIA_JS).with_permission_handler(move |kind| site::capture::answer(id, kind));
+        }
         let dnt = cfg!(target_os = "windows") && s.settings.dnt;
         if dnt {
             builder = builder.with_initialization_script_for_main_only(DNT_JS, false);
@@ -514,7 +562,6 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_initialization_script(ICON_JS)
                 .with_initialization_script(CORNERS_JS)
-                .with_initialization_script(MEDIA_JS)
                 .with_initialization_script(FIND_JS)
                 .with_initialization_script(CONTEXT_JS)
                 .with_initialization_script(PASSWORDS_JS)
@@ -553,6 +600,11 @@ impl Win {
             }
         }
         drop(blocked); // Windows' filter has its own handle
+        #[cfg(not(target_os = "macos"))]
+        {
+            let p7 = s.proxy.clone();
+            site::watch_sound(&view, move |playing| drop(p7.send_event(Msg::Sound(id, playing))));
+        }
         adblock::apply(&view, s.settings.block_ads && s.settings.shields_up(url));
         #[cfg(target_os = "linux")]
         {
@@ -573,14 +625,16 @@ impl Win {
 
     pub(crate) fn select(&mut self, s: &mut Shared, i: usize) -> wry::Result<()> {
         let now = Instant::now();
+        // How the tab looks as you leave it, unless it hasn't had time to draw.
+        if self.active != i && self.tabs.get(self.active).is_some_and(|t| t.last_used.elapsed() > Duration::from_millis(500)) {
+            self.picture(s);
+        }
         if let Some(previous) = self.tabs.get_mut(self.active) {
             previous.last_used = now;
             // Nook's own pages reload instantly, so a background one sleeps at once: each awake tab is a browser
             // process (~15 MB on Windows). Not downloads: a download it retried may still be running.
             if self.active != i && matches!(internal(&previous.url()), Some("newtab" | "settings" | "history")) {
-                previous.url = previous.url();
-                previous.view = None;
-                previous.loading = false;
+                unload(previous);
             }
         }
         self.active = i;
@@ -590,16 +644,43 @@ impl Win {
             self.tabs[i].view = Some(self.build_view(s, id, &url, zoom, blocked)?);
         }
         self.tabs[i].last_used = now;
+        self.apply_site(s, i);
+        // In place, and round, before it shows.
+        if let Some(view) = &self.tabs[i].view {
+            self.place(view, self.sidebar_w())?;
+        }
         for (j, tab) in self.tabs.iter().enumerate() {
             if let Some(view) = &tab.view {
                 view.set_visible(j == i)?;
                 set_background(view, j != i);
             }
         }
-        if let Some(view) = &self.tabs[i].view {
-            self.place(view, self.sidebar_w())?;
-        }
+        self.picture_soon(s);
         self.render(s)
+    }
+
+    /// For tab hover cards, and for the sidebar's glass.
+    fn takes_pictures(&self, s: &Shared) -> bool {
+        s.settings.tab_pictures || (glass(s) && !self.on_top)
+    }
+
+    /// Takes a picture of the tab on screen for its preview (only a tab that's showing has one to take).
+    pub(crate) fn picture(&self, s: &Shared) {
+        if let (Some(view), true, false) = (self.active_view(), self.takes_pictures(s), self.tabs[self.active].loading) {
+            let (proxy, id) = (s.proxy.clone(), self.tabs[self.active].id);
+            snapshot(view, move |url| drop(proxy.send_event(Msg::Thumb(id, url))));
+        }
+    }
+
+    /// The same in half a second, once the page has drawn. This is the one to count on: a picture asked for on leaving
+    /// a tab is fresher, but often comes too late, the tab being hidden right after.
+    pub(crate) fn picture_soon(&self, s: &Shared) {
+        let (Some(tab), true) = (self.tabs.get(self.active), self.takes_pictures(s)) else { return };
+        let (proxy, id) = (s.proxy.clone(), tab.id);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = proxy.send_event(Msg::Picture(id));
+        });
     }
 
     /// Memory saver, like Chrome's: closes the page of a background tab unused for the chosen time, and reloads it
@@ -679,10 +760,12 @@ impl Win {
     }
 
     pub(crate) fn render(&self, s: &Shared) -> wry::Result<()> {
-        let tabs: Vec<_> = self
-            .tabs
-            .iter()
-            .map(|t| json!({ "id": t.id, "title": t.title, "url": display_url(&t.url()), "icon": t.icon, "asleep": t.view.is_none(), "pinned": t.pinned, "group": t.group, "loading": t.loading }))
+        let permissions = s.permissions(self.private);
+        let tabs: Vec<_> = (self.tabs.iter())
+            .map(|t| {
+                let url = t.url();
+                json!({ "id": t.id, "title": t.title, "url": display_url(&url), "icon": t.icon, "asleep": t.view.is_none(), "pinned": t.pinned, "group": t.group, "loading": t.loading, "speaker": t.speaker, "muted": t.silent(permissions, &url) })
+            })
             .collect();
         let Some(active) = self.tabs.get(self.active) else { return Ok(()) };
         let url = active.url();
@@ -700,7 +783,11 @@ impl Win {
             "home": s.settings.home_button,
             "tabSearch": s.settings.tab_search_button,
             "pictures": s.settings.tab_pictures,
-            "collapsed": self.collapsed,
+            "glass": glass(s),
+            "slide": s.settings.tab_slide,
+            "collapsed": self.rail(),
+            "top": self.on_top,
+            "bar": self.has_bar(),
             "groups": self.groups.iter().map(Group::json).collect::<Vec<_>>(),
             "pinsCollapsed": self.pins_collapsed,
             "maximized": self.host.window.is_maximized(),
@@ -816,15 +903,19 @@ impl Win {
     /// Starts editing group `id`'s name in whichever sidebar is showing: the peek one, or the full one. The rail
     /// has no room for it.
     fn rename_group(&self, id: u32) -> wry::Result<()> {
-        let view = if self.overlay_mode == Overlay::Peek { &self.overlay } else if !self.collapsed { &self.bar } else { return Ok(()) };
+        let view = if self.overlay_mode == Overlay::Peek { &self.overlay } else if !self.rail() { &self.bar } else { return Ok(()) };
         view.evaluate_script(&format!("renameGroup({id})"))?;
         view.focus()
     }
 
-    /// Opens a menu beside the sidebar, level with the pointer (like Zen's), so it never covers the tab list. The
-    /// peek sidebar stays out under it.
-    fn sidebar_menu(&mut self, items: Value, y: u32) -> wry::Result<()> {
-        if self.overlay_mode == Overlay::Peek { self.peek_menu(json!({ "items": items }), y, 220) } else { self.menu(Overlay::Menu, json!({ "items": items }), self.sidebar_w() + GAP, y, 220) }
+    /// Opens a menu right next to the tabs, level with the pointer (like Zen's), so it never covers them: they end
+    /// GAP before the sidebar does, and it starts halfway into that. The peek sidebar stays out under it. With the
+    /// tabs on top it opens at (x, y), which toolbar.js puts right under the tab.
+    fn sidebar_menu(&mut self, items: Value, x: u32, y: u32) -> wry::Result<()> {
+        if self.on_top {
+            return self.menu(Overlay::Menu, json!({ "items": items }), x, y, 220);
+        }
+        if self.overlay_mode == Overlay::Peek { self.peek_menu(json!({ "items": items }), y, 220) } else { self.menu(Overlay::Menu, json!({ "items": items }), self.sidebar_w() - GAP / 2, y, 220) }
     }
 
     pub(crate) fn find(&self, text: &str, backwards: bool) -> wry::Result<()> {
@@ -919,22 +1010,17 @@ impl Win {
             }
             "switch" if index.is_some() => self.select(s, index.unwrap_or(0))?,
             "preview" => {
-                // "tab id,top,height" from the full sidebar.
+                // "tab id,top,height,left" from the full sidebar or the tabs on top.
                 let mut parts = arg.split(',').map(|p| p.parse::<f64>().unwrap_or(0.0).max(0.0) as u32);
-                let (id, top, height) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+                let mut next = || parts.next().unwrap_or(0);
+                let (id, top, height, left) = (next(), next(), next(), next());
                 if self.tabs.iter().any(|t| t.id == id) {
-                    self.preview(id, top, height)?;
+                    self.preview(id, left, top, height)?;
                 }
             }
             "preview-off" if self.overlay_mode == Overlay::Preview => self.hide_overlay()?,
-            "snap" => {
-                // The pointer came into the tab list: take a picture of the tab on screen while it's still showing,
-                // for its preview once you've moved to another.
-                if let Some(view) = self.active_view() {
-                    let (proxy, id) = (s.proxy.clone(), self.tabs[self.active].id);
-                    snapshot(view, move |url| drop(proxy.send_event(Msg::Thumb(id, url))));
-                }
-            }
+            // The pointer came into the tab list: a fresh picture of the tab on screen, which you may be about to leave.
+            "snap" => self.picture(s),
             "next" => self.select(s, (self.active + 1) % self.tabs.len())?,
             "prev" => self.select(s, (self.active + self.tabs.len() - 1) % self.tabs.len())?,
             // Ctrl+1..8 pick that tab, Ctrl+9 the last one, like other browsers.
@@ -990,23 +1076,29 @@ impl Win {
                     }
                     // Dismissing a permission prompt blocks the request, like closing the bubble in other browsers.
                     if !self.prompts.is_empty() {
-                        return self.command(s, "perm", "deny");
+                        return self.command(s, "perm", "dismiss");
                     }
                 }
             }
             "perm" => {
                 if !self.prompts.is_empty() {
-                    let (_, _request, _) = self.prompts.remove(0);
+                    let (_, _request, _, _url, _what) = self.prompts.remove(0);
                     #[cfg(target_os = "linux")]
-                    permissions::answer(_request, arg == "allow");
+                    {
+                        permissions::answer(_request, arg == "allow");
+                        // An answer is remembered, like in other browsers; just closing the question isn't one.
+                        for kind in permissions::kinds(_what).iter().filter(|_| arg != "dismiss") {
+                            s.permit(self.private, &_url, kind, Some(arg == "allow"));
+                        }
+                    }
                     self.hide_overlay()?;
                     self.show_prompt()?;
                 }
             }
             "tabmenu" => {
-                // "i,x,y" in window coordinates (x unused: the menu goes beside the sidebar).
+                // "i,x,y" in window coordinates (x only for tabs on top: else the menu goes beside the sidebar).
                 let mut parts = arg.split(',').map(|p| p.parse::<f64>().unwrap_or(0.0) as u32);
-                let (i, _, y) = (parts.next().unwrap_or(0) as usize, parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+                let (i, x, y) = (parts.next().unwrap_or(0) as usize, parts.next().unwrap_or(0), parts.next().unwrap_or(0));
                 let Some(tab) = self.tabs.get(i) else { return Ok(Action::None) };
                 let mut items = vec![
                     json!({ "icon": "pin", "label": if tab.pinned { "Unpin tab" } else { "Pin tab" }, "cmd": format!("pin:{i}") }),
@@ -1014,25 +1106,39 @@ impl Win {
                     // Like Chrome's memory saver, by hand: not the tab you're on, nor one already unloaded.
                     json!({ "icon": "unload", "label": "Unload tab", "cmd": format!("unload:{i}"), "disabled": i == self.active || tab.view.is_none() }),
                     json!({ "sep": true }),
-                    json!({ "icon": "group", "label": "Add to new group", "cmd": format!("group-new:{i}") }),
                 ];
+                let (url, all) = (tab.url(), s.permissions(self.private));
+                let sound = |mute: bool| if mute { ("muted", "Mute") } else { ("sound", "Unmute") };
+                let (icon, verb) = sound(!tab.silent(all, &url));
+                items.push(json!({ "icon": icon, "label": format!("{verb} tab"), "cmd": format!("mute-tab:{i}") }));
+                if is_web(&url) && internal(&url).is_none() {
+                    let (icon, verb) = sound(store::permission(all, &url, "sound") != Some(false));
+                    items.push(json!({ "icon": icon, "label": format!("{verb} site"), "cmd": format!("mute-site:{i}") }));
+                    items.push(json!({ "icon": "settings", "label": "Site permissions", "cmd": format!("site-tab:{i}") }));
+                }
+                items.extend([json!({ "sep": true }), json!({ "icon": "group", "label": "Add to new group", "cmd": format!("group-new:{i}") })]);
                 for g in self.groups.iter().filter(|g| Some(g.id) != tab.group) {
                     items.push(json!({ "dot": g.color, "label": format!("Add to {}", g.name), "cmd": format!("group-add:{i},{}", g.id) }));
                 }
                 if tab.group.is_some() {
                     items.push(json!({ "icon": "ungroup", "label": "Remove from group", "cmd": format!("group-leave:{i}") }));
                 }
-                items.extend([json!({ "sep": true }), json!({ "icon": "stop", "label": "Close tab", "cmd": format!("close:{i}") })]);
-                self.sidebar_menu(items.into(), y)?;
+                items.extend([
+                    json!({ "sep": true }),
+                    json!({ "icon": if self.on_top { "sidebar" } else { "window" }, "label": if self.on_top { "Use vertical tabs" } else { "Use horizontal tabs" }, "cmd": "tab-layout" }),
+                    json!({ "sep": true }),
+                    json!({ "icon": "stop", "label": "Close tab", "cmd": format!("close:{i}") }),
+                ]);
+                self.sidebar_menu(items.into(), x, y)?;
             }
             "groupmenu" => {
                 // "id,x,y" in window coordinates.
                 let mut parts = arg.split(',').map(|p| p.parse::<f64>().unwrap_or(0.0) as u32);
-                let (id, _, y) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+                let (id, x, y) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
                 let Some(g) = self.groups.iter().find(|g| g.id == id) else { return Ok(Action::None) };
                 let swatches: Vec<_> = GROUP_COLORS.iter().map(|c| json!({ "color": c, "on": *c == g.color, "cmd": format!("group-color:{id},{c}") })).collect();
                 let mut items = vec![json!({ "swatches": swatches }), json!({ "sep": true })];
-                if self.overlay_mode == Overlay::Peek || !self.collapsed {
+                if self.overlay_mode == Overlay::Peek || !self.rail() {
                     items.push(json!({ "icon": "edit", "label": "Rename group", "cmd": format!("group-rename:{id}") }));
                 }
                 let first = self.tabs.iter().position(|t| t.group == Some(id)).unwrap_or(0);
@@ -1045,7 +1151,7 @@ impl Win {
                     json!({ "sep": true }),
                     json!({ "icon": "stop", "label": "Close group", "cmd": format!("group-close:{id}") }),
                 ]);
-                self.sidebar_menu(items.into(), y)?;
+                self.sidebar_menu(items.into(), x, y)?;
             }
             "group-new" if index.is_some() => {
                 let i = index.unwrap_or(0);
@@ -1182,7 +1288,7 @@ impl Win {
         if self.private {
             return None;
         }
-        let tabs: Vec<_> = self.tabs.iter().map(|t| json!({ "url": t.url(), "title": t.title, "icon": t.icon, "pinned": t.pinned, "group": t.group })).collect();
+        let tabs: Vec<_> = self.tabs.iter().map(|t| json!({ "url": t.url(), "title": t.title, "icon": t.icon, "pinned": t.pinned, "group": t.group, "muted": t.muted })).collect();
         let groups: Vec<_> = self.groups.iter().map(Group::json).collect();
         Some(json!({ "tabs": tabs, "active": self.active, "groups": groups, "pinsCollapsed": self.pins_collapsed }))
     }
@@ -1260,4 +1366,5 @@ fn unload(tab: &mut Tab) {
     tab.url = tab.url();
     tab.view = None;
     tab.loading = false;
+    (tab.playing, tab.speaker) = (false, false);
 }

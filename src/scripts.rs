@@ -9,14 +9,14 @@ pub(crate) const SHORTCUTS_JS: &str = asset!("js/shortcuts.js");
 pub(crate) const PAGE_SHORTCUTS: &[&str] = &[
     "new", "close", "focus", "reopen", "window", "private", "devtools", "prev", "next", "reload", "find", "history",
     "downloads", "settings", "zoom", "tab", "back", "forward", "save", "print", "source", "bookmark", "bookmarks",
-    "tabsearch",
+    "tabsearch", "marks-bar",
 ];
 
 /// Rounds the page's corners, and provides the "veil" window animations fade in to dissolve the page
 /// into the browser background (CSS can't fade the native page view itself). A native webview can't be clipped from GTK (WebKit's GL drawing ignores
 /// clips and window shapes), so the page paints the browser background over its own corners, lined up
 /// with the sidebar layer behind it. Isolated in a closed shadow root so the site's CSS and scripts can't
-/// reach it. The colors, 12px radius and 8px gap must match toolbar.html.
+/// reach it. The colors, 12px radius and 8px gap must match toolbar.css.
 pub(crate) const CORNERS_JS: &str = asset!("js/corners.js");
 
 /// Find in page (Ctrl+F): highlights every match in yellow and the current one in orange, marks them on a strip
@@ -33,8 +33,10 @@ pub(crate) const CONTEXT_JS: &str = asset!("js/context.js");
 /// (see passwords.rs). Main frame only, on web pages only.
 pub(crate) const PASSWORDS_JS: &str = asset!("js/passwords.js");
 
-/// Tells Nook whether the page is playing sound, so a tab with music or a video doesn't get put to sleep.
-/// Muted or paused media doesn't count. Starts at "not playing" on every new page.
+/// macOS: tells Nook whether the page is playing sound, for the tab's speaker and so it isn't put to sleep (the other
+/// engines say so themselves: site.rs's watch_sound). Muted or paused media doesn't count. Starts at "not playing"
+/// on every new page. shortcut: sees only the page's own <video> and <audio>, not Web Audio or frames.
+#[cfg(target_os = "macos")]
 pub(crate) const MEDIA_JS: &str = asset!("js/media.js");
 
 /// Reports the page's favicon so the tab can show it. Falls back to /favicon.ico like other browsers.
