@@ -119,7 +119,7 @@ function showList() {
     const name = b.title || b.url;
     const icon = b.icon || ICONS[origin(b.url)];
     const fav = icon ? el('img', { className: 'fav', src: icon, alt: '', draggable: false, onerror() { this.replaceWith(svg(GLOBE)); } }) : svg(GLOBE);
-    const row = el('div', { className: 'entry' }, fav, el('a', { href: b.url, title: b.url, textContent: name, draggable: false }),
+    const row = el('div', { className: 'entry' }, fav, el('a', { href: b.url, target: '_blank', title: b.url, textContent: name, draggable: false }),
       words.length ? about(host(b.url) + ' · ' + nameOf(b.folder), shownPath(b.folder)) : about(host(b.url)), more(name, b));
     row.dataset.key = 'u' + b.url;
     rows.push(dragged(row, b));

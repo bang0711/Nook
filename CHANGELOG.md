@@ -2,6 +2,23 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.0.1
+
+### New
+- **Choose your toolbar buttons**: right-click an empty spot in the toolbar and tick the ones you want to see. The ⋯ menu always stays.
+
+### Changed
+- Clicking a bookmark opens it in a new tab instead of replacing the page you’re on. On an empty new tab, it opens right there.
+- Clicking the address bar puts the cursor where you click. Double-click it, or press Ctrl+L, to select the whole address.
+- The maximize button shows a different icon while the window is maximized, so you can tell at a glance.
+- A tab, tab group or bookmark stays highlighted while its menu is open, so you can see which one it's for.
+- **Dragging tabs and tab groups feels alive**: the one you drag lifts up and follows the pointer, the others glide aside to make room, and it settles into place when you let go. Press Esc to put it back. In the sidebar and in horizontal tabs.
+- Folders in the bookmarks panel slide open and shut instead of jumping.
+- The bookmark button sits right next to Reload, instead of drifting away from it in a wide window.
+
+### Fixed
+- **Facebook chats no longer load for minutes** on Windows. After a page reload, background workers that some sites share between tabs froze, so encrypted chats kept spinning while the rest of the site worked.
+
 ## 1.0.0
 
 ### New

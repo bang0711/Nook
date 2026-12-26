@@ -64,6 +64,8 @@ body.private #private-pill { display: block; }
 .win svg { width: 14px; height: 14px; stroke-width: 1.3; } /* thin, like Windows' own */
 #quit:hover { background: #d9363e; color: #fff; }
 /* macOS keeps its own red/yellow/green buttons at the left of this row. */
+/* Maximized: two windows, one behind the other, as clicking it brings back the smaller size. */
+#max.on .maximize, #max:not(.on) .restore { display: none; }
 body.mac .win { display: none; }
 body.mac #titlebar { padding-left: 78px; }
 
@@ -99,9 +101,7 @@ body.bar #marks { display: flex; }
 #url::placeholder { color: var(--muted); }
 /* The sidebar button, while the sidebar is at full width. */
 #toolbar #collapse.on { background: var(--pick); color: var(--ring); }
-/* The bookmark button, right beside the address field like Brave's (the other buttons keep to the window's edge).
-   Greyed out on Nook's own pages, not hidden, so the field doesn't move. */
-#toolbar #star { margin-left: auto; }
+/* The bookmark button. Greyed out on Nook's own pages, not hidden, so the field doesn't move. */
 #star:disabled { opacity: .35; pointer-events: none; }
 #toolbar #star.on { color: var(--ring); }
 #star.on svg { fill: currentColor; }
@@ -144,7 +144,7 @@ body.glass:not(.top) #tabs { --muted: var(--muted-glass); padding-block: 4px; }
 .tab.leave { overflow: hidden; pointer-events: none; animation: tab-out .2s ease forwards; }
 @keyframes tab-in { from { height: 0; opacity: 0; transform: translateX(-10px); } }
 @keyframes tab-out { to { height: 0; margin-bottom: -2px; opacity: 0; transform: translateX(-10px); } } /* -2px: #tabs' gap */
-.tab:hover { background: var(--hover); }
+.tab:hover, .held { background: var(--hover); } /* .held: its menu is open */
 /* The active tab: a highlight with the accent along its left edge (its top one in a row of tabs). An element of its
    own, under every tab's text (z-index: in #tabs), so it can glide over from the tab that was active: render() sets
    where it comes from, and keeps it going across re-renders like the animations above. */
@@ -158,7 +158,15 @@ body.glass:not(.top) #tabs { --muted: var(--muted-glass); padding-block: 4px; }
 .tab.on.enter:has(.slide) > :not(.pill) { animation: tab-fade .22s ease-out backwards; animation-delay: inherit; }
 @keyframes tab-grow { from { height: 0; } }
 @keyframes tab-fade { from { opacity: 0; } }
-.tab.over { box-shadow: inset 0 2px 0 var(--ring); } /* where a dragged tab lands */
+/* Dragging a tab or a group (lift() in toolbar.js): its slot in the list, and the copy under the pointer. */
+.lifted > * { visibility: hidden; }
+.tab.lifted { background: var(--hover); }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.lift { position: fixed; z-index: 8; isolation: isolate; display: flex; gap: 2px; border-radius: 9px; pointer-events: none; --muted: var(--muted-glass);
+  background: rgb(var(--tint) / .72); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
+  box-shadow: 0 0 0 1px var(--g, var(--glass-edge)), 0 10px 28px rgb(0 0 0 / .28); scale: 1.02; animation: lift .16s ease-out; transition: scale .2s ease, box-shadow .2s ease; }
+.lift.down { scale: 1; box-shadow: 0 0 0 1px transparent, 0 0 0 transparent; }
+@keyframes lift { from { scale: 1; box-shadow: 0 0 0 1px transparent, 0 0 0 transparent; } }
 /* Sleeping tab: page closed to save memory, reloads when selected. */
 .tab.asleep .name { opacity: .55; }
 .tab .name { flex: 1; min-width: 0; height: 36px; padding: 0 4px 0 10px; background: none; }
@@ -207,7 +215,6 @@ body.glass:not(.top) #tabs { --muted: var(--muted-glass); padding-block: 4px; }
 @keyframes fold-out { to { height: 0; margin-top: -2px; opacity: 0; } }
 .section .chev.turn { animation: chev-turn .2s ease backwards; }
 @keyframes chev-turn { from { transform: rotate(var(--from)); } }
-.section.over { box-shadow: inset 0 2px 0 var(--ring); }
 .section input { flex: 1; min-width: 0; height: 22px; margin: 0 6px 0 8px; padding: 0 6px; border: 0; border-radius: 6px; outline: 2px solid var(--ring); background: var(--field); color: var(--text); font: 600 12px system-ui, sans-serif; }
 .section:has(input) { padding-left: 10px; }
 .tab.grouped { position: relative; }
@@ -277,7 +284,6 @@ body.top .tab .close { width: 24px; height: 24px; margin-right: 2px; }
   body.top .tab .label { display: none; }
   body.top .tab .name { padding: 0; justify-content: center; }
 }
-body.top .tab.over, body.top .section.over { box-shadow: inset 2px 0 0 var(--ring); } /* where a dragged tab lands */
 /* A group: its chip, and a line in its colour under its tabs (its box would keep them from shrinking evenly). */
 body.top .gbox { display: contents; }
 body.top .gbox::before { content: none; }
@@ -388,6 +394,7 @@ body.menu .qr svg { animation: qr-in .28s cubic-bezier(.16, 1, .3, 1) .04s backw
 .item.two > :first-child { grid-row: span 2; align-self: center; }
 .item.two .detail { grid-column: 2; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
 .item .sub { flex: 0 1 55%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+.item[role="menuitemcheckbox"] .sub { flex: none; } /* a few words: the label gets the rest */
 .item.sel { background: var(--pick); }
 /* ✕ at the end of a row that can be removed (downloads bubble); shows on the row under the pointer or keys. */
 .item .rm { width: 26px; height: 26px; margin-left: auto; display: grid; place-items: center; border-radius: 50%; opacity: 0; transition: opacity .12s; }
@@ -433,7 +440,8 @@ body.menu .qr svg { animation: qr-in .28s cubic-bezier(.16, 1, .3, 1) .04s backw
 /* The bookmarks panel and folder lists (marksCard): as tall as Nook makes them. */
 .marks { flex: 1; min-height: 0; }
 .marks :is(.item, .empty, .sep) { flex: none; }
-.marks .chev { margin-left: auto; color: var(--muted); transform: rotate(-90deg); transition: transform .15s; }
+.marks .fold { flex: none; overflow: hidden; display: flex; flex-direction: column; }
+.marks .chev { margin-left: auto; color: var(--muted); transform: rotate(-90deg); }
 .marks [aria-expanded=true] .chev { transform: none; }
 .ts-list .item:focus-visible .rm { opacity: 1; }
 /* The site card (menus.rs's SITE_H and SITE_ROW): the connection, a row per permission, Reset. */
@@ -497,6 +505,6 @@ body.out :is(#card, #progress) { opacity: 0; }
   #progress::before { animation: none; left: 0; width: 100%; opacity: .5; }
   #preview, #preview.on { transition: none; transform: none; }
   body.menu :is(#menu, #sub).frost, body.previewing #preview.frost, body.flyout #sidebar.frost { transition: none; }
-  .tab.fold-in, .tab.fold-out, .section .chev.turn { animation: none; }
+  .tab.fold-in, .tab.fold-out, .section .chev.turn, .lift { animation: none; }
   .spinner { animation: none; }
 }

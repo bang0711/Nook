@@ -259,7 +259,9 @@ impl Win {
             None => (at("x").saturating_sub(4), self.under_bar(), "top left"),
         };
         // It says how tall it is once it's drawn ("marks-h").
-        self.menu(Overlay::Menu, json!({ "items": [], "marks": v, "h": MENU_ROW, "origin": origin }), x, y, PANEL_W)
+        let folder = v["folder"].as_str().map(|f| format!("f{f}"));
+        self.menu(Overlay::Menu, json!({ "items": [], "marks": v, "h": MENU_ROW, "origin": origin }), x, y, PANEL_W)?;
+        folder.map_or(Ok(()), |f| self.hold(&f))
     }
 
     /// The right-click menu of a bookmark (`{url, x, y}`), a folder (`{folder, x, y}`) or the bar itself (`{x, y}`).
@@ -302,7 +304,12 @@ impl Win {
         let mut bar = item("window", if self.has_bar() { "Hide bookmarks bar" } else { "Show bookmarks bar" }, "marks-bar".into());
         bar["kbd"] = format!("{m}B").into();
         items.extend([sep, item("bookmarks", "Manage bookmarks", "bookmarks".into()), bar]);
-        self.menu(Overlay::Menu, json!({ "items": items }), x, y, 270)
+        self.menu(Overlay::Menu, json!({ "items": items }), x, y, 270)?;
+        match (v["url"].as_str(), v["folder"].as_str()) {
+            (Some(url), _) => self.hold(&format!("u{url}")),
+            (_, Some(folder)) => self.hold(&format!("f{folder}")),
+            _ => Ok(()),
+        }
     }
 
     /// The card to edit a bookmark (`{url}`) or folder (`{folder}`), or to add one in a folder (`{add}`, `{new}`).
@@ -328,7 +335,10 @@ impl App {
         let v = || serde_json::from_str::<Value>(arg).unwrap_or_default();
         match cmd {
             "marks-card" => self.wins[w].bookmarks_card(v())?,
-            "marks-h" => self.wins[w].resize_menu(arg.parse().unwrap_or(0))?,
+            "marks-h" => {
+                let (rows, shown) = arg.split_once(',').unwrap_or((arg, arg));
+                self.wins[w].resize_menu(rows.parse().unwrap_or(0), shown.parse().unwrap_or(0))?;
+            }
             "marks-menu" => self.wins[w].bookmarks_menu(&self.s, &v(), self.bookmarks_before.is_some())?,
             "marks-edit" => self.wins[w].bookmarks_edit(v())?,
             "bookmark-edit" | "bookmark-undo" => {

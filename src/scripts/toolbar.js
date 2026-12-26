@@ -52,7 +52,8 @@ url.addEventListener('keydown', (e) => {
     if (values.length) { values = []; send('unsuggest'); } else { url.value = current; url.select(); }
   }
 });
-url.addEventListener('focus', () => url.select());
+// A click puts the cursor there; a double click takes the whole address, not one word of it. Ctrl+L does too (window.rs).
+url.addEventListener('mousedown', (e) => { if (e.button === 0 && e.detail > 1) { e.preventDefault(); url.select(); } });
 // Later than a click in the suggestions, which lands in another webview and takes the focus first.
 url.addEventListener('blur', () => {
   url.setSelectionRange(0, 0);
@@ -104,6 +105,8 @@ addEventListener('mousedown', (e) => {
 });
 // The engine's own right-click menu (Reload, Inspect...) makes no sense on browser controls.
 addEventListener('contextmenu', (e) => { if (!e.target.closest('input')) e.preventDefault(); });
+// The toolbar's own: which buttons it shows.
+$('toolbar').addEventListener('contextmenu', (e) => { if (!e.target.closest('#field, #find')) send('toolbar-menu:' + Math.round(e.clientX) + ',' + Math.round(e.clientY)); });
 
 // The page is a native view, not HTML, so it can't share the CSS transition: report the sidebar's width
 // every frame while it animates and Rust moves the page along with it.
@@ -123,13 +126,13 @@ function followSidebar() {
 // leaving it closes it.
 if (flyout) {
   document.documentElement.addEventListener('mouseleave', () => {
-    if (!document.body.classList.contains('menu') && !previewing()) drawer(RAIL, () => send('peek:0'));
+    if (!document.body.classList.contains('menu') && !previewing() && !dragging) drawer(RAIL, () => send('peek:0'));
   });
   document.documentElement.addEventListener('mouseenter', () => { if (drawerW < SIDE && !previewing()) drawer(SIDE); }); // caught while closing
 } else {
   const sidebar = $('sidebar');
   let timer;
-  sidebar.addEventListener('mouseenter', () => { if (state.collapsed) timer = setTimeout(() => send('peek:1'), 150); });
+  sidebar.addEventListener('mouseenter', () => { if (state.collapsed) timer = setTimeout(() => { if (!dragging) send('peek:1'); }, 150); });
   sidebar.addEventListener('mouseleave', () => clearTimeout(timer));
 }
 
@@ -231,6 +234,10 @@ function menuRows(items) {
     }
     const item = el('button', { className: 'item', role: 'menuitem', tabIndex: isSuggest ? -1 : 0, disabled: !!it.disabled }, el('span', { className: 'label', textContent: it.label }));
     if (it.icon) item.insertAdjacentHTML('afterbegin', svg(it.icon));
+    if (it.on !== undefined) { // on or off, with a tick when it's on
+      item.setAttribute('role', 'menuitemcheckbox');
+      item.ariaChecked = String(it.on);
+    }
     if (it.dot) item.prepend(el('span', { className: 'dot g-' + it.dot }));
     if (it.img) { // a site's favicon (Nook checked the address), its icon if it fails to load
       const img = el('img', { className: 'favicon', alt: '', src: it.img }), glyph = item.querySelector('svg');
@@ -241,6 +248,7 @@ function menuRows(items) {
     if (it.hl) item.querySelectorAll('.label, .sub').forEach(markTyped);
     if (it.detail) { item.classList.add('two'); item.append(el('span', { className: 'detail', textContent: it.detail })); }
     if (it.kbd) item.append(el('kbd', { textContent: it.kbd }));
+    if (it.on) item.insertAdjacentHTML('beforeend', svg('check'));
     if (it.submenu) { item.dataset.submenu = ''; item.setAttribute('aria-haspopup', 'menu'); }
     // Removable rows: a ✕ for the pointer, Delete for the keys (a button can't hold another button).
     if (it.remove) {
@@ -352,6 +360,8 @@ function showMenu(spec, seq) {
   $('sub').classList.remove('open');
   place($('sub'), spec.layout?.[1]);
   $('sub').replaceChildren(...(subSpec ? menuRows(spec.sub.items) : []));
+  // Switching an item with the keys redraws the menu: they stay on that item.
+  const at = spec.update ? [...menu.querySelectorAll('[role=menuitemcheckbox]')].indexOf(document.activeElement) : -1;
   $('menu').replaceChildren(...rows);
   // A menu coming in gets a new picture of the page behind it; one changing in place keeps its own.
   // Over the glass peek sidebar too: its picture is a moment old, and it's still behind it.
@@ -369,7 +379,7 @@ function showMenu(spec, seq) {
   if (spec.bookmark || spec.markedit) requestAnimationFrame(() => $('bm-name').select());
   else if (spec.login) requestAnimationFrame(() => $('pw-save').focus());
   else if (spec.tabsearch || spec.marks?.right !== undefined) requestAnimationFrame(() => $('ts-q').focus());
-  else if (!isSuggest) requestAnimationFrame(() => $('menu').focus());
+  else if (!isSuggest) requestAnimationFrame(() => (menu.querySelectorAll('[role=menuitemcheckbox]')[at] || menu).focus());
 }
 // A button showing a bookmarks folder, which opens the tree of them to choose another.
 function folderPick(folders, folder, chosen) {
@@ -626,9 +636,11 @@ if (!flyout) new ResizeObserver(fitBar).observe($('marks'));
 function barItem(b) {
   const node = el('button', { className: 'mark', draggable: true, title: b.url ? markName(b) + '\n' + b.url : markName(b) }, markIcon(b), el('span', { textContent: markName(b) }));
   if (!b.url) node.ariaHasPopup = 'menu';
+  node.dataset.menu = b.url ? 'u' + b.url : 'f' + b.folder;
+  node.classList.toggle('held', node.dataset.menu === held);
   node.onclick = (e) => {
     if (!b.url) sendJson('marks-card', { folder: b.folder, x: Math.round(node.getBoundingClientRect().left) });
-    else send((e.ctrlKey || e.metaKey ? 'open:' : 'go:') + b.url);
+    else if (e.detail < 2) send((e.ctrlKey || e.metaKey ? 'open:' : 'visit:') + b.url); // a double click opens it once
   };
   node.onauxclick = (e) => { if (e.button === 1 && b.url) send('open:' + b.url); };
   node.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); sendJson('marks-menu', { ...keyOf(b), x: e.clientX, y: e.clientY }); };
@@ -673,6 +685,7 @@ $('marks').oncontextmenu = (e) => { e.preventDefault(); sendJson('marks-menu', {
 
 // Overlay only: bookmarks as a tree (bookmarks.rs's bookmarks_card). c: { right } for all of them, with a search field;
 // { folder } for one of the bar's; { more: n } for the bar's from its nth on. Folders open in place.
+const FOLD = { duration: 200, easing: 'cubic-bezier(.16, 1, .3, 1)' }; // like the sidebar's groups
 const marksOpen = new Set([BAR]); // the panel's open folders, kept until the window closes
 function marksCard(c) {
   const all = c.right !== undefined, open = all ? marksOpen : new Set();
@@ -682,13 +695,26 @@ function marksCard(c) {
     node.style.paddingLeft = 10 + depth * 16 + 'px';
     node.dataset.key = JSON.stringify(keyOf(b));
     if (sub) node.append(el('span', { className: 'sub', textContent: sub }));
-    const toggle = (on = !open.has(b.folder)) => { open[on ? 'add' : 'delete'](b.folder); draw(node.dataset.key); };
+    // The list is drawn as it will be, then what's in the folder slides open, or a copy of what was slides shut.
+    const toggle = (on = !open.has(b.folder)) => {
+      if (on === open.has(b.folder)) return;
+      const was = rows, at = rows.indexOf(node);
+      open[on ? 'add' : 'delete'](b.folder);
+      draw(node.dataset.key, true);
+      if (reduce.matches) return;
+      const kids = (on ? rows : was).slice(at + 1, at + 1 + Math.abs(rows.length - was.length));
+      const box = el('div', { className: 'fold', inert: !on }, ...kids), tall = Math.min(kids.length * 36, 520) + 'px';
+      const way = (shut, full) => on ? [shut, full] : [full, shut];
+      rows[at].after(box);
+      box.animate({ height: way('0px', tall), opacity: way(0, 1) }, FOLD).onfinish = () => { if (!on) box.remove(); };
+      rows[at].querySelector('.chev').animate({ transform: way('rotate(-90deg)', 'rotate(0deg)') }, FOLD);
+    };
     if (!b.url) {
       node.ariaExpanded = String(open.has(b.folder));
       node.insertAdjacentHTML('beforeend', svg('chev'));
       node.lastChild.classList.add('chev');
     }
-    const choose = (tab) => b.url ? send((tab ? 'open:' : 'go:') + b.url) : toggle();
+    const choose = (tab) => b.url ? send((tab ? 'open:' : 'visit:') + b.url) : toggle();
     node.onmousedown = (e) => { if (e.button < 2) { e.preventDefault(); choose(e.button === 1 || e.ctrlKey || e.metaKey); } };
     node.onkeydown = (e) => {
       if (e.key === 'Enter' || e.key === ' ') choose(e.ctrlKey || e.metaKey);
@@ -702,22 +728,38 @@ function marksCard(c) {
   const tree = (items, depth) => items.flatMap((b) => b.url || !open.has(b.folder) ? [row(b, depth)]
     : [row(b, depth), ...(under(b.folder).length ? tree(under(b.folder), depth + 1) : [empty('Nothing in this folder', depth + 1)])]);
   const empty = (text, depth = 0) => { const p = el('p', { className: 'empty', textContent: text }); p.style.paddingLeft = 10 + depth * 16 + 'px'; return p; };
-  let rows = [], placed = false; // placed: Nook has put the card up, and showMenu called fit()
-  // Draws the list; `key`: the row to focus after. Then tells Nook how tall the card is.
-  function draw(key) {
+  let rows = [], placed = false, moving = null; // placed: Nook has put the card up, and showMenu called fit()
+  // Draws the list; `key`: the row to focus after. Then tells Nook how tall the card is; `slide`: getting there smoothly.
+  function draw(key, slide) {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const top = all ? under('') : c.folder !== undefined ? under(c.folder) : barItems().slice(c.more);
     rows = words.length ? marksAll.filter((b) => b.url && words.every((w) => (b.title + ' ' + b.url + ' ' + b.folder).toLowerCase().includes(w))).map((b) => row(b, 0, folderName(b.folder || ''))) : tree(top, 0);
     if (!rows.length) rows = [empty(words.length ? 'No bookmarks match' : all ? 'No bookmarks yet: ' + MOD + 'D adds one' : 'Nothing in this folder')];
     list.replaceChildren(...rows);
     if (key) rows.find((r) => r.dataset.key === key)?.focus();
-    if (placed) fit();
+    if (placed) fit(slide);
   }
-  function fit() {
+  function fit(slide) {
     placed = true;
+    const from = Math.round(card.getBoundingClientRect().height);
+    moving?.cancel();
+    moving = null;
     const h = Math.min(520, rows.length * 36 + (all ? 46 + 45 : 0)); // rows, the search field, and the last row with its line
-    send('marks-h:' + h);
     panels[0][3] = h + 14; // its glass
+    if (!slide || reduce.matches || from === h) return send('marks-h:' + h);
+    // The overlay is as tall as the taller of the two while the card moves in it. Windows can't see through the rest
+    // of it, so there the glass stays that tall and Nook cuts it off at the card's end, frame by frame.
+    const windows = document.body.classList.contains('windows'), most = Math.max(from, h), pad = windows ? 0 : 14;
+    const cut = (now) => send('marks-h:' + most + ',' + now);
+    cut(from);
+    const move = moving = (windows ? card : $('menu')).animate({ maxHeight: [from + pad + 'px', h + pad + 'px'] }, FOLD);
+    move.onfinish = () => { if (card.isConnected) send('marks-h:' + h); };
+    requestAnimationFrame(function frame() {
+      if (!card.isConnected) return move.cancel(); // another menu took its place
+      if (moving !== move || move.playState !== 'running') return;
+      if (windows) cut(Math.round(card.getBoundingClientRect().height));
+      requestAnimationFrame(frame);
+    });
   }
   const card = el('div', { className: 'ts marks' }, list);
   if (all) {
@@ -726,7 +768,7 @@ function marksCard(c) {
     q.oninput = () => draw();
     q.onkeydown = (e) => {
       if (e.key === 'ArrowDown') list.querySelector('.item')?.focus();
-      else if (e.key === 'Enter' && q.value) { const first = rows[0].dataset.key; if (first) send('go:' + JSON.parse(first).url); }
+      else if (e.key === 'Enter' && q.value) { const first = rows[0].dataset.key; if (first) send('visit:' + JSON.parse(first).url); }
       else return;
       e.preventDefault();
     };
@@ -909,6 +951,7 @@ function fit(w, h) {
 // Called from Nook on every window resize, so it stays cheap.
 function setMaximized(on) {
   const max = $('max');
+  max.classList.toggle('on', on);
   max.title = max.ariaLabel = on ? 'Restore' : 'Maximize';
 }
 
@@ -994,10 +1037,8 @@ const SVG = {
   notifications: '<path d="M4 7a4 4 0 0 1 8 0c0 3 1.3 4 1.3 4H2.7S4 10 4 7zM6.7 13.3a1.5 1.5 0 0 0 2.6 0"/>',
   clipboard: '<rect x="3" y="3" width="10" height="11" rx="1.6"/><path d="M6 3V1.8h4V3a.7.7 0 0 1-.7.7H6.7A.7.7 0 0 1 6 3z"/>',
 };
-const svg = (name) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + SVG[name] + '</svg>';
-
-// Where the tab being dragged started, or the group being dragged by its header.
-let dragFrom = -1, dragGroup = null;
+// A toolbar button's id gives that button's own icon.
+const svg = (name) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + (SVG[name] ?? $(name).querySelector('svg').innerHTML) + '</svg>';
 
 // Tab open/close animations. render() rebuilds the list, which restarts CSS animations, so each one remembers
 // when it started and resumes there (a negative delay). Ids are Nook's tab ids.
@@ -1037,12 +1078,165 @@ function renameGroup(id) {
   render(state);
 }
 let rebuilding = false;
+// What the open menu is for (menus.rs's hold) stays lit, also when the list is rebuilt meanwhile.
+let held = '';
+function hold(key = held) {
+  held = key;
+  for (const node of document.querySelectorAll('[data-menu]')) node.classList.toggle('held', node.dataset.menu === key);
+}
+
+// Dragging a tab, or a group by its header. The list really is reordered on the way: what's dragged stays in it as an
+// empty slot that moves past its neighbours, which glide aside, while a copy of it follows the pointer. Nook hears
+// where it ended up; what it wants drawn meanwhile waits (render()).
+const GLIDE = { duration: 220, easing: 'cubic-bezier(.2, .8, .2, 1)' };
+let dragging = null, landing = false; // landing: the next render is Nook's answer to a drop
+let glides = [];
+const glideKey = (n) => n.matches('.gbox') ? 'b' + n.dataset.group : n.dataset.menu || n.id || n.className;
+// Makes a change to the list, then moves everything from where it was seen to where it is now.
+function glide(change) {
+  if (reduce.matches) return change();
+  const list = () => [...$('tabs').querySelectorAll('.tab, .section, .divider, .gbox, #new')].filter((n) => !n.inert && !dragging?.node.contains(n) && !(state.top && n.matches('.gbox')));
+  const seen = (n) => { // a group's box: its tint, which may be on its way (below)
+    const r = n.getBoundingClientRect(), tint = n.matches('.gbox') && getComputedStyle(n, '::before');
+    return tint ? { left: r.left, top: r.top + parseFloat(tint.top), bottom: r.bottom - parseFloat(tint.bottom) } : r;
+  };
+  const was = new Map(list().map((n) => [glideKey(n), seen(n)]));
+  glides.forEach((a) => a.cancel());
+  change();
+  const now = list().map((n) => [n, was.get(glideKey(n)), n.getBoundingClientRect()]).filter(([, from]) => from);
+  glides = now.map(([n, from, to]) => n.matches('.gbox')
+    ? n.animate([{ top: from.top - to.top + 'px', bottom: to.bottom - from.bottom + 'px' }, { top: '0px', bottom: '0px' }], { ...GLIDE, pseudoElement: '::before' })
+    : (from.left !== to.left || from.top !== to.top) && n.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` }, { transform: 'none' }], GLIDE)).filter(Boolean);
+}
+function grabbable(handle, node) {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button || e.pointerType === 'touch' || dragging || e.target.closest('input, .close, .speaker')) return;
+    const stop = () => { for (const [type, f] of [['pointermove', move], ['pointerup', stop], ['pointercancel', stop]]) removeEventListener(type, f); };
+    const move = (m) => {
+      if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return;
+      stop();
+      const key = glideKey(node); // the list may have been drawn anew since
+      const at = node.isConnected ? node : [...$('tabs').querySelectorAll('.tab, .gbox')].find((n) => !n.inert && glideKey(n) === key);
+      if (at && !dragging) lift(at, e, m);
+    };
+    for (const [type, f] of [['pointermove', move], ['pointerup', stop], ['pointercancel', stop]]) addEventListener(type, f);
+  });
+}
+function lift(node, down, now) {
+  hidePreview();
+  const a = state.top ? { at: 'clientX', off: 'offsetLeft', size: 'offsetWidth', scroll: 'scrollLeft', lo: 'left', hi: 'right' }
+    : { at: 'clientY', off: 'offsetTop', size: 'offsetHeight', scroll: 'scrollTop', lo: 'top', hi: 'bottom' };
+  const group = node.matches('.gbox');
+  node.classList.remove('enter', 'fold-in');
+  // On top a group has no box of its own (display: contents), only its chip and tabs.
+  const parts = group && state.top ? [...node.children].filter((n) => !n.inert) : [node];
+  const rects = parts.map((n) => n.getBoundingClientRect()), r = rects[0], size = rects.at(-1)[a.hi] - r[a.lo];
+  const copy = el('div', { className: 'lift', inert: true }, ...parts.map((n, k) => {
+    const c = n.cloneNode(true);
+    for (const x of [c, ...c.querySelectorAll('.enter, .fold-in, .held')]) x.classList.remove('enter', 'fold-in', 'held');
+    c.style.cssText = `flex: none; min-width: 0; max-width: none; width: ${rects[k].width}px`;
+    return c;
+  }));
+  Object.assign(copy.style, { left: r.left + 'px', top: r.top + 'px', width: (state.top ? size : r.width) + 'px', height: r.height + 'px' });
+  if (state.top && !group) node.style.cssText = `flex: none; min-width: 0; max-width: none; width: ${size}px`; // the same slot anywhere in the row
+  dragging = { node, group, a, copy, size, from: r[a.lo], grab: down[a.at] - r[a.lo], pointer: now[a.at], home: [node.parentNode, near(node, 1)], next: null, done: false };
+  node.classList.add('lifted');
+  document.body.classList.add('dragging');
+  document.body.append(copy);
+  colourLift();
+  $('tabs').setPointerCapture(now.pointerId);
+  dragFrame();
+}
+// The row, header, box or line next to one in the list, if any.
+function near(n, by) {
+  do n = by > 0 ? n.nextElementSibling : n.previousElementSibling; while (n?.inert);
+  return n && n.id !== 'new' ? n : null;
+}
+// Where one starts and ends along the list, in the window, wherever it's gliding right now.
+function span(n) {
+  const { a } = dragging;
+  if (n.matches('.gbox')) return [span(n.firstElementChild)[0], span([...n.children].findLast((c) => !c.inert))[1]];
+  let at = -$('tabs')[a.scroll];
+  for (let p = n; p; p = p.offsetParent) at += p[a.off];
+  return [at, at + n[a.size]];
+}
+const middle = (n) => { const [from, to] = span(n); return (from + to) / 2; };
+// The next step for the slot, once an edge of the copy is past the middle of a neighbour; null: it's where it belongs.
+// A tab goes into a group past its header, or past its end. Groups don't go into groups, nor among the pinned tabs.
+function step() {
+  const { node, group, at, size } = dragging, end = at + size;
+  const box = group ? null : node.parentNode.closest('.gbox'), next = near(node, 1), prev = near(node, -1);
+  if (next) {
+    const into = !group && next.matches('.gbox') ? next.firstElementChild : next;
+    if (end > middle(into)) return () => into.after(node);
+  } else if (box && end > span(node)[1] + 8) return () => box.after(node);
+  if (!prev || prev.matches('.pins') || (group && (prev.matches('.divider') || prev.matches('.pinned')))) return null;
+  if (!group && prev.matches('.gbox')) return at < span(prev)[1] - 6 ? () => prev.append(node) : null;
+  if (box && prev.matches('.section')) return at < span(prev)[0] ? () => box.before(node) : null; // a folded group has only this to aim at
+  if (at < middle(prev)) return () => prev.before(node);
+  return null;
+}
+function dragFrame() {
+  const d = dragging;
+  if (!d || d.done) return;
+  const { a, size, copy } = d, tabs = $('tabs'), r = tabs.getBoundingClientRect(), lo = r[a.lo], hi = r[a.hi], fits = size <= hi - lo;
+  if (d.pointer < lo + 24) tabs[a.scroll] -= 8; else if (d.pointer > hi - 24) tabs[a.scroll] += 8;
+  d.at = Math.max(fits ? lo : lo - size, Math.min(fits ? hi - size : hi, d.pointer - d.grab));
+  if (step()) {
+    glide(() => { for (let k = 0, go; k < 500 && (go = step()); k++) go(); });
+    colourLift();
+  }
+  copy.style.translate = state.top ? d.at - d.from + 'px 0px' : '0px ' + (d.at - d.from) + 'px';
+  requestAnimationFrame(dragFrame);
+}
+// The copy wears the colour of the group it would land in.
+function colourLift() {
+  const { node, group, copy } = dragging, box = node.closest('.gbox');
+  copy.className = 'lift ' + ([...box?.classList || []].find((c) => c.startsWith('g-')) || '');
+  if (!group) for (const n of [node, copy.firstChild]) n.classList.toggle('grouped', !!box);
+}
+// Lets go: the copy glides into its slot, then Nook is told (keep), or everything goes back.
+function drop(keep) {
+  const d = dragging;
+  if (!d || d.done) return;
+  d.done = true;
+  const { node, group, copy, home: [parent, next] } = d;
+  if (!keep) { glide(() => next ? next.before(node) : parent === $('tabs') ? $('new').before(node) : parent.append(node)); colourLift(); }
+  const after = near(node, 1), moved = node.parentNode !== parent || after !== next;
+  const box = node.parentNode.closest('.gbox'), line = $('tabs').querySelector('.divider');
+  const pinned = !group && !box && (line ? !!(node.compareDocumentPosition(line) & 4) : node.matches('.pinned')); // 4: the line follows
+  // The tab it's now in front of, by id; none: it's the last one there.
+  const before = after?.matches('.gbox') ? state.tabs.find((t) => t.group === +after.dataset.group)?.id : after?.matches('.tab') ? after.dataset.menu.slice(1) : '';
+  const message = group ? 'group-move:' + node.dataset.group + ',' + before : 'tab-drop:' + [node.dataset.menu.slice(1), before, pinned ? 'pinned' : box?.dataset.group ?? ''];
+  const click = (e) => { e.stopPropagation(); e.preventDefault(); }; // the one that ends the drag isn't one
+  addEventListener('click', click, { capture: true, once: true });
+  setTimeout(() => removeEventListener('click', click, true), 50);
+  const end = () => {
+    copy.remove();
+    node.classList.remove('lifted');
+    node.style.cssText = '';
+    document.body.classList.remove('dragging');
+    dragging = null;
+    if (moved) { landing = true; send(message); } else if (d.next) render(d.next);
+    if (flyout && !document.documentElement.matches(':hover')) drawer(RAIL, () => send('peek:0')); // left meanwhile
+  };
+  if (reduce.matches) return end();
+  const to = (group && state.top ? node.firstElementChild : node).getBoundingClientRect(), left = parseFloat(copy.style.left), top = parseFloat(copy.style.top);
+  copy.classList.add('down');
+  copy.animate([{ translate: copy.style.translate }, { translate: `${to.left - left}px ${to.top - top}px` }], { ...GLIDE, fill: 'forwards' }).onfinish = end;
+}
+addEventListener('pointermove', (e) => { if (dragging) dragging.pointer = e[dragging.a.at]; });
+addEventListener('pointerup', () => drop(true));
+for (const type of ['pointercancel', 'lostpointercapture']) addEventListener(type, () => drop(false));
+addEventListener('keydown', (e) => { if (dragging && e.key === 'Escape') { e.stopImmediatePropagation(); drop(false); } }, true);
+$('tabs').addEventListener('dragstart', (e) => e.preventDefault()); // the browser's own, of a tab's icon
+
 // Where a tab's or group's menu goes: level with the pointer (the overlay sits --top lower), or on top, under it.
 function menuAt(e, node) {
   const r = node.getBoundingClientRect();
   return state.top ? Math.round(Math.max(0, r.left)) + ',' + Math.round(r.bottom + 2) : e.clientX + ',' + (e.clientY + (flyout ? TOP : 0));
 }
-function section(g, count, first) { // first: the index of its first tab
+function section(g, count) {
   const mark = el('span', { className: 'mark' });
   if (g.pinned) mark.innerHTML = svg('pin'); else mark.append(el('span', { className: 'dot' })); // shown while renaming
   const head = el('div', { className: 'section ' + (g.pinned ? 'pins' : 'group g-' + g.color), role: 'listitem' });
@@ -1070,24 +1264,7 @@ function section(g, count, first) { // first: the index of its first tab
   fold.append(el('span', { className: 'count', textContent: count, ariaHidden: 'true' })); // the label above says it
   fold.insertAdjacentHTML('beforeend', svg('chev').replace('<svg ', '<svg class="chev" '));
   head.append(fold);
-  // Dropping a tab on the header: to the top of the pinned tabs (pinning it), or into the group at its start.
-  // Dropping a group on it: the group moves there (move_group in window.rs). A group's header drags its group.
-  const groupHere = () => dragGroup !== null && dragGroup !== g.id;
-  head.addEventListener('dragover', (e) => { if (dragFrom >= 0 || groupHere()) { e.preventDefault(); head.classList.add('over'); } });
-  head.addEventListener('dragleave', () => head.classList.remove('over'));
-  head.addEventListener('drop', (e) => {
-    e.preventDefault();
-    head.classList.remove('over');
-    if (groupHere()) send('group-move:' + dragGroup + ',' + first);
-    else if (dragFrom >= 0) send(g.pinned ? 'move:' + dragFrom + ',0' : 'group-in:' + dragFrom + ',' + g.id);
-    dragFrom = -1;
-    dragGroup = null;
-  });
-  if (!g.pinned) {
-    head.draggable = true;
-    head.addEventListener('dragstart', (e) => { hidePreview(); dragGroup = g.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', g.name); });
-    head.addEventListener('dragend', () => { dragGroup = null; });
-  }
+  if (!g.pinned) head.dataset.menu = 'g' + g.id;
   if (!g.pinned) head.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     send('groupmenu:' + g.id + ',' + menuAt(e, head));
@@ -1149,7 +1326,7 @@ function showPreview() {
   if (previewing()) return;
   const i = state.tabs?.findIndex((t) => t.id === preview.id) ?? -1, row = rowById.get(preview.id);
   // Not for the tab on screen, a closed one, or while a menu, a drag or the rail is up.
-  if (i < 0 || i === state.active || !row?.isConnected || dragFrom >= 0 || dragGroup !== null || document.body.classList.contains('menu') || document.body.classList.contains('rail')) return hidePreview();
+  if (i < 0 || i === state.active || !row?.isConnected || dragging || document.body.classList.contains('menu') || document.body.classList.contains('rail')) return hidePreview();
   const t = state.tabs[i], card = fillCard(t), r = row.getBoundingClientRect(), h = card.offsetHeight;
   if (!flyout) {
     // Measured here (same width and styles as the overlay's), drawn there; only asked again when it changes.
@@ -1201,7 +1378,7 @@ function animateFolds(s, now) {
       const mine = (state.tabs || []).filter((t) => (key === 'pins' ? t.pinned : t.group === key) && t.id !== active);
       const ghosts = shut ? mine.map((t) => rowById.get(t.id)).filter((r) => r?.isConnected).map((r) => {
         const g = r.cloneNode(true);
-        g.classList.remove('enter', 'fold-in', 'over');
+        g.classList.remove('enter', 'fold-in');
         g.classList.add('fold-out');
         g.inert = true;
         return g;
@@ -1216,6 +1393,8 @@ function animateFolds(s, now) {
 
 // Called from Rust. Titles and URLs come from web pages, so they only ever go into text, never HTML.
 function render(s) {
+  if (dragging) { dragging.next = s; return; } // the list is in use: drop() comes back to it
+  if (landing) { landing = false; return glide(() => render(s)); }
   const toggled = 'collapsed' in state && state.collapsed !== s.collapsed && state.top === s.top;
   const changed = state.tabs?.[state.active]?.id !== s.tabs[s.active]?.id;
   // Where the highlight is now, even halfway: it leaves from there. No size: it's not on show (a hidden overlay).
@@ -1249,13 +1428,15 @@ function render(s) {
     const prev = s.tabs[i - 1], g = groups.get(t.group);
     if (!g) box = null;
     if (t.pinned && !prev && !s.top) { // on top, pinned tabs are just icons
-      heads.set('pins', section({ pinned: true, collapsed: s.pinsCollapsed }, count((t) => t.pinned), 0));
+      heads.set('pins', section({ pinned: true, collapsed: s.pinsCollapsed }, count((t) => t.pinned)));
       rows.push(heads.get('pins'));
     }
     if (prev?.pinned && !t.pinned) rows.push(el('div', { className: 'divider', role: 'separator' }));
     if (g && prev?.group !== t.group) {
-      heads.set(g.id, section(g, count((x) => x.group === g.id), i));
+      heads.set(g.id, section(g, count((x) => x.group === g.id)));
       box = el('div', { className: 'gbox g-' + g.color, role: 'group', ariaLabel: g.name }, heads.get(g.id));
+      box.dataset.group = g.id;
+      grabbable(heads.get(g.id), box); // its header drags the whole group
       rows.push(box);
     }
     // A folded section still shows the active tab.
@@ -1266,7 +1447,9 @@ function render(s) {
     const name = el('button', { className: 'name', ariaLabel: tip, onclick: () => send('switch:' + i) },
       icon(t), el('span', { className: 'label', textContent: label }));
     if (i === s.active) name.setAttribute('aria-current', 'page');
-    const row = el('div', { className: 'tab' + (i === s.active ? ' on' : '') + (t.asleep ? ' asleep' : ''), role: 'listitem', draggable: true }, name);
+    const row = el('div', { className: 'tab' + (i === s.active ? ' on' : '') + (t.asleep ? ' asleep' : ''), role: 'listitem' }, name);
+    grabbable(row, row);
+    row.dataset.menu = 't' + t.id;
     if (i === s.active) row.prepend(el('i', { className: 'pill' }));
     if (g) row.classList.add('grouped');
     if (t.pinned) row.classList.add('pinned');
@@ -1294,22 +1477,8 @@ function render(s) {
       e.preventDefault();
       send('tabmenu:' + i + ',' + menuAt(e, row));
     });
-    // Drag to reorder; dropping among pinned tabs pins it.
     row.addEventListener('mouseenter', () => hoverTab(t.id));
     row.addEventListener('mouseleave', (e) => { if (!e.relatedTarget?.closest?.('.tab')) hidePreview(); });
-    row.addEventListener('dragstart', (e) => { hidePreview(); dragFrom = i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); });
-    const groupHere = () => dragGroup !== null && t.group !== dragGroup;
-    row.addEventListener('dragover', (e) => { if (dragFrom >= 0 || groupHere()) { e.preventDefault(); row.classList.add('over'); } });
-    row.addEventListener('dragleave', () => row.classList.remove('over'));
-    row.addEventListener('drop', (e) => {
-      e.preventDefault();
-      row.classList.remove('over');
-      if (groupHere()) send('group-move:' + dragGroup + ',' + i);
-      else if (dragFrom >= 0 && dragFrom !== i) send('move:' + dragFrom + ',' + i);
-      dragFrom = -1;
-      dragGroup = null;
-    });
-    row.addEventListener('dragend', () => { dragFrom = -1; });
     (box ? box.append(row) : rows.push(row));
   });
   const add = el('button', { id: 'new', title: 'New tab (' + MOD + 'T)', ariaLabel: 'New tab', onclick: () => send('new') },
@@ -1318,6 +1487,7 @@ function render(s) {
   for (const kept of [thumbs, glows]) for (const id of kept.keys()) if (!s.tabs.some((t) => t.id === id)) kept.delete(id);
   rebuilding = true; // removing a focused name field can blur it: that's not the user leaving it
   $('tabs').replaceChildren(...rows, add);
+  hold();
   rebuilding = false;
   if (s.top && changed) setTimeout(() => rowById.get(s.tabs[s.active].id)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }), TAB_ANIM); // once it's its full width
   if (preview.remote || ($('preview').classList.contains('on') && !previewing())) showPreview(); // follows its tab, or hides if it's gone or now active
@@ -1375,6 +1545,8 @@ function render(s) {
   zoom.hidden = Math.abs(s.zoom - s.zoomDefault) < 0.001; // Settings › Appearance › Page zoom
   zoom.textContent = Math.round(s.zoom * 100) + '%';
   zoom.title = zoom.ariaLabel = 'Zoom ' + zoom.textContent + ' — reset to ' + Math.round(s.zoomDefault * 100) + '%';
+  const off = (id) => s.hiddenButtons.includes(id); // from the toolbar's right-click menu
+  for (const id of ['collapse', 'back', 'forward', 'reload', 'star', 'all-marks']) $(id).hidden = off(id);
   $('home').hidden = !s.home;
   const ts = $('tabsearch');
   ts.hidden = !s.tabSearch;
@@ -1387,14 +1559,14 @@ function render(s) {
   star.title = star.ariaLabel = s.bookmarked ? 'Edit bookmark' : 'Bookmark this tab (' + (/Mac/.test(navigator.platform) ? '⌘D' : 'Ctrl+D') + ')';
   // Shields, on websites: down shows grey; the count of blocked items when there's one to show.
   const shields = $('shields'), info = s.shields, n = info && info.up && info.count ? info.blocked : 0;
-  shields.hidden = !info;
+  shields.hidden = !info || off('shields');
   if (info) {
     shields.classList.toggle('down', !info.up);
     shields.lastChild.hidden = !n;
     shields.lastChild.textContent = n > 99 ? '99+' : n;
     shields.title = shields.ariaLabel = info.up ? 'Shields are up' + (n ? ' — ' + n + ' blocked' : '') : 'Shields are down on ' + info.site;
   }
-  $('dl').hidden = !s.downloads;
+  $('dl').hidden = !s.downloads || off('dl');
   $('dl').classList.toggle('busy', s.downloading);
   setMaximized(s.maximized);
   current = s.url;
@@ -1403,7 +1575,8 @@ function render(s) {
 
 // The buttons: most just send their command (data-send); some say where they are, for a card to hang from.
 for (const b of document.querySelectorAll('[data-send]')) b.onclick = () => send(b.dataset.send);
-const edge = (id, side) => Math.round($(id).getBoundingClientRect()[side]);
+// Ctrl+D works with the bookmark button hidden too: from the address bar then.
+const edge = (id, side) => Math.round($($(id).hidden ? 'field' : id).getBoundingClientRect()[side]);
 $('reload').onclick = () => send(state.loading ? 'stop' : 'reload');
 $('star').onclick = () => send('bookmark:' + edge('star', 'left'));
 $('site').onclick = () => send('site:' + edge('site', 'left'));

@@ -123,6 +123,15 @@ impl App {
             return Ok(());
         }
         match cmd {
+            // The toolbar's right-click menu, at `x,y`. Its items change a setting (`key=value`) and leave it open.
+            "toolbar-menu" => {
+                let at = arg.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                return self.wins[w].toolbar_menu(&self.s, at);
+            }
+            "toolbar-set" => {
+                self.internal_message(w, 0, "set", arg)?; // as nook://settings sends it (the tab isn't used)
+                return self.wins[w].toolbar_menu(&self.s, None);
+            }
             // Ctrl+D has no position: the bookmark button's click sends one, its left end, for the card to hang from.
             "bookmark" if arg.is_empty() => return self.wins[w].bar.evaluate_script("$('star').click()"),
             // The bookmark button: bookmarks the tab, then shows the card to rename, file or remove it (just the card when
@@ -873,7 +882,7 @@ impl App {
                             "tab_layout" => w.set_tab_layout(&self.s)?,
                             "bookmarks_bar" => w.set_bar(&self.s)?,
                             "page_zoom" => w.rezoom(&self.s, old_zoom)?,
-                            "home_button" | "tab_search_button" | "tab_slide" => w.render(&self.s)?,
+                            "home_button" | "tab_search_button" | "hidden_buttons" | "tab_slide" => w.render(&self.s)?,
                             "tab_pictures" | "sidebar_glass" => {
                                 w.render(&self.s)?;
                                 w.picture(&self.s);

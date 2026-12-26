@@ -115,6 +115,14 @@ pub(crate) fn move_group(tabs: &mut Vec<Tab>, id: u32, to: usize) {
     *tabs = rest;
 }
 
+/// Moves the tabs `moving` picks to just before tab `before`, or to the end (tidy() then keeps them in their section).
+fn place(tabs: &mut Vec<Tab>, moving: impl Fn(&Tab) -> bool, before: Option<u32>) {
+    let (moved, rest): (Vec<Tab>, Vec<Tab>) = tabs.drain(..).partition(|t| moving(t));
+    *tabs = rest;
+    let at = before.and_then(|id| tabs.iter().position(|t| t.id == id)).unwrap_or(tabs.len());
+    tabs.splice(at..at, moved);
+}
+
 impl Tab {
     pub(crate) fn new(id: u32, url: &str) -> Tab {
         Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, zoom: 1.0, blocked: Blocked::default() }
@@ -358,6 +366,8 @@ pub(crate) struct Win {
     /// Settings › Appearance › Tab layout: the tabs are in the title row and there's no sidebar.
     pub(crate) on_top: bool,
     /// Settings › Appearance › Bookmarks bar (see has_bar()).
+    /// Something is marked as what the open menu is for (menus.rs's hold).
+    pub(crate) held: bool,
     pub(crate) bar_when: String,
     /// Where the open menu is, and its width (menus.rs's resize_menu).
     pub(crate) menu_at: (u32, u32, u32),
@@ -402,7 +412,7 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
-        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), menu_at: (0, 0, 0), private, quitting: false, prompts: Vec::new() })
+        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), menu_at: (0, 0, 0), held: false, private, quitting: false, prompts: Vec::new() })
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -502,9 +512,9 @@ impl Win {
         let (p1, p2, p3, p4) = (s.proxy.clone(), s.proxy.clone(), s.proxy.clone(), s.proxy.clone());
         let bounds = self.content_rect();
         let private = self.private;
-        // WebKitGTK registers a scheme once per engine context (private views each get a fresh one); WebView2 and
-        // WebKit on macOS need it on every webview.
-        let register = cfg!(not(target_os = "linux")) || private || !s.context.is_custom_protocol_registered("nook");
+        // WebKitGTK registers a scheme once per engine context (private views each get a fresh one); WebKit on macOS
+        // needs it on every webview. Windows: platform::serve_pages instead.
+        let register = cfg!(target_os = "macos") || cfg!(target_os = "linux") && (private || !s.context.is_custom_protocol_registered("nook"));
         // Linux private tabs: no shared context, so wry gives each one a fresh throwaway (ephemeral) one.
         let mut builder = if cfg!(target_os = "linux") && private { WebViewBuilder::new() } else { WebViewBuilder::new_with_web_context(&mut s.context) };
         builder = downloads(builder.with_incognito(private), &s.proxy);
@@ -550,13 +560,16 @@ impl Win {
         let (debounce, amp, p5) = (s.settings.debounce, s.settings.amp, s.proxy.clone());
         let secure = s.settings.secure_connections.clone();
         let doh = store::doh_template(&s.settings.dns, &s.settings.dns_custom).map(String::from);
+        #[cfg(not(target_os = "windows"))]
+        {
+            builder = builder.with_url(url);
+        }
         let view = self.host.build(
             builder
                 .with_bounds(bounds)
                 // Hidden until select() shows it: a new webview lands on top, and a visible one would cover the
                 // peek sidebar under the pointer while it's built, which then slid shut as if the pointer had left.
                 .with_visible(false)
-                .with_url(url)
                 .with_devtools(true)
                 .with_initialization_script(&format!("window.__nookPrivate = {private};"))
                 .with_initialization_script(SHORTCUTS_JS)
@@ -598,6 +611,12 @@ impl Win {
             if dnt {
                 do_not_track(&view);
             }
+        }
+        // Only now, so the filters above see the page's first request.
+        #[cfg(target_os = "windows")]
+        {
+            serve_pages(&view);
+            view.load_url(url)?;
         }
         drop(blocked); // Windows' filter has its own handle
         #[cfg(not(target_os = "macos"))]
@@ -782,6 +801,7 @@ impl Win {
             "zoomDefault": s.settings.zoom(),
             "home": s.settings.home_button,
             "tabSearch": s.settings.tab_search_button,
+            "hiddenButtons": s.settings.hidden_buttons,
             "pictures": s.settings.tab_pictures,
             "glass": glass(s),
             "slide": s.settings.tab_slide,
@@ -836,7 +856,7 @@ impl Win {
 
     pub(crate) fn focus_url(&self) -> wry::Result<()> {
         self.bar.focus()?;
-        self.bar.evaluate_script("url.focus()")
+        self.bar.evaluate_script("url.focus(); url.select()")
     }
 
     /// Opens one of Nook's pages, or switches to it if a tab already shows it.
@@ -867,20 +887,6 @@ impl Win {
     }
 
     /// Moves tab `from` to `to`. Dropping it among pinned tabs pins it, among the others unpins it.
-    pub(crate) fn move_tab(&mut self, s: &mut Shared, from: usize, to: usize) -> wry::Result<()> {
-        let n = self.tabs.len();
-        if from >= n || to >= n {
-            return Ok(());
-        }
-        let (pinned, group) = (self.tabs[to].pinned, self.tabs[to].group);
-        self.reorder(|tabs, _| {
-            let mut tab = tabs.remove(from);
-            (tab.pinned, tab.group) = (pinned, group);
-            tabs.insert(to, tab);
-        });
-        self.render(s)
-    }
-
     /// Changes the tabs' order or grouping, then tidies it, keeping the same tab active.
     fn reorder(&mut self, change: impl FnOnce(&mut Vec<Tab>, &mut Vec<Group>)) {
         let active = self.tabs.get(self.active).map(|t| t.id);
@@ -889,13 +895,12 @@ impl Win {
         self.active = self.tabs.iter().position(|t| Some(t.id) == active).unwrap_or(0);
     }
 
-    /// Puts tab `i` into group `id`: at the group's start (dropped on its header) or end (from the menu).
-    fn join(&mut self, i: usize, id: u32, at_start: bool) {
+    /// Puts tab `i` at the end of group `id`.
+    fn join(&mut self, i: usize, id: u32) {
         self.reorder(|tabs, groups| {
             let mut tab = tabs.remove(i);
             (tab.pinned, tab.group) = (false, Some(id));
-            let at = if at_start { tabs.iter().position(|t| t.group == Some(id)) } else { tabs.iter().rposition(|t| t.group == Some(id)).map(|p| p + 1) };
-            tabs.insert(at.unwrap_or(tabs.len()), tab);
+            tabs.push(tab); // tidy() moves it to the group's end
             groups.iter_mut().filter(|g| g.id == id).for_each(|g| g.collapsed = false);
         });
     }
@@ -1037,7 +1042,15 @@ impl Win {
                     self.open(s, &url)?;
                 }
             }
-            "visit" if is_web(arg) => self.open(s, arg)?,
+            // A bookmark, or a page from the History menu: in a new tab, or in this one while it's the empty start page.
+            "visit" if is_web(arg) => {
+                if internal(&self.tabs[self.active].url()) == Some("newtab") {
+                    return self.command(s, "go", arg);
+                }
+                self.open(s, arg)?;
+                self.bar.evaluate_script("url.blur()")?; // as "go" does
+                self.active_view().map_or(Ok(()), |v| v.focus())?;
+            }
             "window" => return Ok(Action::NewWindow { private: false }),
             "private" => return Ok(Action::NewWindow { private: true }),
             "find" => {
@@ -1129,7 +1142,9 @@ impl Win {
                     json!({ "sep": true }),
                     json!({ "icon": "stop", "label": "Close tab", "cmd": format!("close:{i}") }),
                 ]);
+                let key = format!("t{}", self.tabs[i].id);
                 self.sidebar_menu(items.into(), x, y)?;
+                self.hold(&key)?;
             }
             "groupmenu" => {
                 // "id,x,y" in window coordinates.
@@ -1152,6 +1167,7 @@ impl Win {
                     json!({ "icon": "stop", "label": "Close group", "cmd": format!("group-close:{id}") }),
                 ]);
                 self.sidebar_menu(items.into(), x, y)?;
+                self.hold(&format!("g{id}"))?;
             }
             "group-new" if index.is_some() => {
                 let i = index.unwrap_or(0);
@@ -1162,14 +1178,14 @@ impl Win {
                 self.render(s)?;
                 self.rename_group(id)?;
             }
-            "group-add" | "group-in" => {
-                // "tab,group": from the tab's menu (to the group's end), or dropped on the group's header (its start).
+            "group-add" => {
+                // "tab,group", from the tab's menu.
                 let (i, id) = arg.split_once(',').unwrap_or(("", ""));
                 if let (Ok(i), Ok(id)) = (i.parse::<usize>(), id.parse::<u32>())
                     && i < self.tabs.len()
                     && self.groups.iter().any(|g| g.id == id)
                 {
-                    self.join(i, id, cmd == "group-in");
+                    self.join(i, id);
                     self.render(s)?;
                 }
             }
@@ -1205,11 +1221,12 @@ impl Win {
                         self.reorder(|tabs, _| tabs[last].group = Some(id)); // tidy() moves it to the group's end
                     }
                     "group-ungroup" => self.reorder(|tabs, _| tabs.iter_mut().filter(|t| inside(t)).for_each(|t| t.group = None)),
-                    // Dragged by its header onto tab `value`, or one step past the tab (or group) above or below it.
-                    "group-move" | "group-up" | "group-down" => {
+                    // Dragged by its header to just before tab `value` (none: the end).
+                    "group-move" => self.reorder(|tabs, _| place(tabs, inside, value.parse().ok())),
+                    // One step past the tab (or group) above or below it.
+                    "group-up" | "group-down" => {
                         let (first, last) = (self.tabs.iter().position(inside).unwrap_or(0), self.tabs.iter().rposition(inside).unwrap_or(0));
                         let to = match cmd {
-                            "group-move" => value.parse::<usize>().ok(),
                             "group-up" => first.checked_sub(1).filter(|&i| !self.tabs[i].pinned),
                             _ => Some(last + 1),
                         };
@@ -1253,11 +1270,21 @@ impl Win {
                 let url = self.tabs[index.unwrap_or(0)].url();
                 self.open(s, &url)?;
             }
-            "move" => {
-                let (from, to) = arg.split_once(',').unwrap_or(("", ""));
-                if let (Ok(from), Ok(to)) = (from.parse(), to.parse()) {
-                    self.move_tab(s, from, to)?;
-                }
+            // A tab dragged to a new place: "id,before,section". `before`: the tab it's in front of now (none: it's the
+            // section's last). Section: "pinned", a group's id, or none.
+            "tab-drop" => {
+                let mut parts = arg.split(',');
+                let id = parts.next().and_then(|p| p.parse::<u32>().ok());
+                let (before, section) = (parts.next().and_then(|p| p.parse().ok()), parts.next().unwrap_or(""));
+                let group = section.parse::<u32>().ok();
+                self.reorder(|tabs, groups| {
+                    if let Some(tab) = tabs.iter_mut().find(|t| Some(t.id) == id) {
+                        (tab.pinned, tab.group) = (section == "pinned", group);
+                    }
+                    place(tabs, |t| Some(t.id) == id, before);
+                    groups.iter_mut().filter(|g| Some(g.id) == group).for_each(|g| g.collapsed = false);
+                });
+                self.render(s)?;
             }
             "suggest" => {
                 // "x,width,text": where the address field is, and what's typed in it.
@@ -1349,6 +1376,29 @@ mod tests {
         assert_eq!(moved(2, 3), [0, 1, 5, 6, 2, 3, 4, 7]); // up onto A's last tab: before all of A
         assert_eq!(moved(2, 0), [0, 5, 6, 1, 2, 3, 4, 7]); // onto a pinned tab: top of the unpinned
         assert_eq!(moved(1, 2), [0, 1, 2, 3, 4, 5, 6, 7]); // onto itself: nothing
+    }
+
+    #[test]
+    fn dragged_tabs_land_where_they_were_let_go() {
+        // 0 pinned, 1 ungrouped, 2-3 in A, 4 ungrouped
+        let spec = [(true, None), (false, None), (false, Some(1)), (false, Some(1)), (false, None)];
+        let dropped = |id: u32, before, pinned, group| {
+            let (mut t, mut g) = (tabs(&spec), vec![self::group(1)]);
+            (t[id as usize].pinned, t[id as usize].group) = (pinned, group);
+            place(&mut t, |t| t.id == id, before);
+            tidy(&mut t, &mut g);
+            ids(&t)
+        };
+        assert_eq!(dropped(4, Some(1), false, None), [0, 4, 1, 2, 3]);
+        assert_eq!(dropped(1, Some(3), false, Some(1)), [0, 2, 1, 3, 4]); // into A
+        assert_eq!(dropped(1, None, false, Some(1)), [0, 2, 3, 1, 4]); // A's end
+        assert_eq!(dropped(2, Some(4), false, None), [0, 1, 3, 2, 4]); // out of A, just after it
+        assert_eq!(dropped(4, Some(0), true, None), [4, 0, 1, 2, 3]); // pinned, first
+        assert_eq!(dropped(4, None, true, None), [0, 4, 1, 2, 3]); // pinned, last
+        assert_eq!(dropped(0, None, false, None), [1, 2, 3, 4, 0]); // unpinned, last
+        let mut t = tabs(&spec);
+        place(&mut t, |t| t.group == Some(1), Some(1));
+        assert_eq!(ids(&t), [0, 2, 3, 1, 4]); // a whole group
     }
 
     #[test]

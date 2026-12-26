@@ -135,6 +135,8 @@ pub struct Settings {
     pub home_button: bool,
     /// The tab search button next to the sidebar button (Ctrl+Shift+A works either way).
     pub tab_search_button: bool,
+    /// The other toolbar buttons you took off (BUTTONS), from its right-click menu.
+    pub hidden_buttons: Vec<String>,
     /// Tab hover cards show a picture of the page (taking it costs a little each time the pointer enters the tabs).
     pub tab_pictures: bool,
     /// The active tab's highlight glides to the tab you pick.
@@ -285,6 +287,16 @@ pub const TAB_LAYOUTS: &[&str] = &["vertical", "horizontal"];
 /// When the bookmarks bar shows: always, only on the start page, or never.
 pub const BOOKMARKS_BARS: &[&str] = &["always", "newtab", "never"];
 
+/// Toolbar buttons that can be hidden, by their ids in toolbar.html. Not ⋯: it's the way to Settings. Home and tab
+/// search have settings of their own.
+pub const BUTTONS: &[&str] = &["collapse", "back", "forward", "reload", "star", "shields", "all-marks", "dl"];
+
+/// The hidden_buttons list from what was sent or saved: known ones only, once each.
+fn buttons<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let ids: Vec<_> = ids.collect();
+    BUTTONS.iter().filter(|b| ids.contains(b)).map(|b| b.to_string()).collect()
+}
+
 /// A default page zoom (percent) the zoom buttons can also reach.
 fn page_zoom_ok(n: u32) -> bool {
     crate::window::ZOOM_STEPS.iter().any(|z| (z * 100.0).round() as u32 == n)
@@ -388,6 +400,7 @@ impl Default for Settings {
             tab_layout: "vertical".into(),
             bookmarks_bar: "always".into(),
             home_button: false,
+            hidden_buttons: Vec::new(),
             tab_search_button: true,
             tab_pictures: true,
             tab_slide: true,
@@ -439,6 +452,7 @@ impl Settings {
             theme: v["theme"].as_str().filter(|t| THEMES.contains(t)).map_or(d.theme, String::from),
             tab_layout: v["tab_layout"].as_str().filter(|t| TAB_LAYOUTS.contains(t)).map_or(d.tab_layout, String::from),
             bookmarks_bar: v["bookmarks_bar"].as_str().filter(|t| BOOKMARKS_BARS.contains(t)).map_or(d.bookmarks_bar, String::from),
+            hidden_buttons: v["hidden_buttons"].as_array().map_or(d.hidden_buttons, |a| buttons(a.iter().filter_map(Value::as_str))),
             home_button: v["home_button"].as_bool().unwrap_or(d.home_button),
             tab_search_button: v["tab_search_button"].as_bool().unwrap_or(d.tab_search_button),
             tab_pictures: v["tab_pictures"].as_bool().unwrap_or(d.tab_pictures),
@@ -489,7 +503,7 @@ impl Settings {
             "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down, "permissions": self.permissions,
             "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
             "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
-            "theme": self.theme, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "page_zoom": self.page_zoom,
+            "theme": self.theme, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "page_zoom": self.page_zoom,
         })
     }
 
@@ -533,6 +547,7 @@ impl Settings {
             "theme" if THEMES.contains(&value) => self.theme = value.into(),
             "tab_layout" if TAB_LAYOUTS.contains(&value) => self.tab_layout = value.into(),
             "bookmarks_bar" if BOOKMARKS_BARS.contains(&value) => self.bookmarks_bar = value.into(),
+            "hidden_buttons" => self.hidden_buttons = buttons(value.split(',')), // the whole list, comma-separated
             "home_button" => self.home_button = value == "1",
             "tab_search_button" => self.tab_search_button = value == "1",
             "tab_pictures" => self.tab_pictures = value == "1",
@@ -898,6 +913,9 @@ mod tests {
         assert!(s.bookmarks_bar == "always" && !s.set("bookmarks_bar", "maybe") && s.set("bookmarks_bar", "newtab"));
         assert!(s.tab_layout == "vertical" && !s.set("tab_layout", "round") && s.set("tab_layout", "horizontal"));
         assert!(s.theme == "system" && !s.home_button && s.tab_pictures && s.sidebar_glass && s.set("sidebar_glass", "0") && !s.sidebar_glass && s.tab_slide && s.set("tab_slide", "0") && !s.tab_slide && s.page_zoom == 100);
+        assert!(s.hidden_buttons.is_empty() && s.set("hidden_buttons", "star,more,back,star"));
+        assert_eq!(s.hidden_buttons, ["back", "star"], "known buttons once each; never the ⋯ menu");
+        assert!(s.set("hidden_buttons", "") && s.hidden_buttons.is_empty());
         assert!(s.set("theme", "dark") && !s.set("theme", "blue") && s.theme == "dark");
         assert!(s.set("page_zoom", "67") && s.set("page_zoom", "125") && s.page_zoom == 125);
         assert!(!s.set("page_zoom", "120") && !s.set("page_zoom", "x"), "only the zoom buttons' steps");

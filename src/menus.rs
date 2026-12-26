@@ -119,6 +119,7 @@ impl Win {
     }
 
     pub(crate) fn hide_overlay(&mut self) -> wry::Result<()> {
+        self.let_go()?;
         self.overlay_mode = Overlay::Hidden;
         self.bubble = false;
         self.logins = false;
@@ -127,12 +128,26 @@ impl Win {
         self.overlay.set_bounds(parked(SIDEBAR_W, self.host.size().1.saturating_sub(self.top())))
     }
 
+    /// Keeps what the menu just opened is for lit, as if still hovered, until it closes: "t<tab id>", "g<group id>",
+    /// "u<bookmark's url>" or "f<bookmarks folder>". In both webviews: the peek sidebar is in the overlay.
+    pub(crate) fn hold(&mut self, key: &str) -> wry::Result<()> {
+        self.held = !key.is_empty();
+        let script = format!("hold({})", json!(key));
+        self.bar.evaluate_script(&script)?;
+        self.overlay.evaluate_script(&script)
+    }
+
+    fn let_go(&mut self) -> wry::Result<()> {
+        if self.held { self.hold("") } else { Ok(()) }
+    }
+
     /// Closes the menu (or suggestions). One opened over the peek sidebar goes back to the sidebar, which then
     /// closes too if the pointer has left it (toolbar.js's unmenu).
     pub(crate) fn close_menu(&mut self) -> wry::Result<()> {
         if !(self.over_peek && self.overlay_mode == Overlay::Menu) {
             return self.hide_overlay();
         }
+        self.let_go()?;
         self.over_peek = false;
         self.overlay_mode = Overlay::Peek;
         self.overlay.set_bounds(self.flyout_rect(SIDEBAR_W))?; // back from peek_menu's width
@@ -146,6 +161,7 @@ impl Win {
     /// A tab's menu while the peek sidebar is out: beside the sidebar, which stays out under it. The overlay widens
     /// to the right to hold both (its left part doesn't move, so the sidebar doesn't flicker); close_menu narrows it.
     pub(crate) fn peek_menu(&mut self, mut spec: Value, y: u32, width: u32) -> wry::Result<()> {
+        self.let_go()?;
         let height = self.host.size().1.saturating_sub(self.top());
         let menu_h = menu_height(&spec);
         let panel = (SIDEBAR_W - GAP / 2, y.saturating_sub(self.top()).min(height.saturating_sub(menu_h + 4)), width, menu_h);
@@ -165,6 +181,7 @@ impl Win {
 
     /// Shows a menu (or prompt, or suggestions) in the overlay at (x, y), kept inside the window.
     pub(crate) fn menu(&mut self, mode: Overlay, mut spec: Value, x: u32, y: u32, width: u32) -> wry::Result<()> {
+        self.let_go()?;
         self.bubble = false;
         self.logins = false;
         self.over_peek = false;
@@ -216,14 +233,16 @@ impl Win {
     }
 
     /// The open card is `rows` px tall now, without its padding (the bookmarks panel's, as its folders open).
-    pub(crate) fn resize_menu(&mut self, rows: u32) -> wry::Result<()> {
+    /// `shown`: how much of that Windows shows, while a folder slides open or shut.
+    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+    pub(crate) fn resize_menu(&mut self, rows: u32, shown: u32) -> wry::Result<()> {
         if self.overlay_mode != Overlay::Menu {
             return Ok(());
         }
         let (x, y, width) = self.menu_at;
         let height = (rows + 14).min(self.host.size().1.saturating_sub(y + GAP));
         #[cfg(target_os = "windows")]
-        round_corners(&self.overlay, &[(0, 0, width, height)], self.host.window.scale_factor());
+        round_corners(&self.overlay, &[(0, 0, width, height.min(shown + 14))], self.host.window.scale_factor());
         match &mut self.overlay_at {
             Some(at) => { // still drawn off the window: it comes in at this size
                 at.4 = height;
@@ -364,8 +383,49 @@ impl Win {
         let closed: Vec<_> = s.closed.iter().enumerate().rev().take(10).map(|(i, c)| row(&c.title, &c.url, &c.icon, format!("reopen:{i}"))).collect();
         let h = TABSEARCH_H.min(self.host.size().1.saturating_sub(TOP_H + GAP));
         let spec = json!({ "items": [], "tabsearch": { "open": open, "closed": closed, "h": h - 14 }, "origin": "top left", "update": update });
-        let x = if s.settings.tab_search_button && !self.on_top { GAP + 34 } else { GAP }; // no sidebar button before it on top
+        // Under its button, which has the sidebar's before it, unless that's hidden or the tabs are on top.
+        let second = s.settings.tab_search_button && !self.on_top && !s.settings.hidden_buttons.iter().any(|b| b == "collapse");
+        let x = if second { GAP + 34 } else { GAP };
         self.menu(Overlay::Menu, spec, x - 4, TOP_H - 6, TABSEARCH_W)
+    }
+
+    /// The toolbar's right-click menu: which buttons it shows, in their order. `at` is None when an item was just
+    /// switched, which redraws the menu where it is.
+    pub(crate) fn toolbar_menu(&mut self, s: &Shared, at: Option<(u32, u32)>) -> wry::Result<()> {
+        let hidden = &s.settings.hidden_buttons;
+        let own = |id: &str, label: &str, key: &str, on: bool| json!({ "icon": id, "label": label, "on": on, "cmd": format!("toolbar-set:{key}={}", u8::from(!on)) });
+        let item = |id: &str, label: &str| {
+            let on = !hidden.iter().any(|b| b == id);
+            let mut list: Vec<&str> = hidden.iter().map(String::as_str).filter(|b| *b != id).collect();
+            if on {
+                list.push(id);
+            }
+            json!({ "icon": id, "label": label, "on": on, "cmd": format!("toolbar-set:hidden_buttons={}", list.join(",")) })
+        };
+        // These two aren't always there to see, even when they're on.
+        let sometimes = |mut it: Value, when: &str| {
+            it["sub"] = when.into();
+            it
+        };
+        let mut items = vec![json!({ "heading": "Show in the toolbar" })];
+        if !self.on_top {
+            items.push(item("collapse", "Sidebar"));
+        }
+        items.extend([
+            own("tabsearch", "Tab search", "tab_search_button", s.settings.tab_search_button),
+            item("back", "Back"),
+            item("forward", "Forward"),
+            item("reload", "Reload"),
+            own("home", "Home", "home_button", s.settings.home_button),
+            item("star", "Bookmark this tab"),
+            sometimes(item("shields", "Shields"), "on websites"),
+            item("all-marks", "All bookmarks"),
+            sometimes(item("dl", "Downloads"), "when there are any"),
+            json!({ "sep": true }),
+            json!({ "icon": "window", "label": "Bookmarks bar", "on": self.has_bar(), "cmd": "marks-bar" }),
+        ]);
+        let (x, y) = at.unwrap_or((self.menu_at.0, self.menu_at.1));
+        self.menu(Overlay::Menu, json!({ "items": items, "update": at.is_none() }), x, y, 270)
     }
 
     /// After a sign-in: "Save password?" (or "Update password?") with the username and password to check, under

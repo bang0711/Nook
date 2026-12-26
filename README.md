@@ -39,7 +39,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - History, a downloads page and a Brave-style downloads bubble; choose where downloads go, or be asked each time
 - Find in page, zoom (and a default zoom for new tabs), a QR code for the page, view source, save and print
 - Tab search (Ctrl+Shift+A) through your open and recently closed tabs
-- Light, dark or your computer's theme, and an optional home button
+- Light, dark or your computer's theme, and a toolbar with only the buttons you want (right-click it)
 - Updates itself from GitHub Releases (Settings › About)
 
 ## Install

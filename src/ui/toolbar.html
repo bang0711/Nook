@@ -9,15 +9,15 @@
   <span id="title">Nook</span>
   <span id="private-pill">Private</span>
   <button class="win" aria-label="Minimize" title="Minimize" data-send="minimize"><svg viewBox="0 0 16 16"><path d="M4 8h8"/></svg></button>
-  <button class="win" id="max" data-send="maximize"><svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1"/></svg></button>
+  <button class="win" id="max" data-send="maximize"><svg viewBox="0 0 16 16"><rect class="maximize" x="4" y="4" width="8" height="8" rx="1"/><path class="restore" d="M3.5 6.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM6 5.5v-1a1 1 0 0 1 1-1h4.5a1 1 0 0 1 1 1V9a1 1 0 0 1-1 1h-2"/></svg></button>
   <button class="win" id="quit" aria-label="Close window" title="Close window" data-send="quit"><svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>
 </header>
 <div id="toolbar">
   <div class="tools">
   <button class="icon" id="collapse" data-send="collapse"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
   <button class="icon" id="tabsearch" hidden data-send="tabsearch"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="7.5" cy="7.8" r="2"/><path d="m9 9.3 1.7 1.7"/></svg></button>
-  <button class="icon" aria-label="Back" title="Back" data-send="back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
-  <button class="icon" aria-label="Forward" title="Forward" data-send="forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
+  <button class="icon" id="back" aria-label="Back" title="Back" data-send="back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
+  <button class="icon" id="forward" aria-label="Forward" title="Forward" data-send="forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
   <button class="icon" id="reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/></svg></button>
   <button class="icon" id="home" aria-label="Home" title="Home" hidden data-send="go:nook://newtab"><svg viewBox="0 0 16 16"><path d="M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5h-3v-4H6v4H3a.5.5 0 0 1-.5-.5z"/></svg></button>
   <button class="icon" id="star"><svg viewBox="0 0 16 16"><path d="M4 2h8v12l-4-3-4 3z"/></svg></button>

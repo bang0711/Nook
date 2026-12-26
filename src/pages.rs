@@ -94,7 +94,7 @@ const BASE_LINK: &str = r#"<link rel="stylesheet" href="../styles/base.css">"#;
 pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     let data = |v: Value| v.to_string().replace('<', "\\u003c");
     let list = |name: &str| store::file(name).map(|p| store::read_list(&p)).unwrap_or_default();
-    // On Windows wry serves http://nook.<page>/ but hands this handler nook://<page>/: accept both.
+    // Both forms, on every system: http://nook.<page>/ and nook://<page>/.
     let html = match internal(uri).or_else(|| internal(&uri.replacen("nook://", "http://nook.", 1))) {
         Some("settings") => {
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
@@ -202,7 +202,6 @@ mod tests {
 
     #[test]
     fn every_page_is_served_from_both_address_forms() {
-        // Windows: the engine shows http://nook.<page>/, wry hands the handler nook://<page>/.
         for (uri, marker) in [("nook://settings/", "<title>Settings"), ("nook://history/", "<title>History"), ("nook://downloads/", "<title>Downloads"), (page("downloads").as_str(), "<title>Downloads"), ("nook://bookmarks/", "<title>Bookmarks")] {
             let body = nook_page(uri).into_body();
             let html = std::str::from_utf8(&body).unwrap().to_string();

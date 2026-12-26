@@ -181,6 +181,39 @@ pub(crate) fn do_not_track(view: &WebView) {
     };
 }
 
+/// Windows: serves Nook's own pages (http://nook.<name>/) in this webview. Not wry's with_custom_protocol: it also
+/// watches requests made by workers, and WebView2 (159) then freezes every shared worker a page starts after a
+/// reload, Nook's page or not. That left Facebook's encrypted chats loading for minutes.
+#[cfg(target_os = "windows")]
+pub(crate) fn serve_pages(view: &WebView) {
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler, take_pwstr};
+    use windows::{Win32::UI::Shell::SHCreateMemStream, core::{HSTRING, PWSTR, w}};
+    use wry::WebViewExtWindows;
+    let (webview, env, mut token) = (view.webview(), view.environment(), Default::default());
+    let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut uri = PWSTR::null();
+        // SAFETY: COM calls on objects WebView2 handed us; `take_pwstr` frees the string, the stream copies the page.
+        unsafe {
+            args.Request()?.Uri(&mut uri)?;
+            let uri = take_pwstr(uri);
+            if internal(&uri).is_some() {
+                let page = nook_page(&uri);
+                let headers: Vec<_> = page.headers().iter().map(|(k, v)| format!("{k}: {}", v.to_str().unwrap_or(""))).collect();
+                let status = page.status();
+                let reason = HSTRING::from(status.canonical_reason().unwrap_or(""));
+                args.SetResponse(&env.CreateWebResourceResponse(SHCreateMemStream(Some(page.body())).as_ref(), status.as_u16().into(), &reason, &HSTRING::from(headers.join("\r\n")))?)?;
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: COM calls on a live webview.
+    let result = unsafe { webview.AddWebResourceRequestedFilter(w!("http://nook.*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL).and_then(|_| webview.add_WebResourceRequested(&handler, &mut token)) };
+    if let Err(e) = result {
+        eprintln!("nook: its own pages are unavailable: {e}");
+    }
+}
+
 /// A picture of what `view` shows, for the sidebar's tab previews: `done` gets it as a data: URL. Windows hands
 /// back the full-size JPEG (toolbar.js shrinks it); Linux shrinks it here. macOS: none yet (WKWebView's
 /// takeSnapshot needs more AppKit than Nook pulls in), so its previews have no picture.
