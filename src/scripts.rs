@@ -8,7 +8,7 @@ pub(crate) const SHORTCUTS_JS: &str = asset!("js/shortcuts.js");
 /// Shortcut messages a web page may send (see SHORTCUTS_JS).
 pub(crate) const PAGE_SHORTCUTS: &[&str] = &[
     "new", "close", "focus", "reopen", "window", "private", "devtools", "prev", "next", "reload", "find", "history",
-    "downloads", "settings", "zoom", "tab", "back", "forward", "save", "print", "source",
+    "downloads", "settings", "zoom", "tab", "back", "forward", "save", "print", "source", "bookmark", "bookmarks",
 ];
 
 /// Rounds the page's corners, and provides the "veil" window animations fade in to dissolve the page
@@ -27,6 +27,10 @@ pub(crate) const FIND_JS: &str = asset!("js/find.js");
 /// engine: pages with their own menu (they cancel the event), text fields (spellcheck, paste), frames, and
 /// Shift+right-click anywhere.
 pub(crate) const CONTEXT_JS: &str = asset!("js/context.js");
+
+/// Saved passwords: tells Nook when a sign-in is sent or a login field gets the focus, and fills a login you pick
+/// (see passwords.rs). Main frame only, on web pages only.
+pub(crate) const PASSWORDS_JS: &str = asset!("js/passwords.js");
 
 /// Tells Nook whether the page is playing sound, so a tab with music or a video doesn't get put to sleep.
 /// Muted or paused media doesn't count. Starts at "not playing" on every new page.

@@ -1,0 +1,152 @@
+<p align="center"><img src="assets/icon.png" width="96" alt=""></p>
+
+<h1 align="center">Nook</h1>
+
+<p align="center">A small, quiet web browser. About 1 MB, built on the web engine your system already has.</p>
+
+<p align="center"><a href="https://github.com/bang0711/Nook/releases/latest">Download</a> · <a href="#building">Build it yourself</a></p>
+
+---
+
+Nook is a browser written in Rust on [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao).
+Instead of shipping its own copy of Chromium, it uses the engine built into your system: WebView2 on Windows, WebKitGTK
+on Linux and WKWebView on macOS. That keeps the download around a megabyte and the memory use low. The layout takes
+after Zen (tabs down the side) and the settings after Brave.
+
+## Features
+
+**Tabs**
+- Vertical tabs in a sidebar you can collapse, with hover previews of each tab
+- Pinned tabs, and tab groups you can name, fold and move
+- Tabs you haven't used for a while go to sleep to free memory (not ones playing sound)
+- Reopens your tabs from last time; private windows are never saved
+
+**Privacy** (Shields)
+- Blocks ads and trackers with EasyList and EasyPrivacy, updated weekly, and skips YouTube's video ads
+- Skips click-tracking redirects (Google, Facebook, YouTube and others) and AMP pages
+- Sites only see your main language, to make you harder to fingerprint
+- Optional Do Not Track; WebRTC IP handling and secure DNS (DNS over HTTPS) on Windows
+- Delete browsing data by time range, and choose how long history is kept
+
+**Everyday**
+- Bookmarks: the star in the address bar or Ctrl+D, and a Bookmarks page with your folders
+- Import bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera or Firefox
+- Saved passwords: Nook offers to save them when you sign in and fills them when you pick one; a Passwords page to see, edit, import and export them (CSV)
+- Address bar suggestions from your bookmarks and history, and a choice of seven search engines
+- History, a downloads page and a Brave-style downloads bubble
+- Find in page, zoom, a QR code for the page, view source, save and print
+- Updates itself from GitHub Releases (Settings › About)
+
+## Install
+
+Get the latest version from the [releases page](https://github.com/bang0711/Nook/releases/latest).
+
+| System | File | Notes |
+|---|---|---|
+| Windows 10/11 | `Nook_<version>_x64-setup.exe`, or the bare `nook-windows-x86_64.exe` | Uses WebView2, which Windows already has |
+| Linux (x86-64) | `.deb`, `.AppImage`, or the bare `nook-linux-x86_64` | Needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`) |
+| macOS 11+ | `.dmg` for Apple Silicon (`aarch64`) or Intel (`x64`) | |
+
+Nook isn't code-signed yet. Windows SmartScreen will warn the first time ("More info" › "Run anyway"), and on macOS
+the first launch needs right-click › Open.
+
+## Your data
+
+Everything stays on your computer, as small JSON files plus the engine's own cookies and cache:
+
+| System | Folder |
+|---|---|
+| Windows | `%APPDATA%\nook` |
+| Linux | `~/.config/nook` (or `$XDG_CONFIG_HOME/nook`) |
+| macOS | `~/Library/Application Support/nook` |
+
+Saved passwords are the exception: they're never written as plain text. Windows keeps them in that folder as
+`passwords.dat`, encrypted for your Windows account (DPAPI); macOS keeps them in your Keychain, and Linux in your
+keyring (GNOME Keyring, KWallet, anything with the Secret Service). With no keyring, Nook doesn't save passwords.
+
+Nook only goes online by itself for three things: the ad blocking lists (easylist.to, weekly), the update check
+(api.github.com, daily) and, if you turn on secure DNS, your chosen DNS provider.
+
+## Keyboard shortcuts
+
+On macOS, use ⌘ for Ctrl.
+
+| Keys | Does |
+|---|---|
+| Ctrl+T / Ctrl+W | New tab / close tab |
+| Ctrl+Shift+T | Reopen the last closed tab |
+| Ctrl+N / Ctrl+Shift+N | New window / new private window |
+| Ctrl+L | Search or type an address |
+| Ctrl+Tab, Ctrl+1…9 | Next tab, go to a tab |
+| Alt+← / Alt+→ | Back / forward |
+| Ctrl+D | Bookmark the page |
+| Ctrl+Shift+O | Bookmarks |
+| Ctrl+H / Ctrl+J | History / downloads |
+| Ctrl+F | Find in page |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
+| Ctrl+, | Settings |
+| Ctrl+U / Ctrl+S / Ctrl+P | View source / save / print |
+| F12 | Developer tools |
+
+## Building
+
+You need [Rust](https://rustup.rs) (stable). On Linux, also the WebKitGTK headers:
+
+```sh
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev   # Debian, Ubuntu
+```
+
+Then:
+
+```sh
+cargo run --release           # quick build to try things
+cargo build --profile dist    # small build: target/dist/nook
+cargo test
+```
+
+The `dist` profile optimizes for size (`opt-level = "z"`, LTO, `panic = "abort"`, stripped), so it takes longer to
+compile. Releases go one step further with `scripts/tiny.sh`: nightly Rust rebuilds the standard library with the same
+settings and drops panic messages, for a binary about 18% smaller
+(`rustup toolchain install nightly --component rust-src` once).
+
+Scripts in `scripts/` cover the rest:
+
+| Script | Builds |
+|---|---|
+| `scripts/windows.sh` | The Windows exe from WSL, with the Windows Rust toolchain (`fast` and `tiny` variants) |
+| `scripts/macos.sh` | macOS binaries and `.dmg` files (run on a Mac) |
+| `scripts/release.sh` | Every installer this machine can make, into `./release` |
+| `scripts/tiny.sh` | The smallest build, on nightly Rust with `build-std` |
+
+Installers are made with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
+(`cargo install cargo-packager --locked`).
+
+## Releasing
+
+1. Bump `version` in `Cargo.toml` and commit.
+2. Tag the commit and push the tag:
+   ```sh
+   git tag v0.2.0 && git push origin v0.2.0
+   ```
+
+GitHub Actions (`.github/workflows/build.yml`) tests and builds Linux, Windows and both kinds of Mac, then publishes
+a release with the installers and bare binaries. Nook's update check reads that release and swaps in the binary
+named for its system.
+
+## Project layout
+
+| Path | What's there |
+|---|---|
+| `src/main.rs` | Startup and the event loop |
+| `src/app.rs`, `src/window.rs` | The browser: windows, tabs, commands |
+| `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
+| `src/store.rs` | Settings, history, bookmarks and other saved data |
+| `src/adblock.rs` | Ad and tracker blocking |
+| `src/passwords.rs` | Saved passwords and the system keystores that keep them |
+| `src/import.rs`, `src/sqlite.rs` | Importing from other browsers, and a tiny read-only SQLite reader for it |
+| `src/update.rs` | Updates from GitHub Releases |
+| `src/platform.rs` | Windows, Linux and macOS specifics |
+| `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
+| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome |
+| `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) |
+| `assets/` | Icons and logos |

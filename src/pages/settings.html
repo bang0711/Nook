@@ -18,6 +18,8 @@
   code { font-size: 12px; overflow-wrap: anywhere; }
   .row > svg { color: var(--muted); }
   .row > svg.chev { width: 16px; height: 16px; }
+  a.row.link { color: inherit; text-decoration: none; }
+  a.row.link:hover { background: var(--hover); }
   button.row { width: 100%; height: auto; border: 0; border-radius: 0; background: none; text-align: left; }
   button.row:hover { background: var(--hover); }
   button.row:focus-visible { outline-offset: -2px; }
@@ -100,6 +102,7 @@
     <a href="#startup"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>Get started</a>
     <a href="#shields"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg>Shields</a>
     <a href="#search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search engine</a>
+    <a href="#autofill"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-5-1 2 2"/></svg>Autofill and passwords</a>
     <a href="#privacy"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Privacy and security</a>
     <hr>
     <a href="#about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>About Nook</a>
@@ -113,6 +116,11 @@
             <p>Pinned tabs always come back. Private windows are never saved.</p></div>
           <input type="checkbox" class="switch" role="switch" id="restore">
         </label>
+        <a class="row link" id="import-link" href="#">
+          <div>Import bookmarks and history
+            <p>From Brave, Chrome, Edge, Vivaldi, Opera or Firefox.</p></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </a>
       </div>
     </section>
 
@@ -140,6 +148,27 @@
             <div class="current" id="current-search_private"></div></div>
           <button type="button" class="change" data-key="search_private">Change</button>
         </div>
+        <label class="row">
+          <div>Show search suggestions
+            <p>Your search engine suggests searches as you type in the address bar, so what you type is sent to it. Never in private windows.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="search_suggest">
+        </label>
+      </div>
+    </section>
+
+    <section id="autofill">
+      <h2>Autofill and passwords</h2>
+      <div class="card">
+        <a class="row link" id="passwords-link" href="#">
+          <div>Password manager
+            <p>See, copy, edit and delete your saved passwords, or import and export them.</p></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </a>
+        <label class="row">
+          <div>Offer to save passwords
+            <p>After you sign in to a site. Kept encrypted by your system’s keychain. Never in private windows.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="save_passwords">
+        </label>
       </div>
     </section>
 
@@ -300,7 +329,7 @@
     send('set:' + pickingFor + '=' + picked.value);
     showEngines();
   });
-  for (const key of ['block_ads', 'restore', 'amp', 'debounce', 'one_language', 'dnt']) {
+  for (const key of ['block_ads', 'restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords']) {
     $(key).checked = STATE.settings[key];
     $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
   }
@@ -448,6 +477,7 @@
   addEventListener('resize', () => openList?.close(false));
   addEventListener('blur', () => openList?.close(false));
   $('folder').textContent = STATE.folder || '';
+  $('import-link').href = location.href.replace(/settings\/?.*$/, 'welcome/#import');
   $('version').textContent = 'Version ' + (STATE.version || '');
   // Updates (update.rs): Nook pushes each change here.
   const UPDATE = {
@@ -473,6 +503,7 @@
   $('update-btn').addEventListener('click', () => send($('update-btn').dataset.cmd));
   window.__nookUpdate(STATE.update || {});
   $('see-history').href = location.href.replace(/settings\/?.*$/, 'history/');
+  $('passwords-link').href = location.href.replace(/settings\/?.*$/, 'passwords/');
 
   // The address's #section picks what shows, so the back button and links like settings#privacy work.
   const sections = [...document.querySelectorAll('section')];

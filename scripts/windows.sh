@@ -16,8 +16,8 @@ case "$1" in
     export WSLENV=RUSTFLAGS/w RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort"
     "$CARGO" +nightly build --profile dist -Z build-std=std,panic_abort --target $TARGET --target-dir "$(wslpath -w "$OUT/tiny")"
     BUILT="$OUT/tiny/$TARGET/dist/nook.exe" EXE=target/tiny/$TARGET/dist/nook.exe ;;
-  setup) # the installer, into target/packages (used by scripts/release.sh; needs cargo-packager.exe)
-    WSLENV="CARGO_TARGET_DIR/p${WSLENV:+:$WSLENV}" CARGO_TARGET_DIR="$OUT" "$CARGO" packager --profile dist --target $TARGET --formats nsis
+  setup) # the installer of the tiny build, into target/packages (used by scripts/release.sh; needs cargo-packager.exe)
+    WSLENV="CARGO_TARGET_DIR/p${WSLENV:+:$WSLENV}" CARGO_TARGET_DIR="$OUT/tiny" "$CARGO" packager --profile dist --target $TARGET --formats nsis
     ls -l target/packages/*-setup.exe
     exit ;;
   fast)

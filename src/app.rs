@@ -23,8 +23,14 @@ pub(crate) enum Msg {
     DownloadStarted(String, PathBuf),
     DownloadDone(String, Option<PathBuf>, bool),
     AdblockReady,
+    /// What import::read found in another browser (its name), or why not.
+    Imported(&'static str, Result<import::Imported, String>),
+    /// The search engine's suggestions for what was typed in a window's address field (suggest.rs).
+    Hints(WindowId, String, Vec<String>),
     /// An update finished downloading, or failed (update::install).
     UpdateDone,
+    /// The saved passwords, read from the system keystore (passwords::load), or why they couldn't be.
+    Vault(Result<Value, String>),
     /// Another `nook` was started: open its links here (or a new window if it had none).
     #[cfg(unix)]
     Links(Vec<String>),
@@ -38,6 +44,20 @@ pub(crate) struct App {
     pub(crate) s: Shared,
     /// The last session written, to skip rewriting an unchanged file.
     pub(crate) saved: String,
+    /// A sign-in a page sent, until the page moves on and Nook offers to save it (offer_login).
+    pub(crate) pw_sent: Option<Sent>,
+    /// The username from a two-step sign-in's first page: (tab, site, username).
+    pub(crate) pw_user: Option<(u32, String, String)>,
+    /// The site the "Save password?" card is showing for.
+    pub(crate) pw_offer: Option<String>,
+}
+
+pub(crate) struct Sent {
+    tab: u32,
+    origin: String,
+    username: String,
+    password: String,
+    at: Instant,
 }
 
 impl App {
@@ -81,6 +101,68 @@ impl App {
     }
 
     pub(crate) fn run(&mut self, w: usize, cmd: &str, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
+        match cmd {
+            // Ctrl+D has no position: the star's click sends one, the right end of the star for the card to hang from.
+            "bookmark" if arg.is_empty() => return self.wins[w].bar.evaluate_script("$('star').click()"),
+            // The star: bookmarks the tab, then shows the card to rename, file or remove it (just the card when
+            // it's bookmarked already).
+            "bookmark" => {
+                let win = &self.wins[w];
+                let Some(tab) = win.tabs.get(win.active).filter(|t| store::origin(&t.url()).is_some()) else { return Ok(()) };
+                let url = tab.url();
+                let added = !self.s.bookmarks.iter().any(|b| b["url"] == url.as_str());
+                if added {
+                    store::toggle_bookmark(&mut self.s.bookmarks, &url, &tab.title, store::now_secs());
+                    self.bookmarks_changed()?;
+                }
+                return self.wins[w].bookmark_card(&self.s, added, arg.parse().unwrap_or(0));
+            }
+            // From the card, on each change: {url, title, folder}.
+            "bookmark-set" => {
+                let Ok(edit) = serde_json::from_str::<Value>(arg) else { return Ok(()) };
+                let Some(b) = self.s.bookmarks.iter_mut().find(|b| b["url"] == edit["url"]) else { return Ok(()) };
+                let clean = |v: &Value| v.as_str().unwrap_or("").trim().chars().take(500).collect::<String>();
+                let (title, folder) = (clean(&edit["title"]), clean(&edit["folder"]));
+                b["title"] = if title.is_empty() { b["title"].clone() } else { title.into() };
+                b["folder"] = folder.into();
+                return self.bookmarks_changed();
+            }
+            // The "Save password?" card. The site is the one Nook offered it for, not anything the card sends.
+            "pw-save" => {
+                let (Some(origin), Ok(v)) = (self.pw_offer.take(), serde_json::from_str::<Value>(arg)) else { return Ok(()) };
+                let (user, pass) = (v["username"].as_str().unwrap_or(""), v["password"].as_str().unwrap_or(""));
+                if !pass.is_empty() {
+                    self.s.vault.remember(&origin, user.trim(), pass, store::now_secs());
+                    self.passwords_changed()?;
+                }
+                return self.wins[w].close_menu();
+            }
+            "pw-never" => {
+                if let Some(origin) = self.pw_offer.take().filter(|o| !self.s.vault.never.contains(o)) {
+                    self.s.vault.never.push(origin);
+                    self.passwords_changed()?;
+                }
+                return self.wins[w].close_menu();
+            }
+            // A login picked under a page's field: filled only if the tab is still on its site.
+            "pw-fill" => {
+                let win = &mut self.wins[w];
+                win.hide_overlay()?;
+                let origin = win.tabs.get(win.active).and_then(|t| store::origin(&t.url()));
+                let login = arg.parse::<usize>().ok().and_then(|i| self.s.vault.logins.get(i)).filter(|l| origin.is_some_and(|o| l["origin"] == o.as_str()));
+                if let (Some(login), Some(view)) = (login, win.active_view()) {
+                    view.evaluate_script(&passwords::fill_script(login))?;
+                    view.focus()?;
+                }
+                return Ok(());
+            }
+            "bookmark-remove" => {
+                self.s.bookmarks.retain(|b| b["url"] != arg);
+                self.wins[w].close_menu()?;
+                return self.bookmarks_changed();
+            }
+            _ => {}
+        }
         match self.wins[w].command(&mut self.s, cmd, arg)? {
             Action::None => {}
             Action::CloseWindow => self.close_window(w),
@@ -130,13 +212,25 @@ impl App {
         self.wins[w].bar.evaluate_script(&format!("checkUpdate({})", json!(update::LATEST)))
     }
 
-    /// Shows the update's progress on open Settings pages.
-    fn update_changed(&self) -> wry::Result<()> {
-        let state = update::to_json();
-        for view in self.wins.iter().flat_map(|w| &w.tabs).filter(|t| internal(&t.url()) == Some("settings")).filter_map(|t| t.view.as_ref()) {
-            view.evaluate_script(&format!("window.__nookUpdate?.({state})"))?;
+    /// Saves bookmarks.json and redraws the stars.
+    fn bookmarks_changed(&self) -> wry::Result<()> {
+        if let Some(path) = store::file("bookmarks.json") {
+            store::write(&path, &Value::Array(self.s.bookmarks.clone()));
+        }
+        self.render_all()
+    }
+
+    /// Runs `script` in every open tab showing Nook's page `name`.
+    fn tell_pages(&self, name: &str, script: &str) -> wry::Result<()> {
+        for view in self.wins.iter().flat_map(|w| &w.tabs).filter(|t| internal(&t.url()) == Some(name)).filter_map(|t| t.view.as_ref()) {
+            view.evaluate_script(script)?;
         }
         Ok(())
+    }
+
+    /// Shows the update's progress on open Settings pages.
+    fn update_changed(&self) -> wry::Result<()> {
+        self.tell_pages("settings", &format!("window.__nookUpdate?.({})", update::to_json()))
     }
 
     pub(crate) fn handle(&mut self, msg: Msg, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
@@ -156,6 +250,29 @@ impl App {
                 }
             }
             Msg::UpdateDone => self.update_changed()?,
+            Msg::Hints(id, query, hints) => {
+                if let Some(w) = self.win_index(id) {
+                    self.wins[w].hints(&self.s, query, hints)?;
+                }
+            }
+            Msg::Imported(name, result) => {
+                let report = match result {
+                    Ok(got) => {
+                        let history = got.history.len();
+                        if let Some(path) = store::file("history.json") {
+                            store::merge_history(&path, got.history, store::now_secs(), self.s.settings.history_days);
+                        }
+                        if let Some(path) = store::file("sites.json") {
+                            store::merge_sites(&path, got.sites);
+                        }
+                        let bookmarks = store::add_bookmarks(&mut self.s.bookmarks, got.bookmarks, &format!("Imported from {name}"));
+                        self.bookmarks_changed()?;
+                        json!({ "history": history, "bookmarks": bookmarks })
+                    }
+                    Err(error) => json!({ "error": error }),
+                };
+                self.tell_pages("welcome", &format!("window.__nookImported?.({report})"))?;
+            }
             Msg::AdblockReady => {
                 for view in self.wins.iter().flat_map(|w| &w.tabs).filter_map(|t| t.view.as_ref()) {
                     adblock::apply(view, self.s.settings.block_ads);
@@ -201,7 +318,12 @@ impl App {
                     view.load_url(&url)?;
                 }
             }
+            Msg::Vault(result) => {
+                self.s.vault.loaded(result);
+                self.passwords_changed()?;
+            }
             Msg::Load(tab, started) => {
+                self.offer_login(tab)?; // a page that sent a sign-in moved on
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 let win = &mut self.wins[w];
                 win.tabs[i].loading = started;
@@ -360,6 +482,8 @@ impl App {
             if let (true, Some(Ok(at)), Some(Ok(total))) = (i == win.active, n.next(), n.next()) {
                 win.bar.evaluate_script(&format!("found({at}, {total})"))?;
             }
+        } else if cmd.starts_with("pw-") && is_web(&url) {
+            self.login_message(w, i, cmd, arg)?;
         } else if PAGE_SHORTCUTS.contains(&cmd) {
             // Only from the tab you're looking at, in the window you're using; new windows at most once a second.
             let win = &self.wins[w];
@@ -376,6 +500,64 @@ impl App {
             self.internal_message(w, i, cmd, arg)?;
         }
         Ok(())
+    }
+
+    /// PASSWORDS_JS. Any page can post these, so the site is always the tab's own address, and a page only ever
+    /// gets back a login you picked for that site.
+    fn login_message(&mut self, w: usize, i: usize, cmd: &str, arg: &str) -> wry::Result<()> {
+        let win = &mut self.wins[w];
+        let (id, url) = (win.tabs[i].id, win.tabs[i].url());
+        let Some(origin) = store::origin(&url) else { return Ok(()) };
+        let here = i == win.active && in_use(&win.host.window);
+        let saving = here && !win.private && self.s.settings.save_passwords;
+        let clip = |s: &str| s.chars().take(1000).collect::<String>();
+        match cmd {
+            "pw-user" if saving => self.pw_user = Some((id, origin, clip(arg.trim()))),
+            "pw-sent" if saving => {
+                let Ok(v) = serde_json::from_str::<Value>(arg) else { return Ok(()) };
+                let mut username = clip(v["username"].as_str().unwrap_or("").trim());
+                if let (true, Some((t, o, u))) = (username.is_empty(), &self.pw_user)
+                    && *t == id
+                    && *o == origin
+                {
+                    username = u.clone();
+                }
+                let password = clip(v["password"].as_str().unwrap_or(""));
+                self.pw_sent = Some(Sent { tab: id, origin, username, password, at: Instant::now() });
+            }
+            "pw-done" if here => self.offer_login(id)?,
+            "pw-field" if here => {
+                if let Ok(c) = serde_json::from_str::<Value>(arg) {
+                    win.login_list(&self.s, &origin, &c)?;
+                }
+            }
+            "pw-blur" if win.logins && win.overlay_mode == Overlay::Suggest => win.hide_overlay()?,
+            // Down arrow in the field: into the list, which then works like a menu.
+            "pw-keys" if here && win.logins => {
+                win.overlay_mode = Overlay::Menu;
+                win.overlay.focus()?;
+                win.overlay.evaluate_script("isSuggest = false; $('menu').querySelector('.item')?.focus()")?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Shows "Save password?" for the sign-in `tab` sent, if it's new or changed and wasn't sent long ago.
+    fn offer_login(&mut self, tab: u32) -> wry::Result<()> {
+        let Some(sent) = self.pw_sent.take_if(|s| s.tab == tab) else { return Ok(()) };
+        let offer = self.s.vault.offer(&sent.origin, &sent.username, &sent.password).filter(|_| sent.at.elapsed() < Duration::from_secs(60));
+        if let (Some(offer), Some((w, _))) = (offer, self.find_tab(tab)) {
+            self.wins[w].login_card(&sent.origin, &sent.username, &sent.password, offer == passwords::Offer::Update)?;
+            self.pw_offer = Some(sent.origin);
+        }
+        Ok(())
+    }
+
+    /// Saves the passwords and updates any open nook://passwords tabs.
+    fn passwords_changed(&self) -> wry::Result<()> {
+        self.s.vault.save();
+        self.tell_pages("passwords", &format!("window.__nookPasswords?.({})", self.s.vault.to_page()))
     }
 
     pub(crate) fn internal_message(&mut self, w: usize, i: usize, cmd: &str, arg: &str) -> wry::Result<()> {
@@ -408,6 +590,60 @@ impl App {
                         view.load_url(&url)?;
                     }
                 }
+            }
+            // nook://welcome and nook://bookmarks
+            "import" => {
+                let (id, what) = arg.split_once(',').unwrap_or((arg, "hb"));
+                if let Some(source) = import::find(id) {
+                    let (history, bookmarks, proxy) = (what.contains('h'), what.contains('b'), self.s.proxy.clone());
+                    std::thread::spawn(move || drop(proxy.send_event(Msg::Imported(source.name, import::read(&source, history, bookmarks)))));
+                }
+            }
+            // nook://passwords. Its logins come only on request, to that page (internal pages only reach here).
+            "pw-list" => {
+                if let Some(view) = &self.wins[w].tabs[i].view {
+                    view.evaluate_script(&format!("window.__nookPasswords?.({})", self.s.vault.to_page()))?;
+                }
+            }
+            "pw-edit" => {
+                // {origin, username (the one it had), new_username, password}
+                let Ok(e) = serde_json::from_str::<Value>(arg) else { return Ok(()) };
+                let (new_user, pass) = (e["new_username"].as_str().unwrap_or("").trim(), e["password"].as_str().unwrap_or(""));
+                let taken = e["username"] != new_user && self.s.vault.logins.iter().any(|l| l["origin"] == e["origin"] && l["username"] == new_user);
+                if let (false, false, Some(l)) = (pass.is_empty(), taken, self.s.vault.logins.iter_mut().find(|l| l["origin"] == e["origin"] && l["username"] == e["username"])) {
+                    l["username"] = new_user.into();
+                    l["password"] = pass.into();
+                    l["time"] = store::now_secs().into();
+                }
+                self.passwords_changed()?;
+            }
+            "pw-delete" => {
+                let Ok(e) = serde_json::from_str::<Value>(arg) else { return Ok(()) };
+                self.s.vault.logins.retain(|l| !(l["origin"] == e["origin"] && l["username"] == e["username"]));
+                self.passwords_changed()?;
+            }
+            "pw-unnever" => {
+                self.s.vault.never.retain(|o| o != arg);
+                self.passwords_changed()?;
+            }
+            "pw-import" => {
+                let n = self.s.vault.import_csv(arg, store::now_secs());
+                self.passwords_changed()?;
+                self.tell_pages("passwords", &format!("window.__nookImportedPasswords?.({n})"))?;
+            }
+            // Next to the downloads, as Chrome's format; the page warns that the file isn't encrypted.
+            "pw-export" => {
+                let dir = Download::folder(&self.s.downloads);
+                let path = (0..).map(|n| dir.join(if n == 0 { "Nook passwords.csv".to_string() } else { format!("Nook passwords ({n}).csv") })).find(|p| !p.exists()).unwrap_or_default();
+                let result = match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, self.s.vault.to_csv())) {
+                    Ok(()) => json!({ "path": path }),
+                    Err(e) => json!({ "error": e.to_string() }),
+                };
+                self.tell_pages("passwords", &format!("window.__nookExported?.({result})"))?;
+            }
+            "forget-bookmark" => {
+                self.s.bookmarks.retain(|b| b["url"] != arg);
+                self.bookmarks_changed()?;
             }
             // Updates: the toolbar's answer (checkUpdate), and Settings › About's and the menu's buttons.
             "update-info" => {

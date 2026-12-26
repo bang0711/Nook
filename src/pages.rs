@@ -9,7 +9,7 @@ pub(crate) fn page(name: &str) -> String {
 }
 
 /// Which of Nook's pages a URL is, if any.
-pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads"];
+pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords"];
 
 pub(crate) fn internal(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix(if cfg!(target_os = "windows") { "http://nook." } else { "nook://" })?;
@@ -58,6 +58,20 @@ pub(crate) fn engine_logo(id: &str) -> Option<String> {
     Some(format!("data:image/{kind};base64,{}", store::base64(bytes)))
 }
 
+/// Logos of the browsers Nook imports from (assets/browsers, from their sites; Brave's is its search one).
+fn browser_logo(id: &str) -> Option<String> {
+    let (kind, bytes): (&str, &[u8]) = match id {
+        "brave" => ("svg+xml", include_bytes!("../assets/engines/brave.svg")),
+        "chrome" => ("png", include_bytes!("../assets/browsers/chrome.png")),
+        "edge" => ("png", include_bytes!("../assets/browsers/edge.png")),
+        "vivaldi" => ("png", include_bytes!("../assets/browsers/vivaldi.png")),
+        "opera" | "opera-gx" => ("png", include_bytes!("../assets/browsers/opera.png")),
+        "firefox" => ("png", include_bytes!("../assets/browsers/firefox.png")),
+        _ => return None, // Chromium: the page's generic browser glyph
+    };
+    Some(format!("data:image/{kind};base64,{}", store::base64(bytes)))
+}
+
 /// Each secure DNS provider's logo (assets/dns, from the provider's site; Google's is its search one).
 fn dns_logo(id: &str) -> Option<String> {
     let bytes: &[u8] = match id {
@@ -97,12 +111,18 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         }
         Some("downloads") => asset!("pages/downloads.html").replacen("/*DOWNLOADS*/[]", &data(Value::Array(list("downloads.json"))), 1),
         Some("history") => {
-            // History keeps no icons; the start page's sites list has one per site.
-            let icons: serde_json::Map<String, Value> = list("sites.json")
-                .into_iter()
-                .filter_map(|s| Some((s["url"].as_str()?.to_string(), s["icon"].as_str().filter(|i| valid_icon(i))?.into())))
-                .collect();
-            asset!("pages/history.html").replacen("/*HISTORY*/[]", &data(Value::Array(list("history.json"))), 1).replacen("/*ICONS*/{}", &data(Value::Object(icons)), 1)
+            // History keeps few icons; the start page's sites list has one per site.
+            asset!("pages/history.html").replacen("/*HISTORY*/[]", &data(Value::Array(list("history.json"))), 1).replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1)
+        }
+        Some("bookmarks") => asset!("pages/bookmarks.html").replacen("/*BOOKMARKS*/[]", &data(Value::Array(list("bookmarks.json"))), 1).replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
+        // Its logins come after it loads ("pw-list"), so the page's source never holds a password.
+        Some("passwords") => asset!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
+        Some("welcome") => {
+            let sources: Vec<_> = import::sources().iter().map(|s| json!({ "id": s.id, "name": s.name, "logo": browser_logo(s.id) })).collect();
+            let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
+            let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
+            let state = json!({ "sources": sources, "engines": engines, "search": settings.search });
+            asset!("pages/welcome.html").replacen("/*STATE*/{}", &data(state), 1)
         }
         _ => {
             let sites = list("sites.json");
@@ -117,6 +137,12 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         .expect("static headers are valid")
 }
 
+/// `{origin: icon}` from the start page's sites list, for pages listing addresses.
+fn site_icons() -> serde_json::Map<String, Value> {
+    let sites = store::file("sites.json").map(|p| store::read_list(&p)).unwrap_or_default();
+    sites.into_iter().filter_map(|s| Some((s["url"].as_str()?.to_string(), s["icon"].as_str().filter(|i| valid_icon(i))?.into()))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +151,9 @@ mod tests {
     fn every_search_engine_has_its_logo() {
         for (id, ..) in store::ENGINES {
             assert!(engine_logo(id).is_some_and(|url| url.len() > 400), "{id}");
+        }
+        for id in ["brave", "chrome", "edge", "vivaldi", "opera", "firefox"] {
+            assert!(browser_logo(id).is_some_and(|url| url.len() > 400), "browser {id}");
         }
         for (id, ..) in store::DNS {
             assert!(dns_logo(id).is_some_and(|url| url.len() > 400), "DNS {id}");
@@ -163,7 +192,7 @@ mod tests {
     #[test]
     fn every_page_is_served_from_both_address_forms() {
         // Windows: the engine shows http://nook.<page>/, wry hands the handler nook://<page>/.
-        for (uri, marker) in [("nook://settings/", "<title>Settings"), ("nook://history/", "<title>History"), ("nook://downloads/", "<title>Downloads"), (page("downloads").as_str(), "<title>Downloads")] {
+        for (uri, marker) in [("nook://settings/", "<title>Settings"), ("nook://history/", "<title>History"), ("nook://downloads/", "<title>Downloads"), (page("downloads").as_str(), "<title>Downloads"), ("nook://bookmarks/", "<title>Bookmarks")] {
             let body = nook_page(uri).into_body();
             let html = std::str::from_utf8(&body).unwrap().to_string();
             assert!(html.contains(marker) && html.contains(".side a") && !html.contains("/*BASE*/"), "{uri}");

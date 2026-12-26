@@ -10,11 +10,15 @@ macro_rules! asset {
 mod adblock;
 mod app;
 mod downloads;
+mod import;
 mod menus;
 mod pages;
+mod passwords;
 mod platform;
 mod scripts;
+mod sqlite;
 mod store;
+mod suggest;
 mod update;
 mod window;
 
@@ -70,6 +74,8 @@ fn main() -> wry::Result<()> {
     #[cfg(target_os = "macos")]
     mac_menu();
     let proxy = event_loop.create_proxy();
+    // A new profile gets the welcome page (import, search engine) instead of the start page, once.
+    let first_run = store::file("settings.json").is_some_and(|p| !p.exists());
     let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
     adblock::set_enabled(settings.block_ads);
     let _ = STARTUP.set(settings.clone());
@@ -80,6 +86,8 @@ fn main() -> wry::Result<()> {
         proxy: proxy.clone(),
         settings,
         downloads: Download::load(),
+        bookmarks: store::file("bookmarks.json").map(|p| store::read_list(&p)).unwrap_or_default(),
+        vault: passwords::Vault::new(),
         closed: Vec::new(),
         next_tab: 0,
         reduce_motion: false,
@@ -92,13 +100,21 @@ fn main() -> wry::Result<()> {
         let ready = proxy.clone();
         adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
     }
-    let mut app = App { wins: Vec::new(), s, saved: String::new() };
+    passwords::load(proxy.clone());
+    let mut app = App { wins: Vec::new(), s, saved: String::new(), pw_sent: None, pw_user: None, pw_offer: None };
     let restored = restore(&mut app.s);
+    let welcome = first_run && restored.is_empty();
     if restored.is_empty() {
         app.new_window(&event_loop, false, Saved::default())?;
     }
     for saved in restored {
         app.new_window(&event_loop, false, saved)?;
+    }
+    if welcome {
+        app.s.save_settings();
+        if let Some(view) = app.wins.first().and_then(|w| w.active_view()) {
+            view.load_url(&page("welcome"))?;
+        }
     }
     app.open_links(std::env::args().skip(1))?;
     #[cfg(unix)]

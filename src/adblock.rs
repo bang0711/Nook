@@ -206,15 +206,17 @@ pub fn webkit_rules(rules: &Rules) -> Vec<String> {
     let mut domains: Vec<&str> = DOMAINS.iter().copied().chain(rules.domains.iter().map(String::as_str)).collect();
     domains.sort_unstable();
     domains.dedup();
+    // Written as text: a serde_json::Value per rule took ~330 MB for ~110k rules, which the allocator then kept.
+    let text = |s: &str| serde_json::to_string(s).unwrap_or_default(); // a JSON string, quoted and escaped
     let block = domains.into_iter().map(|d| {
-        let domain = d.replace('.', "\\.");
-        serde_json::json!({ "trigger": { "url-filter": format!("^[^:]+://+([^:/]+\\.)?{domain}[:/]") }, "action": { "type": "block" } })
+        let filter = format!("^[^:]+://+([^:/]+\\.)?{}[:/]", d.replace('.', "\\."));
+        format!(r#"{{"trigger":{{"url-filter":{}}},"action":{{"type":"block"}}}}"#, text(&filter))
     });
     // Web pages only, not Nook's own. WebKit skips any selector it can't parse, one rule each.
-    let hide = rules.hide.iter().map(|s| serde_json::json!({ "trigger": { "url-filter": "^https?://" }, "action": { "type": "css-display-none", "selector": s } }));
-    let youtube = rules.youtube.iter().map(|s| serde_json::json!({ "trigger": { "url-filter": ".*", "if-domain": ["*youtube.com"] }, "action": { "type": "css-display-none", "selector": s } }));
-    let all: Vec<_> = block.chain(hide).chain(youtube).collect();
-    all.chunks(50_000).map(|chunk| serde_json::Value::from(chunk.to_vec()).to_string()).collect()
+    let hide = rules.hide.iter().map(|s| format!(r#"{{"trigger":{{"url-filter":"^https?://"}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s)));
+    let youtube = rules.youtube.iter().map(|s| format!(r#"{{"trigger":{{"url-filter":".*","if-domain":["*youtube.com"]}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s)));
+    let all: Vec<String> = block.chain(hide).chain(youtube).collect();
+    all.chunks(50_000).map(|chunk| format!("[{}]", chunk.join(","))).collect()
 }
 
 /// The Windows stylesheet, as a script for each new tab; None until the lists have downloaded, or when off.
@@ -553,10 +555,14 @@ mod tests {
         assert!(blocked("https://stats.g.doubleclick.net:443/x?y"));
         assert!(!blocked("https://notdoubleclick.net/"), "not a subdomain");
         assert!(!blocked("https://github.com/doubleclick.net"), "path doesn't count");
-        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules { domains: Vec::new(), hide: vec![".ad".into()], youtube: vec!["#masthead-ad".into()] })[0]).unwrap();
+        let quoted = r#"a[title="x\y"]"#;
+        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules { domains: Vec::new(), hide: vec![".ad".into(), quoted.into()], youtube: vec!["#masthead-ad".into()] })[0]).unwrap();
         assert_eq!(rules[0]["trigger"]["url-filter"], "^[^:]+://+([^:/]+\\.)?33across\\.com[:/]");
+        assert_eq!(rules[0]["action"]["type"], "block");
         let rules = rules.as_array().unwrap();
-        assert_eq!(rules[rules.len() - 2]["action"]["selector"], ".ad");
+        assert_eq!(rules[rules.len() - 3]["action"]["selector"], ".ad");
+        assert_eq!(rules[rules.len() - 2]["action"]["selector"], quoted, "escaped");
+        assert_eq!(rules[rules.len() - 2]["trigger"]["url-filter"], "^https?://");
         assert_eq!(rules[rules.len() - 1]["trigger"]["if-domain"][0], "*youtube.com", "YouTube's only on YouTube");
     }
 

@@ -4,6 +4,8 @@
 #   nook-windows-x86_64.exe, Nook_<version>_x64-setup.exe                          (Windows, from WSL)
 # macOS: on a Mac it runs scripts/macos.sh instead; elsewhere it downloads the .dmg and binaries from the
 # latest successful GitHub Actions run of this branch (needs `gh auth login`).
+# Everything is the smallest build (scripts/tiny.sh), so this needs nightly Rust with rust-src
+# (`rustup toolchain install nightly --component rust-src`, on the Windows side too).
 # Needs: cargo-packager (`cargo install cargo-packager --locked`), and for the Windows setup .exe the same on the
 # Windows side (`cargo.exe install cargo-packager --locked`). Pieces whose tools are missing are skipped.
 set -e
@@ -16,14 +18,15 @@ rm -rf "$OUT" target/packages
 mkdir -p "$OUT"
 
 echo "== Linux"
-cargo build --profile dist # same target/dist as a plain `cargo build --profile dist`, so nothing is built twice
-cp target/dist/nook "$OUT/nook-linux-x86_64"
+LINUX=$(rustc +nightly -vV | sed -n 's/^host: //p')
+scripts/tiny.sh
+cp "target/tiny/$LINUX/dist/nook" "$OUT/nook-linux-x86_64"
 if command -v cargo-packager >/dev/null; then
   # cargo-packager saves its AppImage launcher as mode 764, which appimagetool rejects: fetch it ourselves first.
   APPRUN="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage/AppRun-x86_64"
   [ -f "$APPRUN" ] || { mkdir -p "$(dirname "$APPRUN")"; curl -fsSL -o "$APPRUN" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64; }
   chmod 755 "$APPRUN"
-  cargo packager --profile dist --formats deb,appimage
+  CARGO_TARGET_DIR=target/tiny cargo packager --profile dist --target "$LINUX" --formats deb,appimage
   cp target/packages/*.deb target/packages/*.AppImage "$OUT/"
 else
   echo "skipped .deb and AppImage: cargo-packager isn't installed"
@@ -31,8 +34,8 @@ fi
 
 if [ -x "$WIN_CARGO" ]; then
   echo "== Windows"
-  scripts/windows.sh
-  cp target/$WINDOWS/dist/nook.exe "$OUT/nook-windows-x86_64.exe"
+  scripts/windows.sh tiny
+  cp target/tiny/$WINDOWS/dist/nook.exe "$OUT/nook-windows-x86_64.exe"
   if [ -x "$(dirname "$WIN_CARGO")/cargo-packager.exe" ]; then
     scripts/windows.sh setup
     cp target/packages/*-setup.exe "$OUT/"

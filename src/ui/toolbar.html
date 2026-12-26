@@ -77,6 +77,11 @@
   #site.http { color: var(--warn); }
   #url { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
   #url::placeholder { color: var(--muted); }
+  #star { width: 26px; height: 26px; flex: none; justify-content: center; border-radius: 13px; color: var(--muted); }
+  #star svg { width: 15px; height: 15px; }
+  #star:hover { color: var(--text); }
+  #star.on { color: var(--ring); }
+  #star.on svg { fill: currentColor; }
   #zoom { height: 24px; padding: 0 8px; border-radius: 12px; background: var(--active); color: var(--text); font-size: 12px; }
   #find { display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 2px 0 12px; margin-right: 4px; border-radius: 17px; background: var(--field); box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi); }
   #find:focus-within { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -281,6 +286,36 @@
   #menu.suggest .item b { font-weight: 700; color: var(--text); }
   .title { margin: 0; height: 44px; padding: 0 10px; display: flex; align-items: center; font-weight: 600; overflow: hidden; }
   .title .icon { width: 28px; height: 28px; margin: 0 -4px 0 auto; }
+  /* The star's card (menus.rs's bookmark_card). .bm-pic + .bm = BOOKMARK_H there: 132 + 176. */
+  .bm-pic { flex: none; height: 132px; padding: 4px 4px 0; box-sizing: border-box; }
+  .bm-pic div { height: 100%; overflow: hidden; border-radius: 8px; background: var(--pick); box-shadow: inset 0 0 0 1px var(--edge); }
+  .bm-pic img { width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity .2s; }
+  .bm-pic img.on { opacity: 1; }
+  .bm { flex: none; height: 176px; padding: 2px 10px 0; display: flex; flex-direction: column; }
+  .bm label { height: 22px; display: flex; align-items: center; color: var(--muted); font-size: 12px; }
+  .bm label + * { flex: none; height: 34px; margin-bottom: 8px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--field); color: var(--text); font: inherit; }
+  .bm input { outline: 0; }
+  .bm .pwf { display: flex; align-items: center; padding: 0 3px 0 10px; }
+  .bm .pwf input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+  .bm .pwf .icon { width: 26px; height: 26px; justify-content: center; }
+  .bm .pwf:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px var(--pick); }
+  .bm :is(input, .pick):focus-visible, .pick[aria-expanded=true] { outline: 0; border-color: var(--ring); box-shadow: 0 0 0 3px var(--pick); }
+  .bm .pick { justify-content: space-between; text-align: left; }
+  .bm .pick span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .bm .pick svg { flex: none; color: var(--muted); transition: transform .2s cubic-bezier(.16, 1, .3, 1); }
+  .bm .pick[aria-expanded=true] svg { transform: rotate(180deg); }
+  .bm-act { margin: auto 0 6px; display: flex; justify-content: flex-end; gap: 8px; }
+  .bm-act button { height: 32px; padding: 0 16px; border: 1px solid var(--edge); }
+  .bm-act button:hover { background: var(--hover); }
+  .bm-act .primary { border-color: transparent; background: var(--ring); color: var(--panel); font-weight: 600; }
+  .bm-act .primary:hover { background: var(--ring); filter: brightness(1.08); }
+  .bm-act .primary:focus-visible { outline-offset: 2px; }
+  /* Its folder list: inside the card (the overlay ends at its edges), so above the button when it won't fit below. */
+  .bm-list { position: fixed; z-index: 10; box-sizing: border-box; overflow-y: auto; padding: 4px; border-radius: 10px; outline: 0;
+    background: var(--panel); box-shadow: 0 0 0 1px var(--edge), 0 10px 28px rgb(0 0 0 / .22); animation: menu-in .15s cubic-bezier(.16, 1, .3, 1); }
+  .bm-list [role=option] { height: 32px; display: flex; align-items: center; padding: 0 10px; border-radius: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .bm-list .active { background: var(--pick); }
+  .bm-list [aria-selected=true] { color: var(--ring); font-weight: 600; }
   .empty { margin: 0; height: 36px; padding: 0 10px; display: flex; align-items: center; color: var(--muted); }
 
   /* Closing animation: controls fade and sink slightly while the page dissolves into
@@ -291,7 +326,7 @@
 
   @media (prefers-reduced-motion: reduce) {
     :is(#titlebar, #toolbar, #sidebar, #card, #progress) { transition: none; }
-    body.flyout.in :is(.label, kbd), body.menu :is(#menu, #sub), body.windows.menu :is(#menu, #sub) > *, body.menu .qr svg { animation: none; }
+    body.flyout.in :is(.label, kbd), body.menu :is(#menu, #sub), body.windows.menu :is(#menu, #sub) > *, body.menu .qr svg, .bm-list { animation: none; }
     #progress::before { animation: none; left: 0; width: 100%; opacity: .5; }
     #preview, #preview.on { transition: none; transform: none; }
     .tab.fold-in, .tab.fold-out, .section .chev.turn { animation: none; }
@@ -316,6 +351,7 @@
     <span id="site"></span>
     <input id="url" aria-label="Address" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
     <button id="zoom" hidden onclick="send('zoom:reset')"></button>
+    <button id="star" hidden onclick="send('bookmark:' + Math.round(this.getBoundingClientRect().right))"><svg viewBox="0 0 16 16"><path d="m8 1.8 1.9 3.9 4.2.6-3 3 .7 4.2L8 11.5l-3.8 2 .7-4.2-3-3 4.2-.6z"/></svg></button>
   </label>
   <div id="find" role="search" hidden>
     <input id="find-text" aria-label="Find in page" spellcheck="false" placeholder="Find in page">
@@ -350,9 +386,26 @@
 
   // Address bar suggestions: Nook searches history and shows them in the overlay under the field;
   // the arrow keys move through them here, since the typing focus stays in this field.
-  let values = [], picked = 0;
-  function suggested(v) { values = v; picked = 0; }
-  url.addEventListener('input', () => {
+  // Inline completion: Nook answers each keystroke with an address you've been to that starts with what's typed
+  // (`completion`), and the rest of it is filled in, selected, so typing on replaces it. Not while deleting.
+  let values = [], picked = 0, typed = '', deleting = false, inline = null;
+  function suggested(v, query, completion, to) {
+    if (query !== undefined && query !== typed) return; // an answer to an older keystroke
+    values = v; picked = 0;
+    if (inline && url.value === inline.text) return; // already filled in; this is the engine's suggestions arriving
+    inline = null;
+    const caretAtEnd = url.selectionStart === typed.length && url.selectionEnd === typed.length;
+    if (completion && !deleting && document.activeElement === url && url.value === typed && caretAtEnd
+        && completion.slice(0, typed.length).toLowerCase() === typed.toLowerCase()) {
+      url.value = typed + completion.slice(typed.length);
+      url.setSelectionRange(typed.length, url.value.length);
+      inline = { text: url.value, to };
+    }
+  }
+  url.addEventListener('input', (e) => {
+    typed = url.value;
+    deleting = (e.inputType || '').startsWith('delete');
+    inline = null;
     const r = $('field').getBoundingClientRect();
     send('suggest:' + Math.round(r.left) + ',' + Math.round(r.width) + ',' + url.value);
   });
@@ -363,14 +416,21 @@
       url.value = values[picked];
       send('pick:' + picked);
     }
-    if (e.key === 'Enter') { values = []; send('go:' + url.value); }
+    if (e.key === 'Enter') { values = []; send('go:' + (inline && url.value === inline.text ? inline.to : url.value)); inline = null; }
     if (e.key === 'Escape') {
       if (values.length) { values = []; send('unsuggest'); } else { url.value = current; url.select(); }
     }
   });
   url.addEventListener('focus', () => url.select());
   // Later than a click in the suggestions, which lands in another webview and takes the focus first.
-  url.addEventListener('blur', () => setTimeout(() => { values = []; send('unsuggest'); }, 150));
+  url.addEventListener('blur', () => {
+    url.setSelectionRange(0, 0);
+    url.scrollLeft = 0;
+    // Clicking the page moves the focus to another webview, but this page keeps the field as its focused element:
+    // it would keep a grey selection, miss address updates, and take the focus back on the next click here.
+    if (!document.hasFocus()) url.blur();
+    setTimeout(() => { values = []; send('unsuggest'); }, 150);
+  });
 
   // Find in page: each keystroke searches again from the top; Enter and Shift+Enter step through matches.
   const findText = $('find-text');
@@ -637,7 +697,11 @@
       code.innerHTML = spec.qr;
       rows.push(code);
     }
-    if (!spec.items.length) rows.push(el('p', { className: 'empty', textContent: spec.empty || '' }));
+    document.querySelector('.bm-list')?.remove();
+    bm = null;
+    if (spec.bookmark) { const [pic, form] = bookmarkCard(spec.bookmark); rows.unshift(pic); rows.push(form); } // picture above the title
+    else if (spec.login) rows.push(loginCard(spec.login));
+    else if (!spec.items.length) rows.push(el('p', { className: 'empty', textContent: spec.empty || '' }));
     rows.push(...menuRows(spec.items));
     // A submenu, when menus.rs made room for it: spec.layout is [menu, submenu], each x, y, w, h.
     subSpec = spec.sub && spec.layout ? spec : null;
@@ -654,8 +718,121 @@
       afterPaint(() => { document.body.classList.remove('pending'); send('shown:' + seq); });
     }
     pick(isSuggest ? 0 : -1);
-    if (!isSuggest) requestAnimationFrame(() => $('menu').focus()); // the list, so no item shows a focus ring until arrows/Tab
+    // The list, so no item shows a focus ring until arrows/Tab; the bookmark card's name, selected for retyping.
+    if (spec.bookmark) requestAnimationFrame(() => $('bm-name').select());
+    else if (spec.login) requestAnimationFrame(() => $('pw-save').focus());
+    else if (!isSuggest) requestAnimationFrame(() => $('menu').focus());
   }
+  // The star's card (menus.rs's bookmark_card): b is {tab, url, name, folder, folders}. Name and folder save as
+  // they change (and when the card closes, which blurs the name), Remove drops the bookmark.
+  let bm = null; // { tab, pic }: the card's tab, whose new picture thumb() puts in
+  function bookmarkCard(b) {
+    const pic = el('img', { alt: '' });
+    pic.onload = () => pic.classList.add('on');
+    bm = { tab: b.tab, pic };
+    if (thumbs.has(b.tab)) pic.src = thumbs.get(b.tab);
+    let folder = b.folder || '';
+    const shown = (f) => f ? f.split('/').join(' › ') : 'Bookmarks';
+    const name = el('input', { id: 'bm-name', value: b.name || '', spellcheck: false, autocomplete: 'off' });
+    const save = () => send('bookmark-set:' + JSON.stringify({ url: b.url, title: name.value, folder }));
+    const done = () => { save(); send('menu-close'); };
+    name.addEventListener('change', save);
+    name.addEventListener('keydown', (e) => { if (e.key === 'Enter') done(); });
+    const pick = el('button', { type: 'button', id: 'bm-folder', className: 'pick' }, el('span', { textContent: shown(folder) }));
+    pick.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>');
+    pick.setAttribute('aria-haspopup', 'listbox');
+    pick.setAttribute('aria-expanded', 'false');
+    pick.onclick = () => document.querySelector('.bm-list') ? close(false) : open();
+    pick.onkeydown = (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); open(); } };
+    function close(focus) {
+      document.querySelector('.bm-list')?.remove();
+      pick.setAttribute('aria-expanded', 'false');
+      if (focus) pick.focus();
+    }
+    function open() {
+      const options = ['', ...b.folders];
+      const list = el('div', { className: 'bm-list', id: 'bm-list', tabIndex: -1 });
+      list.setAttribute('role', 'listbox');
+      list.setAttribute('aria-label', 'Folder');
+      let active = Math.max(0, options.indexOf(folder));
+      const rows = options.map((f, i) => {
+        const row = el('div', { id: 'bm-opt' + i, textContent: shown(f), title: shown(f) });
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(f === folder));
+        row.onpointermove = () => setActive(i);
+        row.onclick = () => choose(i);
+        return row;
+      });
+      list.append(...rows);
+      const setActive = (i) => {
+        rows[active].classList.remove('active');
+        active = Math.min(rows.length - 1, Math.max(0, i));
+        rows[active].classList.add('active');
+        list.setAttribute('aria-activedescendant', rows[active].id);
+        rows[active].scrollIntoView({ block: 'nearest' });
+      };
+      const choose = (i) => {
+        close(true);
+        if (options[i] === folder) return;
+        folder = options[i];
+        pick.firstChild.textContent = shown(folder);
+        save();
+      };
+      list.onkeydown = (e) => {
+        const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 5, PageUp: -5 }[e.key];
+        if (step) setActive(active + step);
+        else if (e.key === 'Home') setActive(0);
+        else if (e.key === 'End') setActive(rows.length - 1);
+        else if (e.key === 'Enter' || e.key === ' ') choose(active);
+        else if (e.key === 'Escape') close(true); // and not the card
+        else if (e.key === 'Tab') return close(false);
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      list.onfocusout = (e) => { if (!list.contains(e.relatedTarget) && e.relatedTarget !== pick) close(false); };
+      document.body.append(list);
+      const r = pick.getBoundingClientRect(), box = $('menu').getBoundingClientRect(), need = rows.length * 32 + 8;
+      Object.assign(list.style, { left: r.left + 'px', width: r.width + 'px' });
+      if (need <= box.bottom - r.bottom - 8) list.style.top = r.bottom + 4 + 'px';
+      else {
+        const h = Math.min(need, r.top - box.top - 8);
+        Object.assign(list.style, { top: r.top - 4 - h + 'px', maxHeight: h + 'px', transformOrigin: 'bottom' });
+      }
+      pick.setAttribute('aria-expanded', 'true');
+      setActive(active);
+      list.focus();
+    }
+    const remove = el('button', { type: 'button', textContent: 'Remove', onclick: () => send('bookmark-remove:' + b.url) });
+    const ok = el('button', { type: 'button', className: 'primary', textContent: 'Done', onclick: done });
+    return [
+      el('div', { className: 'bm-pic', ariaHidden: 'true' }, el('div', {}, pic)),
+      el('div', { className: 'bm' }, el('label', { htmlFor: 'bm-name', textContent: 'Name' }), name,
+        el('label', { htmlFor: 'bm-folder', textContent: 'Folder' }), pick, el('div', { className: 'bm-act' }, remove, ok)),
+    ];
+  }
+
+  // "Save password?" after a sign-in (menus.rs's login_card): l is {site, username, password, update}. The
+  // username and password can be corrected first; Nook knows which site it's for.
+  function loginCard(l) {
+    const user = el('input', { id: 'pw-user', value: l.username, spellcheck: false, autocomplete: 'off', placeholder: 'No username' });
+    const pass = el('input', { id: 'pw-pass', type: 'password', value: l.password, spellcheck: false, autocomplete: 'off' });
+    const eye = el('button', { type: 'button', className: 'icon', title: 'Show password', ariaLabel: 'Show password' });
+    eye.innerHTML = svg('eye');
+    eye.onclick = () => {
+      const show = pass.type === 'password';
+      pass.type = show ? 'text' : 'password';
+      eye.title = eye.ariaLabel = show ? 'Hide password' : 'Show password';
+      eye.innerHTML = svg(show ? 'noeye' : 'eye');
+    };
+    const save = () => { if (pass.value) send('pw-save:' + JSON.stringify({ username: user.value, password: pass.value })); };
+    for (const i of [user, pass]) i.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    const never = el('button', { type: 'button', textContent: 'Never', title: 'Never save passwords on ' + l.site, onclick: () => send('pw-never') });
+    const ok = el('button', { type: 'button', id: 'pw-save', className: 'primary', textContent: l.update ? 'Update' : 'Save', onclick: save });
+    return el('div', { className: 'bm' }, el('label', { htmlFor: 'pw-user', textContent: 'Username on ' + l.site }), user,
+      el('label', { htmlFor: 'pw-pass', textContent: 'Password' }), el('div', { className: 'pwf' }, pass, eye), el('div', { className: 'bm-act' }, never, ok));
+  }
+
   // Overlay only: a menu opened over the peek sidebar closed. Back to the sidebar, which closes as well if the
   // pointer left while the menu was up (its mouseleave was ignored then).
   function unmenu() {
@@ -673,7 +850,7 @@
       if (inSub && (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { setSub(false); return owner?.focus(); }
       if (e.key === 'Escape') send('menu-close');
       if (document.activeElement === owner && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return setSub(true, true);
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.target.matches('input')) {
         e.preventDefault();
         const items = [...$(inSub ? 'sub' : 'menu').querySelectorAll('.item:not(:disabled)')];
         const at = items.indexOf(document.activeElement); // -1 on the list itself: Down goes to the first, Up to the last
@@ -770,6 +947,11 @@
     history: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>',
     download: '<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>',
     update: '<circle cx="8" cy="8" r="6"/><path d="M8 11V5M5.5 7.5 8 5l2.5 2.5"/>',
+    star: '<path d="m8 1.8 1.9 3.9 4.2.6-3 3 .7 4.2L8 11.5l-3.8 2 .7-4.2-3-3 4.2-.6z"/>',
+    key: '<circle cx="5.5" cy="10.5" r="3"/><path d="m7.7 8.3 6-6m-2.5 2.5 2 2m-3.5-.5 1.5 1.5"/>',
+    eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
+    noeye: '<path d="M7 3.6A6 6 0 0 1 8 3.5C12 3.5 14.5 8 14.5 8a11 11 0 0 1-1.7 2.3M4.3 4.3A11 11 0 0 0 1.5 8S4 12.5 8 12.5a6.3 6.3 0 0 0 3.6-1.1M2 2l12 12M6.6 6.6a2 2 0 0 0 2.8 2.8"/>',
+    bookmarks: '<path d="M4 2h8v12l-4-3-4 3z"/>',
     file: '<path d="M4 1.5h5.5l3 3v10h-8.5z"/><path d="M9.5 1.5v3h3"/>',
     settings: '<path d="M2.5 5h6m3 0h2m-11 6h2m3 0h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/>',
     devtools: '<path d="m5.5 5-3 3 3 3m5-6 3 3-3 3"/>',
@@ -897,6 +1079,7 @@
       c.getContext('2d').drawImage(img, (448 - img.width * k) / 2, 0, img.width * k, img.height * k); // the page's top
       thumbs.set(id, c.toDataURL('image/jpeg', .82));
       if (preview.id === id) showPreview();
+      if (bm?.tab === id) bm.pic.src = thumbs.get(id);
     };
     img.src = src;
   }
@@ -1121,11 +1304,17 @@
     zoom.hidden = Math.abs(s.zoom - 1) < 0.001;
     zoom.textContent = Math.round(s.zoom * 100) + '%';
     zoom.title = zoom.ariaLabel = 'Zoom ' + zoom.textContent + ' — reset to 100%';
+    // Web pages only, like Brave.
+    const star = $('star');
+    star.hidden = s.secure !== 'https' && s.secure !== 'http';
+    star.classList.toggle('on', s.bookmarked);
+    star.ariaPressed = String(!!s.bookmarked);
+    star.title = star.ariaLabel = s.bookmarked ? 'Remove bookmark' : 'Bookmark this tab (' + (/Mac/.test(navigator.platform) ? '⌘D' : 'Ctrl+D') + ')';
     $('dl').hidden = !s.downloads;
     $('dl').classList.toggle('busy', s.downloading);
     setMaximized(s.maximized);
     current = s.url;
-    if (document.activeElement !== url) url.value = s.url;
+    if (document.activeElement !== url || !document.hasFocus()) url.value = s.url; // not while typing there
   }
 
   send('ready:' + (reduce.matches ? 'reduce' : 'motion'));

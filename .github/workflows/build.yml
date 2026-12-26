@@ -27,6 +27,13 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev
 
+      # Releases are the smallest build (as scripts/tiny.sh): a pinned nightly rebuilds std for size. Installed
+      # first so stable, installed next, stays the default for the tests.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-22
+          components: rust-src
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -39,8 +46,11 @@ jobs:
         if: ${{ !matrix.cross }}
         run: cargo test --locked --target ${{ matrix.target }}
 
+      # Panics abort with no message: about 18% smaller. The installers below package this same binary.
       - name: Build
-        run: cargo build --locked --profile dist --target ${{ matrix.target }}
+        env:
+          RUSTFLAGS: -Zunstable-options -Cpanic=immediate-abort
+        run: cargo +nightly-2026-12-22 build --locked --profile dist -Z build-std=std,panic_abort --target ${{ matrix.target }}
 
       - uses: actions/upload-artifact@v4
         with:

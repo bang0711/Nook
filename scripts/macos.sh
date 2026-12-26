@@ -5,6 +5,7 @@
 # Needs: Xcode command line tools (`xcode-select --install`), and cargo-packager for the .dmg
 # (`cargo install cargo-packager --locked`). Without it only the binaries are built.
 # Unsigned: the first launch needs right-click → Open.
+# The smallest build (as scripts/tiny.sh): needs nightly Rust with rust-src (`rustup toolchain install nightly --component rust-src`).
 set -e
 cd "$(dirname "$0")/.." # run from the project root, wherever this is called from
 OUT=release
@@ -14,7 +15,7 @@ for pair in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x86_64; do
   name=${pair##*:}
   echo "== macOS $name"
   rustup target add "$target" >/dev/null # no-op once installed; Intel is cross-built on Apple Silicon and back
-  cargo build --profile dist --target "$target"
+  RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort" cargo +nightly build --profile dist -Z build-std=std,panic_abort --target "$target"
   cp "target/$target/dist/nook" "$OUT/nook-macos-$name"
   if command -v cargo-packager >/dev/null; then
     rm -rf target/packages

@@ -7,6 +7,9 @@ pub(crate) const MENU_ROW: u32 = 36; // must match .item in toolbar.html
 const MENU_ROW2: u32 = 52; // a row with a second line (detail), must match .item.two in toolbar.html
 pub(crate) const MENU_SEP: u32 = 9; // must match .sep in toolbar.html
 pub(crate) const QR_H: u32 = 232; // must match .qr in toolbar.html
+const BOOKMARK_H: u32 = 132 + 176; // the bookmark card's picture and form, must match .bm-pic and .bm in toolbar.html
+const BOOKMARK_W: u32 = 320;
+const LOGIN_H: u32 = 176; // the "Save password?" card's form, .bm in toolbar.html
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) const MENU_RADIUS: u32 = 10; // must match #menu's border-radius in toolbar.html
 const SUB_W: u32 = 340; // the ⋯ menu's History panel
@@ -21,7 +24,11 @@ fn rows_height(items: &[Value]) -> u32 {
 /// A menu panel's height: its title, QR code and rows (one for the empty text), 6px padding and a 1px border.
 fn menu_height(spec: &Value) -> u32 {
     let items = spec["items"].as_array().map_or(&[][..], |v| v);
-    let rows = if items.is_empty() { MENU_ROW } else { rows_height(items) };
+    let rows = if spec["bookmark"].is_object() {
+        BOOKMARK_H
+    } else if spec["login"].is_object() {
+        LOGIN_H
+    } else if items.is_empty() { MENU_ROW } else { rows_height(items) };
     let title = if spec["title"].is_string() { 44 } else { 0 };
     let qr = if spec["qr"].is_string() { QR_H } else { 0 };
     title + qr + rows + 14
@@ -94,6 +101,7 @@ impl Win {
     pub(crate) fn hide_overlay(&mut self) -> wry::Result<()> {
         self.overlay_mode = Overlay::Hidden;
         self.bubble = false;
+        self.logins = false;
         self.over_peek = false;
         self.overlay_at = None;
         self.overlay.set_bounds(parked(SIDEBAR_W, self.host.size().1.saturating_sub(TOP_H)))
@@ -132,6 +140,7 @@ impl Win {
     /// Shows a menu (or prompt, or suggestions) in the overlay at (x, y), kept inside the window.
     pub(crate) fn menu(&mut self, mode: Overlay, mut spec: Value, x: u32, y: u32, width: u32) -> wry::Result<()> {
         self.bubble = false;
+        self.logins = false;
         self.over_peek = false;
         let (w, h) = self.host.size();
         let menu_h = menu_height(&spec);
@@ -243,6 +252,62 @@ impl Win {
         self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 280), TOP_H - 6, 280)
     }
 
+    /// The star's card, like Brave's: a picture of the page, its name and folder to edit, Remove and Done.
+    /// `right`: the star's right end, which the card lines up with.
+    pub(crate) fn bookmark_card(&mut self, s: &Shared, added: bool, right: u32) -> wry::Result<()> {
+        let Some(tab) = self.tabs.get(self.active) else { return Ok(()) };
+        let url = tab.url();
+        let Some(mark) = s.bookmarks.iter().find(|b| b["url"] == url.as_str()) else { return Ok(()) };
+        let mut folders: Vec<&str> = s.bookmarks.iter().filter_map(|b| b["folder"].as_str()).filter(|f| !f.is_empty()).collect();
+        folders.sort_unstable();
+        folders.dedup();
+        let card = json!({ "tab": tab.id, "url": url, "name": mark["title"], "folder": mark["folder"], "folders": folders });
+        let title = if added { "Bookmark added" } else { "Edit bookmark" };
+        let spec = json!({ "title": title, "close": true, "items": [], "bookmark": card, "origin": "top right" });
+        // A fresh picture of the page for the card (the overlay's thumb() puts it in).
+        if let Some(view) = self.active_view() {
+            let (proxy, id) = (s.proxy.clone(), tab.id);
+            snapshot(view, move |pic| drop(proxy.send_event(Msg::Thumb(id, pic))));
+        }
+        let x = if right > 0 { right + 8 } else { self.host.size().0.saturating_sub(GAP) };
+        self.menu(Overlay::Menu, spec, x.saturating_sub(BOOKMARK_W), TOP_H - 6, BOOKMARK_W)
+    }
+
+    /// After a sign-in: "Save password?" (or "Update password?") with the username and password to check, under
+    /// the ⋯ menu's button. App remembers which site it's for.
+    pub(crate) fn login_card(&mut self, origin: &str, username: &str, password: &str, update: bool) -> wry::Result<()> {
+        let title = if update { "Update password?" } else { "Save password?" };
+        let site = store::host(origin).unwrap_or(origin);
+        let login = json!({ "site": site, "username": username, "password": password, "update": update });
+        let spec = json!({ "title": title, "close": true, "items": [], "login": login, "origin": "top right" });
+        let (w, _) = self.host.size();
+        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + BOOKMARK_W), TOP_H - 6, BOOKMARK_W)
+    }
+
+    /// The saved logins for the site, under the login field that got the focus (PASSWORDS_JS's `{x, y, w}`, the
+    /// field's bottom left and width in the page). Shown like address suggestions: the focus stays in the page.
+    pub(crate) fn login_list(&mut self, s: &Shared, origin: &str, c: &Value) -> wry::Result<()> {
+        let logins = s.vault.matching(origin);
+        if logins.is_empty() || self.overlay_mode == Overlay::Menu {
+            return Ok(());
+        }
+        let mut items: Vec<Value> = logins
+            .iter()
+            .map(|(i, l)| {
+                let name = l["username"].as_str().filter(|u| !u.is_empty()).unwrap_or("No username");
+                json!({ "icon": "key", "label": name, "sub": "••••••••", "cmd": format!("pw-fill:{i}") })
+            })
+            .collect();
+        items.extend([json!({ "sep": true }), json!({ "icon": "key", "label": "Manage passwords", "cmd": "passwords" })]);
+        let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
+        let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
+        let width = (c["w"].as_f64().unwrap_or(0.0) * zoom).clamp(260.0, 420.0) as u32;
+        self.typing.2.clear(); // late address suggestions mustn't replace these
+        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true }), at("x", self.sidebar_w()), at("y", TOP_H) + 4, width)?;
+        self.logins = true;
+        Ok(())
+    }
+
     pub(crate) fn main_menu(&mut self, s: &Shared) -> wry::Result<()> {
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
@@ -263,6 +328,8 @@ impl Win {
             item("actual", &format!("Actual size ({}%)", (zoom * 100.0).round()), "zoom:reset", format!("{m}0")),
             // Hovering shows its submenu; choosing it opens the history page.
             json!({ "icon": "history", "label": "History", "cmd": "history", "kbd": "›", "submenu": true }),
+            item("bookmarks", "Bookmarks", "bookmarks", format!("{m}Shift+O")),
+            item("key", "Passwords", "passwords", String::new()),
             item("download", "Downloads", "downloads", format!("{m}J")),
             item("settings", "Settings", "settings", format!("{m},")),
             item("devtools", "Developer tools", "devtools", "F12".into()),
@@ -362,27 +429,42 @@ impl Win {
     }
 
     pub(crate) fn suggest(&mut self, s: &Shared, x: u32, width: u32, text: &str) -> wry::Result<()> {
+        self.typing = (x, width, text.to_string());
         if text.trim().is_empty() {
             self.bar.evaluate_script("suggested([])")?;
             return if self.overlay_mode == Overlay::Suggest { self.hide_overlay() } else { Ok(()) };
         }
-        // Like Brave's: "text – Engine" with the engine's logo, or the address itself; then history, each with
-        // its site's icon (from the start page's list: history keeps none).
-        let (id, engine, search) = *s.settings.engine(self.private);
-        let first = if store::to_url(text, search).starts_with(search) {
-            json!({ "label": text, "sub": engine, "icon": "search", "img": engine_logo(id), "cmd": format!("go:{text}"), "value": text })
-        } else {
-            json!({ "label": text, "icon": "globe", "cmd": format!("go:{text}"), "value": text })
-        };
-        let mut items = vec![first];
         // Private windows don't show history either.
         let list = |name| if self.private { Vec::new() } else { store::file(name).map(|p| store::read_list(&p)).unwrap_or_default() };
-        let sites = list("sites.json");
+        let (sites, history) = (list("sites.json"), list("history.json"));
         let icon = |url: &str| {
             let origin = store::origin(url)?;
             sites.iter().find(|s| s["url"] == origin.as_str())?["icon"].as_str().filter(|i| valid_icon(i)).map(String::from)
         };
-        for e in store::suggest(&list("history.json"), text, 6) {
+        // Like Brave's: an address you've been to, filled in as you type (most visited sites first); then
+        // "text – Engine" with the engine's logo, or the address itself.
+        let urls = |list: &[Value]| list.iter().filter_map(|e| e["url"].as_str().map(String::from)).collect::<Vec<_>>();
+        let known = if self.private { Vec::new() } else { [urls(&sites), urls(&s.bookmarks), urls(&history)].concat() };
+        let inline = store::complete(text, known.iter().map(String::as_str));
+        let (id, engine, search) = *s.settings.engine(self.private);
+        let mut items = Vec::new();
+        if let Some((shown, url)) = &inline {
+            items.push(json!({ "label": shown, "icon": "globe", "img": icon(url), "cmd": format!("go:{url}"), "value": shown }));
+        }
+        items.push(if store::to_url(text, search).starts_with(search) {
+            json!({ "label": text, "sub": engine, "icon": "search", "img": engine_logo(id), "cmd": format!("go:{text}"), "value": text })
+        } else {
+            json!({ "label": text, "icon": "globe", "cmd": format!("go:{text}"), "value": text })
+        });
+        // Bookmarks, with a star, like Brave; then history not already shown, each with its site's icon.
+        let marks = store::suggest(&s.bookmarks, text, 3);
+        for b in &marks {
+            let url = b["url"].as_str().unwrap_or_default();
+            let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
+            items.push(json!({ "label": title, "sub": url.strip_prefix("https://").unwrap_or(url), "hl": true, "icon": "star", "cmd": format!("go:{url}"), "value": url }));
+        }
+        let pages = store::suggest(&history, text, 6 + marks.len());
+        for e in pages.iter().filter(|e| !marks.iter().any(|b| b["url"] == e["url"])).take(5 - marks.len().min(5)) {
             let url = e["url"].as_str().unwrap_or_default();
             let title = e["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
             // Shown without "https://", like Brave.
@@ -390,9 +472,36 @@ impl Win {
             let img = e["icon"].as_str().filter(|i| valid_icon(i)).map(String::from).or_else(|| icon(url));
             items.push(json!({ "label": title, "sub": shown, "hl": true, "icon": "globe", "img": img, "cmd": format!("go:{url}"), "value": url }));
         }
+        // The engine's suggested searches (suggest.rs): asked for each new text, shown once they're back. Until
+        // then the last ones stay while they still fit what's typed, so the list doesn't jump.
+        if !self.private && s.settings.search_suggest {
+            if self.hints.0 != text {
+                suggest::ask(&s.proxy, self.host.window.id(), id, text);
+            }
+            let lower = text.to_lowercase();
+            let fresh = self.hints.0 == text;
+            let hints = self.hints.1.iter().filter(|h| (fresh || h.to_lowercase().starts_with(&lower)) && !h.eq_ignore_ascii_case(text.trim()));
+            for hint in hints.take(4) {
+                items.push(json!({ "label": hint, "icon": "search", "hl": true, "cmd": format!("go:{search}{}", store::encode_query(hint)), "value": hint }));
+            }
+        }
         let values: Vec<_> = items.iter().map(|i| i["value"].clone()).collect();
-        self.bar.evaluate_script(&format!("suggested({})", Value::Array(values)))?;
+        let (shown, url) = inline.unwrap_or_default();
+        self.bar.evaluate_script(&format!("suggested({}, {}, {}, {})", Value::Array(values), json!(text), json!(shown), json!(url)))?;
         self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true, "query": text }), x, TOP_H - 6, width.max(320))
+    }
+
+    /// The engine's suggestions for `query` are back: shown if it's still what's typed.
+    pub(crate) fn hints(&mut self, s: &Shared, query: String, hints: Vec<String>) -> wry::Result<()> {
+        if self.typing.2 != query {
+            return Ok(());
+        }
+        self.hints = (query, hints);
+        if self.overlay_mode != Overlay::Suggest {
+            return Ok(());
+        }
+        let (x, width, text) = self.typing.clone();
+        self.suggest(s, x, width, &text)
     }
 }
 

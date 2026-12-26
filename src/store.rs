@@ -55,6 +55,16 @@ pub const ENGINES: &[(&str, &str, &str)] = &[
     ("ecosia", "Ecosia", "https://www.ecosia.org/search?q="),
 ];
 
+/// Where each engine's suggested searches come from (OpenSearch's JSON: `["query", ["suggestion", ...]]`), the
+/// query appended. Bing and Qwant refuse requests from outside their pages, so they have none.
+pub const SUGGEST: &[(&str, &str)] = &[
+    ("duckduckgo", "https://duckduckgo.com/ac/?type=list&q="),
+    ("google", "https://suggestqueries.google.com/complete/search?client=firefox&q="),
+    ("brave", "https://search.brave.com/api/suggest?q="),
+    ("startpage", "https://www.startpage.com/osuggestions?format=opensearch&q="),
+    ("ecosia", "https://ac.ecosia.org/autocomplete?type=list&q="),
+];
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
     pub sidebar_collapsed: bool,
@@ -74,6 +84,10 @@ pub struct Settings {
     pub debounce: bool,
     /// Pages see only the main language, not the whole list.
     pub one_language: bool,
+    /// Suggested searches from the engine in the address bar (suggest.rs); never in private windows.
+    pub search_suggest: bool,
+    /// Offer to save passwords after you sign in (never in private windows).
+    pub save_passwords: bool,
     /// Windows: send "DNT: 1".
     pub dnt: bool,
     /// Windows: "off" (the system's DNS), "custom" (dns_custom) or an id from DNS, read when the engine starts.
@@ -136,6 +150,8 @@ impl Default for Settings {
             amp: true,
             debounce: true,
             one_language: true,
+            search_suggest: true,
+            save_passwords: true,
             dnt: false,
             dns: "off".into(),
             dns_custom: String::new(),
@@ -159,6 +175,8 @@ impl Settings {
             amp: v["amp"].as_bool().unwrap_or(d.amp),
             debounce: v["debounce"].as_bool().unwrap_or(d.debounce),
             one_language: v["one_language"].as_bool().unwrap_or(d.one_language),
+            search_suggest: v["search_suggest"].as_bool().unwrap_or(d.search_suggest),
+            save_passwords: v["save_passwords"].as_bool().unwrap_or(d.save_passwords),
             dnt: v["dnt"].as_bool().unwrap_or(d.dnt),
             dns: v["dns"].as_str().filter(|s| *s == "custom" || DNS.iter().any(|e| e.0 == *s)).map_or(d.dns, String::from),
             dns_custom: v["dns_custom"].as_str().filter(|s| valid_doh(s)).map_or(d.dns_custom, String::from),
@@ -169,7 +187,7 @@ impl Settings {
         json!({
             "sidebar_collapsed": self.sidebar_collapsed, "search": self.search, "search_private": self.search_private, "block_ads": self.block_ads, "restore": self.restore,
             "history_days": self.history_days, "webrtc": self.webrtc, "amp": self.amp, "debounce": self.debounce,
-            "one_language": self.one_language, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
+            "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
         })
     }
 
@@ -183,6 +201,8 @@ impl Settings {
             "amp" => self.amp = value == "1",
             "debounce" => self.debounce = value == "1",
             "one_language" => self.one_language = value == "1",
+            "search_suggest" => self.search_suggest = value == "1",
+            "save_passwords" => self.save_passwords = value == "1",
             "dnt" => self.dnt = value == "1",
             "webrtc" if WEBRTC.iter().any(|e| e.0 == value) => self.webrtc = value.into(),
             "dns" if value == "off" || value == "custom" || DNS.iter().any(|e| e.0 == value) => self.dns = value.into(),
@@ -219,15 +239,46 @@ pub fn to_url(input: &str, search: &str) -> String {
     if !s.contains(' ') && s.contains('.') {
         return format!("https://{s}");
     }
-    let query: String = s
-        .bytes()
+    format!("{search}{}", encode_query(s))
+}
+
+/// Inline completion for the address bar: the first of `urls` whose address, without `https://` and `www.`,
+/// starts with `typed` (any case). Returns what to show (the site, or the whole address once a `/` is typed)
+/// and where it goes.
+pub fn complete<'a>(typed: &str, urls: impl Iterator<Item = &'a str>) -> Option<(String, String)> {
+    if typed.is_empty() || typed.contains(char::is_whitespace) || typed.contains("://") {
+        return None;
+    }
+    for url in urls {
+        let Some(bare) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { continue };
+        for address in [bare, bare.strip_prefix("www.").unwrap_or(bare)] {
+            if !(address.is_char_boundary(typed.len()) && address.len() > typed.len() && address[..typed.len()].eq_ignore_ascii_case(typed)) {
+                continue;
+            }
+            let host_end = address.find(['/', '?', '#']).unwrap_or(address.len());
+            let start = &url[..url.len() - address.len()]; // the scheme, and www. if it's left out of the address
+            let (shown, to) = if !typed.contains('/') {
+                (&address[..host_end], format!("{start}{}/", &address[..host_end]))
+            } else {
+                (address.trim_end_matches('/'), url.to_string())
+            };
+            if shown.len() > typed.len() {
+                return Some((shown.to_string(), to));
+            }
+        }
+    }
+    None
+}
+
+/// Text for a URL's query string: spaces as `+`, anything but letters, digits and `-_.~` as `%XX`.
+pub fn encode_query(s: &str) -> String {
+    s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
             b' ' => "+".to_string(),
             _ => format!("%{b:02X}"),
         })
-        .collect();
-    format!("{search}{query}")
+        .collect()
 }
 
 /// The site a page belongs to, as `https://host/`. None for anything but web pages.
@@ -381,6 +432,71 @@ pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+/// Bookmarks, in bookmarks.json: `{url, title, folder, time}` in the order shown. `folder` is a path like
+/// "Bookmarks bar/Work" ("" for the top level).
+pub fn toggle_bookmark(list: &mut Vec<Value>, url: &str, title: &str, now: u64) -> bool {
+    if let Some(i) = list.iter().position(|b| b["url"] == url) {
+        list.remove(i);
+        return false;
+    }
+    list.push(json!({ "url": url, "title": title, "folder": "", "time": now }));
+    true
+}
+
+/// Adds imported bookmarks (same shape) that aren't bookmarked yet, under `folder` when Nook already has
+/// some, so they don't mix with yours. Returns how many were added.
+pub fn add_bookmarks(list: &mut Vec<Value>, new: Vec<Value>, folder: &str) -> usize {
+    let prefix = if list.is_empty() { String::new() } else { format!("{folder}/") };
+    let before = list.len();
+    for mut b in new {
+        if list.iter().any(|old| old["url"] == b["url"]) {
+            continue;
+        }
+        b["folder"] = format!("{prefix}{}", b["folder"].as_str().unwrap_or("")).trim_end_matches('/').into();
+        list.push(b);
+    }
+    list.len() - before
+}
+
+/// Imported history (`{url, title, time}`) into Nook's: one entry per URL at its latest visit, newest first,
+/// within MAX_HISTORY and `keep_days`.
+pub fn merge_history(path: &Path, imported: Vec<Value>, now: u64, keep_days: u32) -> usize {
+    let mut list = read_list(path);
+    let before = list.len();
+    for e in imported {
+        match list.iter_mut().find(|old| old["url"] == e["url"]) {
+            Some(old) if old["time"].as_u64() < e["time"].as_u64() => old["time"] = e["time"].clone(),
+            Some(_) => {}
+            None => list.push(e),
+        }
+    }
+    let cutoff = if keep_days > 0 { now.saturating_sub(keep_days as u64 * 86_400) } else { 0 };
+    list.retain(|e| e["time"].as_u64().unwrap_or(0) >= cutoff);
+    list.sort_by_key(|e| std::cmp::Reverse(e["time"].as_u64().unwrap_or(0)));
+    list.truncate(MAX_HISTORY);
+    write(path, &Value::Array(list.clone()));
+    list.len().saturating_sub(before)
+}
+
+/// Imported sites (`{url: origin, icon, visits}`) into the start page's: visits add up, Nook's icon wins.
+pub fn merge_sites(path: &Path, imported: Vec<Value>) {
+    let mut sites = read_list(path);
+    for new in imported {
+        match sites.iter_mut().find(|s| s["url"] == new["url"]) {
+            Some(site) => {
+                site["visits"] = (site["visits"].as_u64().unwrap_or(0) + new["visits"].as_u64().unwrap_or(0)).into();
+                if site["icon"].as_str().is_none_or(str::is_empty) {
+                    site["icon"] = new["icon"].clone();
+                }
+            }
+            None => sites.push(new),
+        }
+    }
+    sites.sort_by_key(|s| std::cmp::Reverse(s["visits"].as_u64().unwrap_or(0)));
+    sites.truncate(MAX_SITES);
+    write(path, &Value::Array(sites));
+}
+
 /// Standard base64 (with padding), for data: URLs (tab previews, search engine logos).
 pub(crate) fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -397,6 +513,51 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_completion() {
+        let urls = ["https://www.github.com/", "https://github.com/bang0711/Nook", "http://old.example/a/b", "https://news.example/"];
+        let c = |t: &str| complete(t, urls.iter().copied());
+        assert_eq!(c("git"), Some(("github.com".into(), "https://www.github.com/".into())));
+        assert_eq!(c("www.gi"), Some(("www.github.com".into(), "https://www.github.com/".into())));
+        assert_eq!(c("GitH"), Some(("github.com".into(), "https://www.github.com/".into())), "any case");
+        assert_eq!(c("github.com/b"), Some(("github.com/bang0711/Nook".into(), "https://github.com/bang0711/Nook".into())));
+        assert_eq!(c("old"), Some(("old.example".into(), "http://old.example/".into())), "keeps http");
+        assert_eq!(c("github.com"), None, "nothing left to fill in at the site");
+        for none in ["", "git hub", "https://git", "zzz", "ü"] {
+            assert_eq!(c(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn imports_merge() {
+        let dir = std::env::temp_dir().join(format!("nook-merge-{}", std::process::id()));
+        let path = dir.join("history.json");
+        write(&path, &json!([{ "url": "https://a/", "title": "A", "time": 50 }, { "url": "https://b/", "title": "B", "time": 10 }]));
+        let added = merge_history(&path, vec![json!({ "url": "https://b/", "title": "", "time": 60 }), json!({ "url": "https://c/", "title": "C", "time": 5 })], 100, 0);
+        let list = read_list(&path);
+        assert_eq!(added, 1);
+        assert_eq!(list.iter().map(|e| e["url"].as_str().unwrap()).collect::<Vec<_>>(), ["https://b/", "https://a/", "https://c/"]);
+        assert_eq!(list[0]["title"], "B"); // Nook's title kept, imported visit time taken
+        merge_history(&path, vec![], 40 + 86_400, 1);
+        assert_eq!(read_list(&path).len(), 2); // retention applies to imports too
+
+        let sites = dir.join("sites.json");
+        write(&sites, &json!([{ "url": "https://a/", "icon": "", "visits": 2 }, { "url": "https://b/", "icon": "b.png", "visits": 5 }]));
+        merge_sites(&sites, vec![json!({ "url": "https://a/", "icon": "a.png", "visits": 9 }), json!({ "url": "https://b/", "icon": "x.png", "visits": 1 })]);
+        assert_eq!(read_list(&sites), vec![json!({ "url": "https://a/", "icon": "a.png", "visits": 11 }), json!({ "url": "https://b/", "icon": "b.png", "visits": 6 })]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut marks = Vec::new();
+        assert!(toggle_bookmark(&mut marks, "https://a/", "A", 1));
+        let imported = vec![json!({ "url": "https://a/", "title": "A", "folder": "Bookmarks bar", "time": 0 }), json!({ "url": "https://n/", "title": "N", "folder": "", "time": 0 })];
+        assert_eq!(add_bookmarks(&mut marks, imported.clone(), "Imported from Brave"), 1);
+        assert_eq!(marks[1]["folder"], "Imported from Brave");
+        assert!(!toggle_bookmark(&mut marks, "https://a/", "A", 2));
+        let mut fresh = Vec::new();
+        assert_eq!(add_bookmarks(&mut fresh, imported, "Imported from Brave"), 2);
+        assert_eq!(fresh[0]["folder"], "Bookmarks bar"); // nothing to keep apart from
+    }
 
     #[test]
     fn base64_matches_the_standard() {

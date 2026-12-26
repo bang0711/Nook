@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Bookmarks</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='a' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23a98bff'/%3E%3Cstop offset='1' stop-color='%235d3bc9'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fff7d6'/%3E%3Cstop offset='1' stop-color='%23ffd27a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23a)'/%3E%3Cpath d='M17 51V30a15 15 0 0 1 30 0v21z' fill='%232a1f45'/%3E%3Ccircle cx='32' cy='34' r='6.5' fill='url(%23b)'/%3E%3Cpath d='M17 51h30' stroke='%23fff' stroke-opacity='.9' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>/*BASE*/
+  .card + .card { margin-top: 16px; }
+  .card h2 { margin: 0; padding: 16px 18px 8px; font-size: 13px; color: var(--muted); scroll-margin-top: 84px; }
+  .entry { height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 8px 0 18px; }
+  .entry:hover, .entry:focus-within { background: var(--hover); }
+  .card .entry:last-child { margin-bottom: 8px; }
+  .fav { width: 16px; height: 16px; flex: none; border-radius: 3px; color: var(--muted); }
+  .entry a { min-width: 0; color: inherit; text-decoration: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .entry a:hover { text-decoration: underline; }
+  .host { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .entry > button.icon { margin-left: auto; }
+  .side a span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side a small { color: var(--muted); font-size: 12px; }
+  #empty a { color: var(--ring); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Bookmarks</h1>
+  <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Search bookmarks" aria-label="Search bookmarks" spellcheck="false" autocomplete="off"></label>
+</header>
+<div class="page">
+  <nav class="side" aria-label="Bookmark folders"><div id="folders"></div>
+    <hr>
+    <a id="import" href="#"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>Import bookmarks</a>
+  </nav>
+  <main>
+    <div id="list"></div>
+    <p class="empty" id="empty" hidden></p>
+  </main>
+</div>
+<p class="sr" id="status" role="status"></p>
+<script>
+  // Filled in by pages.rs: [{ url, title, folder, time }] in order (folder like "Bookmarks bar/Work", "" at the top),
+  // and { origin: icon } from sites.json.
+  const BOOKMARKS = /*BOOKMARKS*/[];
+  const ICONS = /*ICONS*/{};
+  const send = (m) => window.ipc.postMessage(m);
+  const $ = (id) => document.getElementById(id);
+  function el(tag, props, ...children) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children);
+    return node;
+  }
+  const svg = (html) => Object.assign(document.createElement('span'), { innerHTML: html }).firstChild;
+  const GLOBE = '<svg class="fav" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c-2 2-2 11 0 13M8 1.5c2 2 2 11 0 13"/></svg>';
+  const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
+  const CLOSE = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+  const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+  const origin = (u) => { try { return new URL(u).origin + '/'; } catch { return ''; } };
+  $('import').href = location.href.replace(/bookmarks\/?.*$/, 'welcome/#import');
+
+  let marks = BOOKMARKS.filter((b) => /^https?:\/\//.test(b.url));
+  const folderName = (f) => f ? f.split('/').join(' › ') : 'Bookmarks';
+
+  // Titles and URLs come from web pages and other browsers: text and attributes only, never HTML.
+  function show() {
+    const words = $('q').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = marks.filter((b) => words.every((w) => (b.url + ' ' + b.title + ' ' + b.folder).toLowerCase().includes(w)));
+    const folders = [...new Set(marks.map((b) => b.folder))];
+    const cards = new Map();
+    for (const b of shown) {
+      if (!cards.has(b.folder)) cards.set(b.folder, el('section', { className: 'card' }, el('h2', { id: 'f' + folders.indexOf(b.folder), textContent: folderName(b.folder) })));
+      const name = b.title || b.url;
+      const icon = ICONS[origin(b.url)];
+      const fav = icon ? el('img', { className: 'fav', src: icon, alt: '', onerror() { this.replaceWith(svg(GLOBE)); } }) : svg(GLOBE);
+      const remove = el('button', { className: 'icon', type: 'button', title: 'Remove bookmark', ariaLabel: 'Remove bookmark ' + name });
+      remove.append(svg(CLOSE));
+      remove.onclick = () => {
+        send('forget-bookmark:' + b.url);
+        marks = marks.filter((m) => m !== b);
+        $('status').textContent = 'Removed ' + name;
+        // Focus moves to the next row's remove button (or the previous one, or search), as the row goes.
+        const row = remove.closest('.entry');
+        const near = (row.nextElementSibling || row.previousElementSibling)?.querySelector('button')?.dataset.url;
+        show();
+        (near && document.querySelector('button[data-url="' + CSS.escape(near) + '"]') || $('q')).focus();
+      };
+      remove.dataset.url = b.url;
+      cards.get(b.folder).append(el('div', { className: 'entry' }, fav, el('a', { href: b.url, title: b.url, textContent: name }), el('span', { className: 'host', textContent: host(b.url) }), remove));
+    }
+    $('list').replaceChildren(...cards.values());
+    $('folders').replaceChildren(...folders.map((f, i) => {
+      const a = el('a', { href: '#f' + i }, svg(FOLDER), el('span', { textContent: folderName(f) }), el('small', { textContent: marks.filter((b) => b.folder === f).length }));
+      a.onclick = (e) => { e.preventDefault(); $('q').value = ''; show(); $('f' + i)?.scrollIntoView(); };
+      return a;
+    }));
+    $('empty').hidden = shown.length > 0;
+    $('empty').replaceChildren(...(marks.length ? ['No bookmarks match that.'] : ['Bookmark a page with the star in the address bar or Ctrl+D. ',
+      el('a', { href: $('import').href, textContent: 'Bring yours from another browser' }), '.']));
+  }
+  $('q').addEventListener('input', show);
+  show();
+</script>
+</body>
+</html>

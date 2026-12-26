@@ -30,13 +30,14 @@ block2 = "0.6"
 [target.'cfg(target_os = "windows")'.dependencies]
 # Already pulled in by wry; used directly for ad blocking.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com_StructuredStorage"] } # rounded menus, foreground check, tab pictures
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com_StructuredStorage", "Win32_Security_Cryptography"] } # rounded menus, foreground check, tab pictures, saved passwords (DPAPI)
 
 # Debug builds keep only file:line for panics, not full debugger info: target/ held ~45-80 MB per build of nook.
 [profile.dev]
 debug = "line-tables-only"
 
-# Small builds to ship: `cargo build --profile dist` (about 0.7 MB on Linux, 0.55 MB on Windows).
+# Small builds: `cargo build --profile dist` (about 1.3 MB on Linux, 1.15 MB on Windows; releases use
+# scripts/tiny.sh on top, about 0.93 MB on both).
 # Slower to compile (~50s), so day-to-day `cargo run --release` stays on the fast release profile.
 [profile.dist]
 inherits = "release"

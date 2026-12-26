@@ -256,6 +256,10 @@ pub(crate) struct Shared {
     pub(crate) proxy: EventLoopProxy<Msg>,
     pub(crate) settings: Settings,
     pub(crate) downloads: Vec<Download>,
+    /// bookmarks.json (store::toggle_bookmark), kept here for the address bar's star and suggestions.
+    pub(crate) bookmarks: Vec<Value>,
+    /// Saved passwords (passwords.rs), read from the system keystore at startup.
+    pub(crate) vault: passwords::Vault,
     /// Recently closed tabs' URLs, for Ctrl+Shift+T. Not kept for private windows.
     pub(crate) closed: Vec<Closed>,
     pub(crate) next_tab: u32,
@@ -287,6 +291,12 @@ pub(crate) struct Win {
     pub(crate) overlay_seq: u32,
     /// The overlay shows the downloads bubble, which redraws as downloads change.
     pub(crate) bubble: bool,
+    /// The overlay shows the saved logins under a page's login field (menus.rs's login_list).
+    pub(crate) logins: bool,
+    /// The address field's place and text at the last keystroke (x, width, text), for redrawing suggestions.
+    pub(crate) typing: (u32, u32, String),
+    /// The search engine's suggestions (suggest.rs), and the text they're for.
+    pub(crate) hints: (String, Vec<String>),
     /// The menu showing was opened over the peek sidebar, which comes back when it closes (close_menu).
     pub(crate) over_peek: bool,
     /// The tab whose source was asked for ("source"): only its reply is accepted.
@@ -332,7 +342,7 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
-        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, private, quitting: false, prompts: Vec::new() })
+        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, private, quitting: false, prompts: Vec::new() })
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -462,6 +472,7 @@ impl Win {
                 .with_initialization_script(MEDIA_JS)
                 .with_initialization_script(FIND_JS)
                 .with_initialization_script(CONTEXT_JS)
+                .with_initialization_script(PASSWORDS_JS)
                 .with_ipc_handler(move |req| drop(p4.send_event(Msg::Page(id, req.into_body()))))
                 // "Auto-redirect tracking URLs" and Google's AMP viewer: go straight to where the link leads.
                 .with_navigation_handler(move |url| match store::skip_redirect(&url, debounce, amp) {
@@ -598,6 +609,7 @@ impl Win {
             "maximized": self.host.window.is_maximized(),
             "downloads": s.downloads.len(),
             "downloading": s.downloads.iter().any(|d| d.done.is_none()),
+            "bookmarked": s.bookmarks.iter().any(|b| b["url"] == url.as_str()),
         });
         let name = if self.private { "Nook Private" } else { "Nook" };
         let title = if active.title.is_empty() { name.to_string() } else { format!("{} — {name}", active.title) };
@@ -743,6 +755,9 @@ impl Win {
                     None => store::to_url(arg, s.settings.search_url(self.private)),
                 };
                 self.hide_overlay()?;
+                // Focusing the page doesn't blur the field in the toolbar's webview (WebView2), and render() leaves
+                // a focused field alone: it would keep the typed text instead of showing the page's address.
+                self.bar.evaluate_script("url.blur()")?;
                 if let Some(view) = self.active_view() {
                     view.load_url(&target)?;
                     view.focus()?;
@@ -844,6 +859,8 @@ impl Win {
             "history" => self.open_page(s, "history")?,
             "settings" => self.open_page(s, "settings")?,
             "downloads" => self.open_page(s, "downloads")?,
+            "bookmarks" => self.open_page(s, "bookmarks")?,
+            "passwords" => self.open_page(s, "passwords")?,
             "downloads-menu" => self.downloads_menu(s, false)?,
             "open-download" => {
                 if let Some(path) = Download::finished(&s.downloads, arg) {
@@ -853,7 +870,11 @@ impl Win {
             "menu" => self.main_menu(s)?,
             "menu-close" => {
                 if self.overlay_mode == Overlay::Menu {
+                    let logins = self.logins; // reached with the keys from a login field: back to it
                     self.close_menu()?;
+                    if logins {
+                        self.active_view().map_or(Ok(()), |v| v.focus())?;
+                    }
                     // Dismissing a permission prompt blocks the request, like closing the bubble in other browsers.
                     if !self.prompts.is_empty() {
                         return self.command(s, "perm", "deny");
@@ -1021,7 +1042,8 @@ impl Win {
                 let text = parts.next().unwrap_or("");
                 self.suggest(s, x, width, text)?;
             }
-            "unsuggest" if self.overlay_mode == Overlay::Suggest => self.hide_overlay()?,
+            // Not the logins under a page's field: the address field lets go of the focus when you click into the page.
+            "unsuggest" if self.overlay_mode == Overlay::Suggest && !self.logins => self.hide_overlay()?,
             "pick" if self.overlay_mode == Overlay::Suggest => self.overlay.evaluate_script(&format!("pick({})", arg.parse::<i32>().unwrap_or(0)))?,
             _ => eprintln!("nook: unknown command {cmd:?}"),
         }

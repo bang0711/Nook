@@ -1,0 +1,157 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Welcome to Nook</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='a' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23a98bff'/%3E%3Cstop offset='1' stop-color='%235d3bc9'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fff7d6'/%3E%3Cstop offset='1' stop-color='%23ffd27a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23a)'/%3E%3Cpath d='M17 51V30a15 15 0 0 1 30 0v21z' fill='%232a1f45'/%3E%3Ccircle cx='32' cy='34' r='6.5' fill='url(%23b)'/%3E%3Cpath d='M17 51h30' stroke='%23fff' stroke-opacity='.9' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>/*BASE*/
+  body { min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; }
+  main { width: min(520px, 100%); }
+  .dots { display: flex; justify-content: center; gap: 6px; margin-bottom: 20px; }
+  .dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--off); transition: width .2s, background .2s; }
+  .dots i.on { width: 18px; background: var(--ring); }
+  .step { padding: 32px 32px 24px; animation: in .3s ease backwards; }
+  @keyframes in { from { opacity: 0; translate: 0 8px; } }
+  @media (prefers-reduced-motion: reduce) { .step { animation: none; } .dots i { transition: none; } }
+  .step h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; }
+  .step > p { margin: 0 0 20px; color: var(--muted); line-height: 1.5; }
+  .logo { width: 56px; height: 56px; display: block; margin-bottom: 20px; filter: drop-shadow(0 6px 16px rgb(60 30 120 / .25)); }
+  .choices { display: flex; flex-direction: column; gap: 2px; margin: 0 -12px 16px; }
+  .choice { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px; border-radius: 10px; cursor: pointer; transition: background .15s; }
+  .choice:hover { background: var(--hover); }
+  .choice:has(:checked) { background: var(--tint); }
+  .choice span { flex: 1; }
+  .choice img, .choice .glyph { width: 24px; height: 24px; flex: none; object-fit: contain; color: var(--muted); }
+  /* As in Settings. */
+  input[type=radio] { appearance: none; width: 18px; height: 18px; margin: 0; flex: none; display: grid; place-items: center; border: 2px solid var(--muted); border-radius: 50%; cursor: pointer; transition: border-color .15s; }
+  input[type=radio]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ring); transform: scale(0); transition: transform .18s cubic-bezier(.16, 1, .3, 1); }
+  input[type=radio]:checked { border-color: var(--ring); }
+  input[type=radio]:checked::before { transform: scale(1); }
+  .what { display: flex; gap: 20px; margin-bottom: 8px; }
+  .what label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .what input { accent-color: var(--ring); width: 16px; height: 16px; margin: 0; }
+  .status { min-height: 20px; margin: 12px 0 0; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .status.bad { color: var(--warn); }
+  .status.good { color: var(--text); }
+  .actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 20px; }
+  .actions button { height: 36px; padding: 0 18px; border-radius: 18px; }
+  .actions button.text { padding: 0 14px; }
+  .note { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .tips { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .tips li { display: flex; gap: 12px; align-items: center; }
+  kbd { min-width: 64px; padding: 3px 8px; border-radius: 6px; background: var(--tint); color: var(--ring); font: 600 12px system-ui, sans-serif; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <section class="card step" id="hello">
+    <img class="logo" alt="">
+    <h1>Welcome to Nook</h1>
+    <p>A small, quiet browser. Let’s bring over your bookmarks and history, and pick a search engine. It takes a minute.</p>
+    <div class="actions"><button class="text" type="button" data-go="done">Skip</button><button class="primary" type="button" data-go="import">Get started</button></div>
+  </section>
+
+  <section class="card step" id="import" hidden>
+    <h1>Bring your stuff over</h1>
+    <p id="import-intro">Pick the browser you used before. Nothing leaves this computer.</p>
+    <div class="choices" id="sources" role="radiogroup" aria-label="Import from"></div>
+    <div class="what" id="what">
+      <label><input type="checkbox" id="want-history" checked>History and top sites</label>
+      <label><input type="checkbox" id="want-bookmarks" checked>Bookmarks</label>
+    </div>
+    <p class="note">Passwords and cookies stay behind: browsers lock them so only they can read them.</p>
+    <p class="status" id="import-status" aria-live="polite"></p>
+    <div class="actions"><button class="text" type="button" id="import-skip" data-go="search">Skip</button><button class="primary" type="button" id="import-go">Import</button></div>
+  </section>
+
+  <section class="card step" id="search" hidden>
+    <h1>Choose a search engine</h1>
+    <p>Used in the address bar and on the start page. You can change it in Settings.</p>
+    <div class="choices" id="engines" role="radiogroup" aria-label="Search engine"></div>
+    <div class="actions"><button class="primary" type="button" data-go="done">Next</button></div>
+  </section>
+
+  <section class="card step" id="done" hidden>
+    <h1>You’re all set</h1>
+    <p>A few things worth knowing:</p>
+    <ul class="tips">
+      <li><kbd id="k-d">Ctrl+D</kbd>Bookmark the page you’re on</li>
+      <li><kbd id="k-l">Ctrl+L</kbd>Search or type an address</li>
+      <li><kbd id="k-o">Ctrl+Shift+O</kbd>See your bookmarks</li>
+    </ul>
+    <div class="actions"><button class="primary" type="button" id="start">Start browsing</button></div>
+  </section>
+</main>
+<script>
+  // Filled in by pages.rs: { sources: [{ id, name, logo }] (browsers found here), engines: [{ id, name, logo }], search }.
+  const STATE = /*STATE*/{};
+  const send = (m) => window.ipc.postMessage(m);
+  const $ = (id) => document.getElementById(id);
+  function el(tag, props, ...children) {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children);
+    return node;
+  }
+  const STEPS = ['hello', 'import', 'search', 'done'];
+  const BROWSER = '<svg class="glyph" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18"/></svg>';
+  $('hello').querySelector('.logo').src = document.querySelector('link[rel="icon"]').href;
+  if (/Mac/.test(navigator.platform)) for (const k of document.querySelectorAll('kbd')) k.textContent = k.textContent.replace('Ctrl+', '⌘').replace('Shift+', '⇧');
+
+  function go(step) {
+    for (const id of STEPS) $(id).hidden = id !== step;
+    document.querySelectorAll('.dots i').forEach((dot, i) => dot.classList.toggle('on', STEPS[i] === step));
+    ($(step).querySelector('button.primary') || $(step).querySelector('button')).focus();
+    history.replaceState(null, '', '#' + step);
+  }
+  for (const button of document.querySelectorAll('[data-go]')) button.addEventListener('click', () => go(button.dataset.go));
+
+  const radios = (box, name, items, checked, onPick) => {
+    for (const item of items) {
+      const input = el('input', { type: 'radio', name, value: item.id, checked: item.id === checked });
+      input.addEventListener('change', () => onPick(item.id));
+      const logo = item.logo ? el('img', { src: item.logo, alt: '' }) : Object.assign(document.createElement('span'), { innerHTML: BROWSER }).firstChild;
+      box.append(el('label', { className: 'choice' }, logo, el('span', { textContent: item.name }), input));
+    }
+  };
+
+  // Import: the browsers found on this computer, the first picked.
+  radios($('sources'), 'source', STATE.sources || [], STATE.sources?.[0]?.id, () => { $('import-status').textContent = ''; });
+  if (!STATE.sources?.length) {
+    $('import-intro').textContent = 'Nook didn’t find another browser on this computer, so there’s nothing to bring over.';
+    for (const id of ['sources', 'what', 'import-go']) $(id).hidden = true;
+    document.querySelector('#import .note').hidden = true;
+    $('import-skip').className = 'primary';
+    $('import-skip').textContent = 'Next';
+  }
+  const status = (text, kind) => { $('import-status').textContent = text; $('import-status').className = 'status ' + (kind || ''); };
+  $('import-go').addEventListener('click', () => {
+    const source = document.querySelector('input[name=source]:checked');
+    const what = ($('want-history').checked ? 'h' : '') + ($('want-bookmarks').checked ? 'b' : '');
+    if (!source || !what) return status('Pick a browser and what to bring over.', 'bad');
+    $('import-go').disabled = true;
+    status('Importing…');
+    send('import:' + source.value + ',' + what);
+  });
+  // Nook's answer: { history, bookmarks } counts, or { error }.
+  const plural = (n, one, many) => n.toLocaleString() + ' ' + (n === 1 ? one : many);
+  window.__nookImported = (r) => {
+    $('import-go').disabled = false;
+    if (r.error) return status(r.error, 'bad');
+    const name = document.querySelector('input[name=source]:checked')?.closest('label').textContent || 'your browser';
+    const parts = [r.history ? plural(r.history, 'page', 'pages') + ' of history' : '', r.bookmarks ? plural(r.bookmarks, 'bookmark', 'bookmarks') : ''].filter(Boolean);
+    status(parts.length ? 'Brought over ' + parts.join(' and ') + ' from ' + name + '.' : 'Everything from ' + name + ' was already here.', 'good');
+    // Done here: Next leads on, and Import stays for another browser.
+    $('import-skip').className = 'primary';
+    $('import-skip').textContent = 'Next';
+    $('import-go').className = '';
+    $('import-skip').focus();
+  };
+
+  radios($('engines'), 'engine', STATE.engines || [], STATE.search, (id) => send('set:search=' + id));
+
+  $('start').addEventListener('click', () => { location.href = location.href.replace(/welcome\/?.*$/, 'newtab/'); });
+  go(STEPS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'hello');
+</script>
+</body>
+</html>
