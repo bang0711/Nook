@@ -123,7 +123,8 @@ Installers are made with [cargo-packager](https://github.com/crabnebula-dev/carg
 
 ## Releasing
 
-1. Bump `version` in `Cargo.toml` and commit.
+1. Bump `version` in `Cargo.toml`, add a `## <version>` section to `CHANGELOG.md` (it becomes the release's
+   description; a tag without one doesn't release), and commit.
 2. Tag the commit and push the tag:
    ```sh
    git tag v0.2.0 && git push origin v0.2.0
