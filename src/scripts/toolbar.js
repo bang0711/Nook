@@ -147,6 +147,26 @@ function afterPaint(f) {
   requestAnimationFrame(() => requestAnimationFrame(go));
   setTimeout(go, 60);
 }
+// Runs f, which brings the overlay in, once what's drawn there has its glass, so nobody sees it turn into glass.
+// After 250ms without it: the page may be too busy to give its picture, and macOS has none.
+let coming = null, glassTimer;
+function onGlass(f) {
+  document.body.classList.add('pending'); // entrance held at its first frame until it's on screen
+  coming = f;
+  clearTimeout(glassTimer);
+  if (shot || mac) comeIn();
+  else glassTimer = setTimeout(comeIn, 250);
+}
+function comeIn() {
+  const f = coming;
+  clearTimeout(glassTimer);
+  if (f) afterPaint(() => {
+    if (coming !== f) return; // something else is on its way in by now
+    coming = null;
+    document.body.classList.remove('pending');
+    f();
+  });
+}
 
 // Eases a number from `from` to `to` over 160ms (at once with reduced motion), calling step each frame.
 // Returns a function that stops it.
@@ -174,15 +194,16 @@ const peekPanel = () => [0, TOP, SIDE, innerHeight]; // where it is in the windo
 // Overlay only, called from Nook each time the peek sidebar is shown: slides it out, replays the labels' reveal.
 function peeked() {
   drawerW = RAIL;
-  afterPaint(() => drawer(SIDE)); // Nook parks it off-window until the first frame
   document.body.classList.remove('menu', 'in', 'previewing');
   $('preview').classList.remove('on');
   shot = panels = null;
   if (state.glass) { panels = [null, null, null, peekPanel()]; send('frost:' + ++frostSeq); }
   layFrost();
-  void document.body.offsetWidth;
-  document.body.classList.add('in');
-  setTimeout(() => document.body.classList.remove('in'), 200); // so later renders don't replay it
+  (state.glass ? onGlass : afterPaint)(() => { // Nook parks it off-window until the first frame
+    document.body.classList.add('in');
+    setTimeout(() => document.body.classList.remove('in'), 200); // so later renders don't replay it
+    drawer(SIDE);
+  });
 }
 
 // Overlay only: a menu, prompt or suggestion list. Items carry the command to send when chosen.
@@ -309,7 +330,7 @@ function subLater(open) {
 }
 $('sub').addEventListener('mouseenter', () => clearTimeout(subTimer)); // on its way there over another item
 
-// seq: when non-zero, Nook drew this menu off-window and brings it in on "shown:seq", sent once painted.
+// seq: when non-zero, Nook drew this menu out of sight and brings it in on "shown:seq", sent once it's painted as glass.
 function showMenu(spec, seq) {
   if (previewing()) { document.body.classList.remove('previewing'); $('preview').classList.remove('on'); }
   else hidePreview();
@@ -365,15 +386,14 @@ function showMenu(spec, seq) {
   $('menu').replaceChildren(...rows);
   // A menu coming in gets a new picture of the page behind it; one changing in place keeps its own.
   // Over the glass peek sidebar too: its picture is a moment old, and it's still behind it.
-  if (seq || (spec.peeking && !(shot && state.glass))) { shot = null; send('frost:' + ++frostSeq); }
+  if (spec.peeking ? !(shot && state.glass) : seq) { shot = null; send('frost:' + ++frostSeq); }
   panels = spec.at && [spec.layout?.[0] || [0, 0, spec.at[2], spec.at[3]], spec.layout?.[1]].map((r) => r && [r[0] + spec.at[0], r[1] + spec.at[1], r[2], r[3]]);
   if (spec.peeking && state.glass) panels[3] = peekPanel();
   if (spec.marks) rows[0].fit();
   layFrost();
-  if (seq) {
-    document.body.classList.add('pending'); // entrance held at its first frame until it's on screen
-    afterPaint(() => { document.body.classList.remove('pending'); send('shown:' + seq); });
-  }
+  const show = () => send('shown:' + seq);
+  // Over the peek sidebar the overlay has just widened, and its new part takes a moment more to reach the screen.
+  if (seq) onGlass(spec.peeking ? () => afterPaint(show) : show);
   pick(isSuggest ? 0 : -1);
   // The list, so no item shows a focus ring until arrows/Tab; the bookmark card's name, selected for retyping.
   if (spec.bookmark || spec.markedit) requestAnimationFrame(() => $('bm-name').select());
@@ -521,6 +541,7 @@ function frost(seq, src, x, y, w, h) {
     }
     shot = { g, src: 'url(' + c.toDataURL() + ')', w: W, h: H };
     layFrost();
+    comeIn();
   };
   img.src = src;
 }
@@ -532,7 +553,7 @@ function layFrost() {
     const [x, y, w, h] = panels[i], set = (k, v) => node.style.setProperty(k, v);
     set('--shot', shot.src);
     for (const [k, v] of [['--sx', -x], ['--sy', -y], ['--sw', shot.w], ['--sh', shot.h]]) set(k, v + 'px');
-    if (fresh) void node.offsetWidth; // so the tint fades from solid
+    if (fresh) void node.offsetWidth; // so the tint fades from solid, when it comes late
     const { width, height } = shot.g.canvas, at = (v, max) => Math.min(max - 1, Math.max(0, Math.floor(v / 8)));
     const left = at(x, width), top = at(y, height);
     set('--veil', veilOver(shot.g, left, top, at(x + w, width) - left + 1, at(y + h, height) - top + 1));
@@ -552,33 +573,42 @@ function veilOver(g, ...part) {
   return Math.min(.86, Math.max(.5, veil)).toFixed(2);
 }
 
-// The glass sidebar's light: tab id -> the blurred, mirrored left half of its page, and the tint it needs. Made from
-// the same pictures as the previews; a few hundred pixels each.
+// The glass sidebar's and toolbar's light: tab id -> for each pane (by its id), the blurred part of the page beside it,
+// mirrored, and the tint it needs. Made from the same pictures as the previews; a few hundred pixels each.
 const glows = new Map();
 function glow(id, img) {
-  const h = Math.max(1, innerHeight - TOP), small = (k) => el('canvas', { width: Math.ceil(SIDE / k), height: Math.ceil(h / k) });
+  const now = {};
+  if (state.glass && !state.top) now.pane = light(img, SIDE, innerHeight - TOP, .5, 1); // the page's left half
+  if (state.barGlass) now['bar-pane'] = light(img, innerWidth, TOP, 1, .25); // its top quarter
+  glows.set(id, now);
+  showGlow();
+}
+// For a pane w by h: the picture's top left part (iw, ih: how much of it), mirrored on the side where it's cut.
+function light(img, w, h, iw, ih) {
+  const small = (k) => el('canvas', { width: Math.ceil(w / k), height: Math.ceil(Math.max(1, h) / k) });
   const tiny = small(48), c = small(8), t = tiny.getContext('2d'), g = c.getContext('2d', { willReadFrequently: true });
   t.imageSmoothingQuality = g.imageSmoothingQuality = 'high';
-  t.setTransform(-1, 0, 0, 1, tiny.width, 0);
-  t.drawImage(img, 0, 0, img.width / 2, img.height, 0, 0, tiny.width, tiny.height);
+  if (iw < 1) t.setTransform(-1, 0, 0, 1, tiny.width, 0);
+  else t.setTransform(1, 0, 0, -1, 0, tiny.height);
+  t.drawImage(img, 0, 0, img.width * iw, img.height * ih, 0, 0, tiny.width, tiny.height);
   g.filter = 'blur(4px) saturate(1.8)';
   g.drawImage(tiny, -4, -4, c.width + 8, c.height + 8); // past the edges, which the blur would fade
   // Always in view, so quieter than a menu's glass.
   const clear = Math.min(.9, Math.max(.7, +veilOver(g, 0, 0, c.width, c.height) + .08)).toFixed(2);
-  glows.set(id, { shot: 'url(' + c.toDataURL() + ')', clear });
-  showGlow();
+  return { shot: 'url(' + c.toDataURL() + ')', clear };
 }
 // The active tab's, faded in over the last one, which stays until there's a picture of the new page.
 function showGlow() {
-  const now = glows.get(state.tabs?.[state.active]?.id), last = $('pane').lastElementChild;
-  if (!now || last?.shot === now.shot) return;
-  const layer = el('div', { className: 'glow', shot: now.shot });
-  layer.style.setProperty('--shot', now.shot);
-  layer.style.setProperty('--clear', now.clear);
-  $('pane').append(layer);
-  layer.animate({ opacity: [0, 1] }, reduce.matches ? 0 : 400).onfinish = () => { while (layer.previousSibling) layer.previousSibling.remove(); };
+  for (const [id, now] of Object.entries(glows.get(state.tabs?.[state.active]?.id) || {})) {
+    if ($(id).lastElementChild?.shot === now.shot) continue;
+    const layer = el('div', { className: 'glow', shot: now.shot });
+    layer.style.setProperty('--shot', now.shot);
+    layer.style.setProperty('--clear', now.clear);
+    $(id).append(layer);
+    layer.animate({ opacity: [0, 1] }, reduce.matches ? 0 : 400).onfinish = () => { while (layer.previousSibling) layer.previousSibling.remove(); };
+  }
 }
-if (!flyout) dark.addEventListener('change', () => { if (state.glass) setTimeout(() => send('snap'), 500); }); // once the page has changed too
+if (!flyout) dark.addEventListener('change', () => { if (state.glass || state.barGlass) setTimeout(() => send('snap'), 500); }); // once the page has changed too
 
 // Bookmarks: the bar under the toolbar, and in the overlay the panel, folder lists and edit card (bookmarks.rs). Nook
 // sends both webviews the list (folders { folder } in tree order, then { url, title, folder, icon }) and { origin: icon } for those without one.
@@ -616,8 +646,6 @@ function drawBar() {
   more.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4 4 4 4-4 4m4.5-8 4 4-4 4"/></svg>';
   more.onclick = () => sendJson('marks-card', { more: $('marks').querySelectorAll('.mark:not([hidden])').length, x: Math.round(more.getBoundingClientRect().left) });
   $('marks').replaceChildren(...items.map(barItem), more);
-  if (!items.length) $('marks').prepend(el('span', { className: 'hint', textContent: 'Your bookmarks show up here: ' + MOD + 'D bookmarks a page.' }),
-    el('button', { className: 'mark link', textContent: 'Import from another browser', onclick: () => send('go:nook://welcome') }));
   fitBar();
 }
 // Those that don't fit go in the » list.
@@ -1279,7 +1307,7 @@ const thumbs = new Map();
 function thumb(id, src) {
   const img = new Image();
   img.onload = () => {
-    if (state.glass && !state.top && !flyout) glow(id, img);
+    if (!flyout && (state.barGlass || state.glass && !state.top)) glow(id, img);
     if (!state.pictures && bm?.tab !== id) return; // the bookmark card asks for its own
     const c = el('canvas', { width: 448, height: 280 }), k = Math.max(448 / img.width, 280 / img.height);
     c.getContext('2d').drawImage(img, (448 - img.width * k) / 2, 0, img.width * k, img.height * k); // the page's top
@@ -1290,7 +1318,7 @@ function thumb(id, src) {
   img.src = src;
 }
 let lastSnap = 0;
-$('tabs').addEventListener('mouseenter', () => { if ((state.pictures || state.glass) && performance.now() - lastSnap > 2000) { lastSnap = performance.now(); send('snap'); } });
+$('tabs').addEventListener('mouseenter', () => { if ((state.pictures || state.glass || state.barGlass) && performance.now() - lastSnap > 2000) { lastSnap = performance.now(); send('snap'); } });
 // The tab hovered (by id, so it survives re-renders), the delay before its card shows, and when one last hid:
 // moving from tab to tab shows the next card at once, like tooltips do. In the full sidebar the card is drawn by
 // the overlay, right of the sidebar over the page (remote: what was last asked of Nook); in the peek sidebar,
@@ -1353,7 +1381,7 @@ function previewCard(id, x, y, seq, w, h) {
   if (seq) { shot = null; send('frost:' + ++frostSeq); } // moving on to the next tab: the same page is behind it
   panels = [null, null, [x, y, w, h]];
   layFrost();
-  if (seq) afterPaint(() => send('shown:' + seq));
+  if (seq) onGlass(() => send('shown:' + seq));
 }
 $('tabs').addEventListener('scroll', hidePreview, { passive: true });
 $('tabs').addEventListener('wheel', (e) => { if (state.top) $('tabs').scrollLeft += e.deltaY; }, { passive: true });
@@ -1415,7 +1443,10 @@ function render(s) {
   state = s;
   if (!s.pictures) thumbs.clear(); // Settings › Appearance: cards without pictures, so none are kept
   document.body.classList.toggle('glass', s.glass);
-  if (!s.glass) { glows.clear(); $('pane').replaceChildren(); }
+  document.body.classList.toggle('bar-glass', s.barGlass);
+  if (!s.glass) $('pane').replaceChildren();
+  if (!s.barGlass) $('bar-pane').replaceChildren();
+  if (!s.glass && !s.barGlass) glows.clear();
   else if (changed) showGlow();
   animateTabs(s.tabs.map((t) => t.id), now); // before rowById is reset: it copies closing rows from it
   rowById = new Map();

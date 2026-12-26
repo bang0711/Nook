@@ -10,6 +10,8 @@ pub(crate) enum Msg {
     Thumb(u32, String),
     /// A tab has been on screen for a moment (Win::picture_soon): take its picture if it still is.
     Picture(u32),
+    /// The page of a tab just switched to has drawn (Win::select).
+    Drawn(u32),
     /// A tab started (true) or finished (false) loading.
     Load(u32, bool),
     /// Shields blocked more requests on a tab's page (Windows), for its button's count.
@@ -277,6 +279,11 @@ impl App {
         bookmarks::tidy(&mut self.s.bookmarks);
         self.bookmarks_before = before;
         self.save_bookmarks()?;
+        // The first bookmark brings the bar, and deleting the last takes it away.
+        let empty = bookmarks::bar_empty(&self.s.bookmarks);
+        for win in self.wins.iter_mut().filter(|win| win.bar_empty != empty) {
+            win.set_bar(&self.s)?;
+        }
         self.render_all()
     }
 
@@ -433,6 +440,9 @@ impl App {
                         win.place(view, win.sidebar_w())?;
                     }
                 }
+                if i == win.active {
+                    win.await_drawn(&self.s, i);
+                }
                 if !started {
                     if i == win.active {
                         win.layout()?;
@@ -448,6 +458,11 @@ impl App {
             Msg::Picture(tab) => {
                 if let Some((w, _)) = self.find_tab(tab).filter(|&(w, i)| i == self.wins[w].active) {
                     self.wins[w].picture(&self.s);
+                }
+            }
+            Msg::Drawn(tab) => {
+                if let Some((w, _)) = self.find_tab(tab) {
+                    self.wins[w].drawn(tab)?;
                 }
             }
             Msg::Thumb(tab, url) => {
@@ -513,6 +528,10 @@ impl App {
                             if arg == seq.to_string() {
                                 win.overlay_at = None;
                                 win.overlay.set_bounds(rect(x, y, w, h))?;
+                                #[cfg(target_os = "windows")]
+                                if let Some(menu) = win.over_peek { // the peek sidebar was here already
+                                    clip(&win.overlay, &[(0, 0, SIDEBAR_W, h)], &[menu], win.host.window.scale_factor());
+                                }
                             }
                         }
                     }
@@ -883,7 +902,7 @@ impl App {
                             "bookmarks_bar" => w.set_bar(&self.s)?,
                             "page_zoom" => w.rezoom(&self.s, old_zoom)?,
                             "home_button" | "tab_search_button" | "hidden_buttons" | "tab_slide" => w.render(&self.s)?,
-                            "tab_pictures" | "sidebar_glass" => {
+                            "tab_pictures" | "sidebar_glass" | "toolbar_glass" => {
                                 w.render(&self.s)?;
                                 w.picture(&self.s);
                             }

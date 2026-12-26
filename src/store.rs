@@ -143,6 +143,8 @@ pub struct Settings {
     pub tab_slide: bool,
     /// The sidebar as a pane of glass in the page's own colours (from the same pictures; not on macOS, which has none).
     pub sidebar_glass: bool,
+    /// The same for the title row, the toolbar and the bookmarks bar.
+    pub toolbar_glass: bool,
     /// The zoom new tabs start at, in percent: one of window::ZOOM_STEPS.
     pub page_zoom: u32,
     /// Windows: send "DNT: 1".
@@ -405,6 +407,7 @@ impl Default for Settings {
             tab_pictures: true,
             tab_slide: true,
             sidebar_glass: true,
+            toolbar_glass: true,
             page_zoom: 100,
             dnt: false,
             dns: "off".into(),
@@ -458,6 +461,7 @@ impl Settings {
             tab_pictures: v["tab_pictures"].as_bool().unwrap_or(d.tab_pictures),
             tab_slide: v["tab_slide"].as_bool().unwrap_or(d.tab_slide),
             sidebar_glass: v["sidebar_glass"].as_bool().unwrap_or(d.sidebar_glass),
+            toolbar_glass: v["toolbar_glass"].as_bool().unwrap_or(d.toolbar_glass),
             page_zoom: v["page_zoom"].as_u64().map(|n| n as u32).filter(|n| page_zoom_ok(*n)).unwrap_or(d.page_zoom),
             dnt: v["dnt"].as_bool().unwrap_or(d.dnt),
             dns: v["dns"].as_str().filter(|s| *s == "custom" || DNS.iter().any(|e| e.0 == *s)).map_or(d.dns, String::from),
@@ -503,7 +507,7 @@ impl Settings {
             "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down, "permissions": self.permissions,
             "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
             "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
-            "theme": self.theme, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "page_zoom": self.page_zoom,
+            "theme": self.theme, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "toolbar_glass": self.toolbar_glass, "page_zoom": self.page_zoom,
         })
     }
 
@@ -553,6 +557,7 @@ impl Settings {
             "tab_pictures" => self.tab_pictures = value == "1",
             "tab_slide" => self.tab_slide = value == "1",
             "sidebar_glass" => self.sidebar_glass = value == "1",
+            "toolbar_glass" => self.toolbar_glass = value == "1",
             "page_zoom" => match value.parse() {
                 Ok(n) if page_zoom_ok(n) => self.page_zoom = n,
                 _ => return false,
@@ -912,7 +917,7 @@ mod tests {
         let mut s = Settings::default();
         assert!(s.bookmarks_bar == "always" && !s.set("bookmarks_bar", "maybe") && s.set("bookmarks_bar", "newtab"));
         assert!(s.tab_layout == "vertical" && !s.set("tab_layout", "round") && s.set("tab_layout", "horizontal"));
-        assert!(s.theme == "system" && !s.home_button && s.tab_pictures && s.sidebar_glass && s.set("sidebar_glass", "0") && !s.sidebar_glass && s.tab_slide && s.set("tab_slide", "0") && !s.tab_slide && s.page_zoom == 100);
+        assert!(s.theme == "system" && !s.home_button && s.tab_pictures && s.sidebar_glass && s.set("sidebar_glass", "0") && !s.sidebar_glass && s.toolbar_glass && s.set("toolbar_glass", "0") && !s.toolbar_glass && s.tab_slide && s.set("tab_slide", "0") && !s.tab_slide && s.page_zoom == 100);
         assert!(s.hidden_buttons.is_empty() && s.set("hidden_buttons", "star,more,back,star"));
         assert_eq!(s.hidden_buttons, ["back", "star"], "known buttons once each; never the ⋯ menu");
         assert!(s.set("hidden_buttons", "") && s.hidden_buttons.is_empty());

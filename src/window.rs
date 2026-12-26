@@ -352,8 +352,9 @@ pub(crate) struct Win {
     pub(crate) typing: (u32, u32, String),
     /// The search engine's suggestions (suggest.rs), and the text they're for.
     pub(crate) hints: (String, Vec<String>),
-    /// The menu showing was opened over the peek sidebar, which comes back when it closes (close_menu).
-    pub(crate) over_peek: bool,
+    /// The menu showing was opened over the peek sidebar, which comes back when it closes (close_menu):
+    /// its panel in the overlay (x, y, w, h).
+    pub(crate) over_peek: Option<(u32, u32, u32, u32)>,
     /// The tab whose source was asked for ("source"): only its reply is accepted.
     pub(crate) awaiting_source: Option<u32>,
     pub(crate) tabs: Vec<Tab>,
@@ -365,10 +366,15 @@ pub(crate) struct Win {
     pub(crate) collapsed: bool,
     /// Settings › Appearance › Tab layout: the tabs are in the title row and there's no sidebar.
     pub(crate) on_top: bool,
-    /// Settings › Appearance › Bookmarks bar (see has_bar()).
+    /// The tab whose page is on screen: not yet the active one while that draws (see select()).
+    pub(crate) shown: u32,
+    /// The page on screen, if its tab was closed or put to sleep meanwhile.
+    pub(crate) leaving: Option<WebView>,
     /// Something is marked as what the open menu is for (menus.rs's hold).
     pub(crate) held: bool,
+    /// Settings › Appearance › Bookmarks bar, and whether there's nothing on it (see has_bar()).
     pub(crate) bar_when: String,
+    pub(crate) bar_empty: bool,
     /// Where the open menu is, and its width (menus.rs's resize_menu).
     pub(crate) menu_at: (u32, u32, u32),
     /// Private windows: no history, no saved session, and site data that's forgotten when they close.
@@ -382,6 +388,11 @@ pub(crate) struct Win {
 /// Settings › Appearance › Glass sidebar. macOS gives no pictures of pages to make it from (platform::snapshot).
 fn glass(s: &Shared) -> bool {
     s.settings.sidebar_glass && !cfg!(target_os = "macos")
+}
+
+/// Settings › Appearance › Glass toolbar, made the same way.
+fn bar_glass(s: &Shared) -> bool {
+    s.settings.toolbar_glass && !cfg!(target_os = "macos")
 }
 
 impl Win {
@@ -412,7 +423,7 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
-        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), menu_at: (0, 0, 0), held: false, private, quitting: false, prompts: Vec::new() })
+        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0), shown: 0, leaving: None, held: false, private, quitting: false, prompts: Vec::new() })
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -653,7 +664,10 @@ impl Win {
             // Nook's own pages reload instantly, so a background one sleeps at once: each awake tab is a browser
             // process (~15 MB on Windows). Not downloads: a download it retried may still be running.
             if self.active != i && matches!(internal(&previous.url()), Some("newtab" | "settings" | "history")) {
-                unload(previous);
+                let page = unload(previous);
+                if self.shown == previous.id {
+                    self.leaving = page;
+                }
             }
         }
         self.active = i;
@@ -668,19 +682,63 @@ impl Win {
         if let Some(view) = &self.tabs[i].view {
             self.place(view, self.sidebar_w())?;
         }
-        for (j, tab) in self.tabs.iter().enumerate() {
-            if let Some(view) = &tab.view {
-                view.set_visible(j == i)?;
-                set_background(view, j != i);
+        // A page that was hidden takes a moment to draw again, and shows blank until then: the one on screen stays over
+        // it meanwhile. So does one still to load, if it's Nook's own (those take no time; a site could take seconds).
+        // Windows only: when_drawn can't tell elsewhere.
+        let id = self.tabs[i].id;
+        let unloaded = self.tabs[i].view.as_ref().and_then(|v| v.url().ok()).is_none_or(|u| u.is_empty() || u == "about:blank");
+        let soon = cfg!(target_os = "windows") && (!unloaded || internal(&self.tabs[i].url()).is_some());
+        let over = self.leaving.as_ref().or_else(|| self.tabs.iter().find(|t| t.id == self.shown && t.id != id)?.view.as_ref());
+        match (&self.tabs[i].view, over) {
+            (Some(view), Some(over)) if soon => {
+                stack_under(view, over);
+                view.set_visible(true)?;
+                for tab in self.tabs.iter().filter(|t| t.id != id && t.id != self.shown) {
+                    tab.view.as_ref().map_or(Ok(()), |v| v.set_visible(false))?;
+                }
+                if !unloaded {
+                    self.await_drawn(s, i); // else once it starts to load (Msg::Load)
+                }
+                // A page too busy to answer: show it as it is.
+                let late = s.proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(400));
+                    let _ = late.send_event(Msg::Drawn(id));
+                });
             }
+            _ => self.drawn(id)?,
         }
         self.picture_soon(s);
         self.render(s)
     }
 
-    /// For tab hover cards, and for the sidebar's glass.
+    /// Sends Msg::Drawn once the page of tab `i` has something to show, if it isn't on screen yet.
+    pub(crate) fn await_drawn(&self, s: &Shared, i: usize) {
+        if let (Some(view), id) = (&self.tabs[i].view, self.tabs[i].id) && id != self.shown {
+            let proxy = s.proxy.clone();
+            when_drawn(view, move || drop(proxy.send_event(Msg::Drawn(id))));
+        }
+    }
+
+    /// The page of tab `id` is ready to be seen: if it's still the one selected, the others go.
+    pub(crate) fn drawn(&mut self, id: u32) -> wry::Result<()> {
+        if self.tabs.get(self.active).is_none_or(|t| t.id != id) {
+            return Ok(());
+        }
+        self.shown = id;
+        for tab in &self.tabs {
+            if let Some(view) = &tab.view {
+                view.set_visible(tab.id == id)?;
+                set_background(view, tab.id != id);
+            }
+        }
+        self.leaving = None;
+        Ok(())
+    }
+
+    /// For tab hover cards, and for the sidebar's and toolbar's glass.
     fn takes_pictures(&self, s: &Shared) -> bool {
-        s.settings.tab_pictures || (glass(s) && !self.on_top)
+        s.settings.tab_pictures || bar_glass(s) || (glass(s) && !self.on_top)
     }
 
     /// Takes a picture of the tab on screen for its preview (only a tab that's showing has one to take).
@@ -759,7 +817,7 @@ impl Win {
 
     /// Returns false when the last tab is closed.
     pub(crate) fn close(&mut self, s: &mut Shared, i: usize) -> wry::Result<bool> {
-        let tab = self.tabs.remove(i);
+        let mut tab = self.tabs.remove(i);
         tidy(&mut self.tabs, &mut self.groups); // only drops a group this emptied: the order stays
         let url = tab.url();
         if !self.private && internal(&url) != Some("newtab") {
@@ -770,6 +828,9 @@ impl Win {
         self.prompts.retain(|p| p.0 != tab.id);
         if self.tabs.is_empty() {
             return Ok(false);
+        }
+        if tab.id == self.shown {
+            self.leaving = tab.view.take(); // until the next tab has drawn
         }
         if i < self.active || self.active == self.tabs.len() {
             self.active -= 1;
@@ -804,6 +865,7 @@ impl Win {
             "hiddenButtons": s.settings.hidden_buttons,
             "pictures": s.settings.tab_pictures,
             "glass": glass(s),
+            "barGlass": bar_glass(s),
             "slide": s.settings.tab_slide,
             "collapsed": self.rail(),
             "top": self.on_top,
@@ -1411,10 +1473,11 @@ mod tests {
     }
 }
 
-/// Closes a background tab's page to free its memory; it loads again when you switch to it.
-fn unload(tab: &mut Tab) {
+/// Closes a background tab's page to free its memory (once what this returns is dropped); it loads again when you
+/// switch to it.
+fn unload(tab: &mut Tab) -> Option<WebView> {
     tab.url = tab.url();
-    tab.view = None;
     tab.loading = false;
     (tab.playing, tab.speaker) = (false, false);
+    tab.view.take()
 }

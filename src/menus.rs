@@ -101,21 +101,25 @@ impl Win {
         } else {
             (SIDEBAR_W + GAP, top.saturating_sub(6).min(h.saturating_sub(height + GAP)).max(self.top()))
         };
-        // Already showing: moves and changes in place. Otherwise drawn parked, then brought in ("shown").
-        let seq = if self.overlay_mode == Overlay::Preview {
-            self.overlay_at = None;
-            self.overlay.set_bounds(rect(x, y, PREVIEW_W, height))?;
-            0
-        } else {
-            self.overlay_seq += 1;
-            self.overlay_at = Some((self.overlay_seq, x, y, PREVIEW_W, height));
-            self.overlay.set_bounds(parked(PREVIEW_W, height))?;
-            self.overlay_seq
-        };
+        let seq = self.place_overlay(self.overlay_mode == Overlay::Preview, x, y, PREVIEW_W, height)?;
         self.overlay_mode = Overlay::Preview;
         #[cfg(target_os = "windows")]
         round_corners(&self.overlay, &[(0, 0, PREVIEW_W, height)], self.host.window.scale_factor());
         self.overlay.evaluate_script(&format!("previewCard({id}, {x}, {y}, {seq}, {PREVIEW_W}, {height})"))
+    }
+
+    /// Puts the overlay at its place. What it already shows (`open`) moves and changes there; anything else is drawn
+    /// parked, then comes in when it's ready ("shown"), wherever its place is by then. Returns the number toolbar.js
+    /// says that with, or 0 for a change.
+    fn place_overlay(&mut self, open: bool, x: u32, y: u32, w: u32, h: u32) -> wry::Result<u32> {
+        if open && self.overlay_at.is_none() {
+            self.overlay.set_bounds(rect(x, y, w, h))?;
+            return Ok(0);
+        }
+        self.overlay_seq += !open as u32;
+        self.overlay_at = Some((self.overlay_seq, x, y, w, h));
+        self.overlay.set_bounds(parked(w, h))?;
+        Ok(if open { 0 } else { self.overlay_seq })
     }
 
     pub(crate) fn hide_overlay(&mut self) -> wry::Result<()> {
@@ -123,7 +127,7 @@ impl Win {
         self.overlay_mode = Overlay::Hidden;
         self.bubble = false;
         self.logins = false;
-        self.over_peek = false;
+        self.over_peek = None;
         self.overlay_at = None;
         self.overlay.set_bounds(parked(SIDEBAR_W, self.host.size().1.saturating_sub(self.top())))
     }
@@ -144,11 +148,12 @@ impl Win {
     /// Closes the menu (or suggestions). One opened over the peek sidebar goes back to the sidebar, which then
     /// closes too if the pointer has left it (toolbar.js's unmenu).
     pub(crate) fn close_menu(&mut self) -> wry::Result<()> {
-        if !(self.over_peek && self.overlay_mode == Overlay::Menu) {
+        if !(self.over_peek.is_some() && self.overlay_mode == Overlay::Menu) {
             return self.hide_overlay();
         }
         self.let_go()?;
-        self.over_peek = false;
+        self.over_peek = None;
+        self.overlay_at = None;
         self.overlay_mode = Overlay::Peek;
         self.overlay.set_bounds(self.flyout_rect(SIDEBAR_W))?; // back from peek_menu's width
         #[cfg(target_os = "windows")]
@@ -168,14 +173,17 @@ impl Win {
         spec["layout"] = json!([panel]);
         spec["peeking"] = true.into();
         self.bubble = false;
-        self.over_peek = true;
+        self.over_peek = Some(panel);
         self.overlay_mode = Overlay::Menu;
         spec["at"] = json!([0, self.top(), panel.0 + width, height]); // the peek sidebar's place
-        self.overlay.set_bounds(rect(0, self.top(), panel.0 + width, height))?;
-        // Windows can't see through the overlay: clipped to the sidebar and the menu, the page shows around them.
+        // Windows can't see through the overlay: clipped to the sidebar, and to the menu too once that's ready
+        // ("shown"), the page shows around them. Elsewhere the menu is see-through until then.
         #[cfg(target_os = "windows")]
-        clip(&self.overlay, &[(0, 0, SIDEBAR_W, height)], &[panel], self.host.window.scale_factor());
-        self.overlay.evaluate_script(&format!("showMenu({spec}, 0)"))?;
+        clip(&self.overlay, &[(0, 0, SIDEBAR_W, height)], &[], self.host.window.scale_factor());
+        self.overlay.set_bounds(rect(0, self.top(), panel.0 + width, height))?;
+        self.overlay_seq += 1;
+        self.overlay_at = Some((self.overlay_seq, 0, self.top(), panel.0 + width, height));
+        self.overlay.evaluate_script(&format!("showMenu({spec}, {})", self.overlay_seq))?;
         self.overlay.focus()
     }
 
@@ -184,7 +192,7 @@ impl Win {
         self.let_go()?;
         self.bubble = false;
         self.logins = false;
-        self.over_peek = false;
+        self.over_peek = None;
         let (w, h) = self.host.size();
         let menu_h = menu_height(&spec);
         let (mut x, mut width, mut height) = (x, width, menu_h);
@@ -206,20 +214,9 @@ impl Win {
         }
         let x = x.min(w.saturating_sub(width + 4));
         let y = y.min(h.saturating_sub(height + 4));
-        // Suggestions already showing, and menus marked "update", change in place; anything else is drawn parked,
-        // then comes in ("shown").
-        let seq = if (mode == Overlay::Suggest || spec["update"] == true) && self.overlay_mode == mode {
-            if mode != Overlay::Suggest {
-                self.overlay_at = None; // placed here, so a "shown" still on its way doesn't move it back
-            }
-            self.overlay.set_bounds(rect(x, y, width, height))?;
-            0
-        } else {
-            self.overlay_seq += 1;
-            self.overlay_at = Some((self.overlay_seq, x, y, width, height));
-            self.overlay.set_bounds(parked(width, height))?;
-            self.overlay_seq
-        };
+        // Suggestions already showing, and menus marked "update", change in place.
+        let open = (mode == Overlay::Suggest || spec["update"] == true) && self.overlay_mode == mode;
+        let seq = self.place_overlay(open, x, y, width, height)?;
         self.overlay_mode = mode;
         self.menu_at = (x, y, width);
         spec["at"] = json!([x, y, width, height]); // where the overlay will sit, so the glass lines its backdrop up with the window's
@@ -422,7 +419,7 @@ impl Win {
             item("all-marks", "All bookmarks"),
             sometimes(item("dl", "Downloads"), "when there are any"),
             json!({ "sep": true }),
-            json!({ "icon": "window", "label": "Bookmarks bar", "on": self.has_bar(), "cmd": "marks-bar" }),
+            sometimes(json!({ "icon": "window", "label": "Bookmarks bar", "on": self.bar_on(), "cmd": "marks-bar" }), if self.bar_empty { "when not empty" } else { "" }),
         ]);
         let (x, y) = at.unwrap_or((self.menu_at.0, self.menu_at.1));
         self.menu(Overlay::Menu, json!({ "items": items, "update": at.is_none() }), x, y, 270)

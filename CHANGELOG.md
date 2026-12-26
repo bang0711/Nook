@@ -2,6 +2,20 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.0.2
+
+### New
+- **Glass toolbar**: the title row (or your tabs, when they’re on top), the address row and the bookmarks bar sit on a pane of glass in the blurred colours of the page you’re on, matching the glass sidebar. Turn it off in Settings › Appearance › Glass toolbar. (Not on macOS.)
+
+### Changed
+- The bookmarks bar no longer takes up a row when you have no bookmarks. It appears with your first one.
+- The bookmark button is right beside the address bar again, also in a wide window.
+
+### Fixed
+- Menus, right-click menus, suggestions, tab previews and the slide-out sidebar open as frosted glass right away, instead of showing plain for a moment and then changing.
+- Going back to a tab you hadn’t used for a while no longer flashes blank on Windows: the page you’re leaving stays until the other one has drawn. The same goes for closing a tab and opening a new one.
+- Windows’ list of installed apps shows Nook’s real size after an update, not the size it had when first installed.
+
 ## 1.0.1
 
 ### New

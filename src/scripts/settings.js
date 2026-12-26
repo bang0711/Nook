@@ -48,7 +48,7 @@ $('engines').querySelector('form').addEventListener('submit', (e) => {
   send('set:' + pickingFor + '=' + picked.value);
   showEngines();
 });
-for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass']) {
+for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass']) {
   $(key).checked = STATE.settings[key];
   $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
 }
@@ -139,8 +139,8 @@ trackersNote();
 $('cookies-row').hidden = STATE.os === 'macos';
 $('bar-keys').textContent = STATE.os === 'macos' ? '⌘⇧B' : 'Ctrl+Shift+B';
 $('ts-keys').textContent = STATE.os === 'macos' ? '⌘⇧A' : 'Ctrl+Shift+A';
-// macOS's engine gives Nook no pictures of tabs (platform::snapshot), so its cards never have one, nor its sidebar glass.
-for (const id of ['tab_pictures', 'sidebar_glass']) $(id).closest('.row').hidden = STATE.os === 'macos';
+// macOS's engine gives Nook no pictures of tabs (platform::snapshot), so its cards never have one, nor its sidebar and toolbar glass.
+for (const id of ['tab_pictures', 'sidebar_glass', 'toolbar_glass']) $(id).closest('.row').hidden = STATE.os === 'macos';
 if (STATE.windows) $('cookies').querySelector('[value=all]').remove();
 // Content filtering: a switch per list (store::FILTERS), saved as the whole set.
 let filters = STATE.settings.filters || [];

@@ -53,7 +53,7 @@
         </div>
         <div class="row">
           <div><label for="bookmarks_bar">Bookmarks bar</label>
-            <p>A row under the address bar for the bookmarks you use most. <span id="bar-keys"></span> shows or hides it.</p></div>
+            <p>A row under the address bar for the bookmarks you use most. <span id="bar-keys"></span> shows or hides it. Without bookmarks, it stays hidden.</p></div>
           <select id="bookmarks_bar"><option value="always">Always</option><option value="newtab">Only on new tabs</option><option value="never">Never</option></select>
         </div>
         <label class="row">
@@ -83,6 +83,11 @@
           <div>Glass sidebar
             <p>The sidebar takes on the blurred colours of the page you’re on, and is see-through when it slides out over it. The blur is made on your computer and never saved.</p></div>
           <input type="checkbox" class="switch" role="switch" id="sidebar_glass">
+        </label>
+        <label class="row">
+          <div>Glass toolbar
+            <p>The same for the top of the window: the title or tabs, the address bar and the bookmarks bar take on the blurred colours at the top of the page.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="toolbar_glass">
         </label>
         <label class="row">
           <div>Show a picture of the page in tab hover cards

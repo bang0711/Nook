@@ -89,7 +89,28 @@ pub(crate) fn set_background(view: &WebView, background: bool) {
     let _ = (view, background);
 }
 
-/// Windows: puts `view` just under `top` among the window's webviews, leaving `top` where it is.
+/// Windows: calls `done` once `view`, just made visible, has something to show: two frames on, plus a moment for its
+/// pictures. Through DevTools' evaluate because it waits for a promise, which ExecuteScript doesn't.
+pub(crate) fn when_drawn(view: &WebView, done: impl FnOnce() + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+        use windows::core::w;
+        use wry::WebViewExtWindows;
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _| {
+            result.map(|_| done()) // an error: it moved on to another page before it drew
+        }));
+        let wait = w!(r#"{"awaitPromise":true,"expression":"new Promise((r) => { const go = () => requestAnimationFrame(location.href === 'about:blank' || !document.body ? go : () => requestAnimationFrame(() => setTimeout(r, 30))); go(); })"}"#);
+        // SAFETY: a COM call on a live webview, on the UI thread, where WebView2 also calls the handler back.
+        let _ = unsafe { view.webview().CallDevToolsProtocolMethod(w!("Runtime.evaluate"), wait, &handler) };
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (view, done);
+}
+
+/// Puts `view` just under `top` among the window's webviews, leaving `top` where it is. Windows only.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn stack_under(_view: &WebView, _top: &WebView) {}
 #[cfg(target_os = "windows")]
 pub(crate) fn stack_under(view: &WebView, top: &WebView) {
     use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos}};

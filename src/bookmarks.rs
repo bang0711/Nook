@@ -208,6 +208,12 @@ fn sort(list: &mut [Value], which: impl Fn(&Value) -> bool, by: impl Fn(&Value) 
     }
 }
 
+/// Nothing to put on the bookmarks bar: no bookmarks or folders, besides the empty folder other browsers' bars are
+/// imported to (BAR in toolbar.js).
+pub fn bar_empty(list: &[Value]) -> bool {
+    list.iter().all(|b| is_folder(b) && path(b) == "Bookmarks bar")
+}
+
 /// The bookmarks bar's row, under the address row; must match BAR_H in toolbar.css.
 const BAR_H: u32 = 34;
 const PANEL_W: u32 = 320; // the bookmarks panel and a folder's list
@@ -215,8 +221,13 @@ const EDIT_FIELD: u32 = 64; // the edit card: each field, and its buttons (.bm i
 const EDIT_BUTTONS: u32 = 48;
 
 impl Win {
-    /// Settings › Appearance › Bookmarks bar, for the tab on screen.
+    /// Whether the bookmarks bar is showing: it's on, and there's something on it.
     pub(crate) fn has_bar(&self) -> bool {
+        !self.bar_empty && self.bar_on()
+    }
+
+    /// Settings › Appearance › Bookmarks bar, for the tab on screen.
+    pub(crate) fn bar_on(&self) -> bool {
         match self.bar_when.as_str() {
             "newtab" => self.tabs.get(self.active).is_some_and(|t| internal(&t.url()) == Some("newtab")),
             when => when == "always",
@@ -230,6 +241,7 @@ impl Win {
 
     pub(crate) fn set_bar(&mut self, s: &Shared) -> wry::Result<()> {
         self.bar_when = s.settings.bookmarks_bar.clone();
+        self.bar_empty = bar_empty(&s.bookmarks);
         self.hide_overlay()?;
         self.layout()?;
         self.render(s)
@@ -301,7 +313,7 @@ impl Win {
             items.push(item("back", "Undo last change", "bookmark-undo".into()));
         }
         let m = if cfg!(target_os = "macos") { "⌘⇧" } else { "Ctrl+Shift+" };
-        let mut bar = item("window", if self.has_bar() { "Hide bookmarks bar" } else { "Show bookmarks bar" }, "marks-bar".into());
+        let mut bar = item("window", if self.bar_on() { "Hide bookmarks bar" } else { "Show bookmarks bar" }, "marks-bar".into());
         bar["kbd"] = format!("{m}B").into();
         items.extend([sep, item("bookmarks", "Manage bookmarks", "bookmarks".into()), bar]);
         self.menu(Overlay::Menu, json!({ "items": items }), x, y, 270)?;
@@ -347,7 +359,7 @@ impl App {
             }
             // Ctrl+Shift+B, and the menu: for every window, like Chrome's.
             "marks-bar" => {
-                self.s.settings.bookmarks_bar = if self.wins[w].has_bar() { "never" } else { "always" }.into();
+                self.s.settings.bookmarks_bar = if self.wins[w].bar_on() { "never" } else { "always" }.into();
                 self.s.save_settings();
                 self.wins.iter_mut().try_for_each(|win| win.set_bar(&self.s))?;
             }
@@ -403,6 +415,15 @@ mod tests {
         let mut fresh = Vec::new();
         assert_eq!(add(&mut fresh, imported, "Imported from Brave"), 2);
         assert_eq!(fresh[0]["folder"], "Bookmarks bar"); // nothing to keep apart from
+    }
+
+    #[test]
+    fn the_bar_hides_only_with_nothing_on_it() {
+        let bar = json!({ "folder": "Bookmarks bar" });
+        assert!(bar_empty(&[]) && bar_empty(&[bar.clone()]));
+        for other in [mark("x", ""), mark("x", "Bookmarks bar"), json!({ "folder": "Work" }), json!({ "folder": "Bookmarks bar/Work" })] {
+            assert!(!bar_empty(&[bar.clone(), other]));
+        }
     }
 
     #[test]

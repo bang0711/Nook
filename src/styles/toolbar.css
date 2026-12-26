@@ -83,8 +83,6 @@ body.bar #marks { display: flex; }
 .mark > :is(svg, img) { width: 15px; height: 15px; }
 .mark > svg { color: var(--muted); }
 .mark span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.mark.link { color: var(--ring); }
-#marks .hint { padding: 0 4px 0 8px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
 #marks-more { width: 28px; height: 28px; margin-left: auto; }
 .mark.into { background: var(--pick); box-shadow: inset 0 0 0 2px var(--ring); }
 .mark.before { box-shadow: inset 2px 0 var(--ring); }
@@ -101,7 +99,9 @@ body.bar #marks { display: flex; }
 #url::placeholder { color: var(--muted); }
 /* The sidebar button, while the sidebar is at full width. */
 #toolbar #collapse.on { background: var(--pick); color: var(--ring); }
-/* The bookmark button. Greyed out on Nook's own pages, not hidden, so the field doesn't move. */
+/* The bookmark button, right beside the address field like Brave's (the other buttons keep to the window's edge).
+   Greyed out on Nook's own pages, not hidden, so the field doesn't move. */
+#toolbar #star { margin-left: auto; }
 #star:disabled { opacity: .35; pointer-events: none; }
 #toolbar #star.on { color: var(--ring); }
 #star.on svg { fill: currentColor; }
@@ -132,10 +132,15 @@ body.rail #progress { left: var(--rail); }
 #tabs { isolation: isolate; height: 100%; padding: 0 var(--gap); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 /* Settings › Appearance › Glass sidebar: a pane behind the tabs, lit by the page beside it (glow()): its blurred
    colours, mirrored, as if they went on under the glass. Set in from the page's edge, so its corners match. */
-#pane { display: none; position: absolute; z-index: -1; inset: 0 4px var(--gap); border-radius: 12px; overflow: hidden; background: var(--glass); }
-#pane::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi); }
+.pane { display: none; position: absolute; z-index: -1; inset: 0 4px var(--gap); border-radius: 12px; overflow: hidden; background: var(--glass); }
+.pane::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi); }
 .glow { position: absolute; inset: 0; background: var(--grain), linear-gradient(rgb(var(--tint) / var(--clear)), rgb(var(--tint) / var(--clear))), var(--shot) 0 0 / 100% 100%; }
-body.glass:not(.flyout) #pane { display: block; }
+body.glass:not(.flyout) #pane, body.bar-glass:not(.flyout) #bar-pane { display: block; }
+/* Settings › Appearance › Glass toolbar: the same behind the title row, address row and bookmarks bar, lit by the
+   page's top. Out to the window's edges, where the window buttons are. */
+#bar-pane { inset: 0 0 auto; height: calc(var(--top) - 4px); border-radius: 0 0 12px 12px; }
+body.top.bar-glass #field { height: 28px; } /* that row is lower: some glass under it */
+body.bar-glass :is(#titlebar, #toolbar, #marks) { --muted: var(--muted-glass); }
 body.glass:not(.top) #tabs { --muted: var(--muted-glass); padding-block: 4px; }
 .tab { display: flex; align-items: center; flex: none; height: 36px; border-radius: 8px; }
 /* Opening grows the row in from the left; closing slides a copy of it out while the rows below close up.
@@ -295,6 +300,8 @@ body.top .divider { width: 1px; height: 16px; margin: 6px 4px; }
 /* Stays in reach when the row scrolls; its backdrop is the window's own (fixed: lined up with it). */
 body.top #new { position: sticky; right: 0; z-index: 1; width: 28px; height: 28px; padding: 0; justify-content: center; background: var(--bg) fixed; }
 body.top #new:hover { background: linear-gradient(var(--hover), var(--hover)), var(--bg) fixed; }
+body.top.bar-glass #new { background: none; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); } /* tabs scroll under it */
+body.top.bar-glass #new:hover { background: var(--hover); }
 body.top #new :is(.label, kbd) { display: none; }
 body.top .tab:is(.enter, .fold-in) { animation-name: tab-in-x; }
 body.top .tab:is(.leave, .fold-out) { animation-name: tab-out-x; }
@@ -334,20 +341,21 @@ body.menu :is(#menu, #sub.open) { display: flex; flex-direction: column; box-siz
   border: 1px solid var(--glass-edge); border-radius: 10px; /* MENU_RADIUS in menus.rs */
   /* Glass: the window's own backdrop as if seen through the panel (fixed: lined up with the window, wherever the
      panel sits), under a milky tint and grain. The page itself can't show through (it's another webview), so
-     .frost below puts a blurred picture of it there a moment later. */
+     .frost below puts a blurred picture of it there, before the panel comes on screen (onGlass()). */
   background: var(--grain), linear-gradient(var(--glass), var(--glass)), var(--bg);
   background-size: auto, auto, var(--w, 100vw) var(--h, 100vh);
   background-position: 0 0, 0 0, calc(-1px * var(--ox, 0)) calc(-1px * var(--oy, 0));
   background-attachment: scroll, scroll, fixed;
   box-shadow: inset 0 1px 0 var(--glass-hi); }
-/* Frosted glass over the page (layFrost()): its blurred picture, under a tint that fades in
-   from solid to --veil, which is as clear as keeps the text readable on what's behind. */
+/* Frosted glass over the page (layFrost()): its blurred picture, under a tint of --veil, which is as clear as
+   keeps the text readable on what's behind. If the picture comes once the panel is on screen, it fades from solid. */
 @property --veil { syntax: '<number>'; inherits: false; initial-value: 1; }
 body.menu :is(#menu, #sub).frost, body.previewing #preview.frost, body.flyout #sidebar.frost, body.flyout.menu.peeking #sidebar.frost { --muted: var(--muted-glass);
   background: var(--grain), linear-gradient(rgb(var(--tint) / var(--veil)), rgb(var(--tint) / var(--veil))), var(--shot) no-repeat, var(--bg);
   background-size: auto, auto, var(--sw) var(--sh), var(--w, 100vw) var(--h, 100vh);
   background-position: 0 0, 0 0, var(--sx) var(--sy), calc(-1px * var(--ox, 0)) calc(-1px * var(--oy, 0));
   background-attachment: scroll, scroll, scroll, fixed; transition: --veil .2s ease-out; }
+body.pending :is(#menu, #sub, #preview, #sidebar) { transition: none !important; }
 /* The peek sidebar's card floats over the tabs, in this same webview: CSS can blur those itself. */
 body.flyout:not(.previewing) #preview { --muted: var(--muted-glass); background: rgb(var(--tint) / .62);
   -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
@@ -495,12 +503,12 @@ input.switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px
 
 /* Closing animation: controls fade and sink slightly while the page dissolves into
    the background (Nook veils it). Only the background is left when the window goes. */
-#titlebar, #toolbar, #marks { transition: opacity .15s ease, transform .15s ease; }
-body.out :is(#titlebar, #toolbar, #marks, #sidebar) { opacity: 0; transform: scale(.98); }
+#titlebar, #toolbar, #marks, #bar-pane { transition: opacity .15s ease, transform .15s ease; }
+body.out :is(#titlebar, #toolbar, #marks, #bar-pane, #sidebar) { opacity: 0; transform: scale(.98); }
 body.out :is(#card, #progress) { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(#titlebar, #toolbar, #marks, #sidebar, #card, #progress) { transition: none; }
+  :is(#titlebar, #toolbar, #marks, #bar-pane, #sidebar, #card, #progress) { transition: none; }
   body.flyout.in :is(.label, kbd), body.menu :is(#menu, #sub), body.windows.menu :is(#menu, #sub) > *, body.menu .qr svg, .bm-list { animation: none; }
   #progress::before { animation: none; left: 0; width: 100%; opacity: .5; }
   #preview, #preview.on { transition: none; transform: none; }

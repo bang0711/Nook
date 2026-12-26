@@ -172,20 +172,20 @@ pub fn relaunch() -> bool {
     std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(RELAUNCHED).spawn()).is_ok()
 }
 
-/// At startup: removes the program an update replaced, and tells Windows which version is installed now.
+/// At startup: removes the program an update replaced, and tells Windows which version is installed now, and its size.
 pub fn cleanup() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(sibling(&exe, "old"));
         #[cfg(target_os = "windows")]
-        set_installed_version(windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nook"), &exe, env!("CARGO_PKG_VERSION"));
+        set_installed(windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nook"), &exe, env!("CARGO_PKG_VERSION"));
     }
 }
 
-/// Windows' list of installed apps shows the version the installer wrote, which updates don't go through. Only for
+/// Windows' list of installed apps shows the version and size the installer wrote, which updates don't go through. Only for
 /// the installed Nook: `key` (the installer's, in HKEY_CURRENT_USER) has to name the folder `exe` runs from.
 #[cfg(target_os = "windows")]
-fn set_installed_version(key: windows::core::PCWSTR, exe: &Path, version: &str) {
-    use windows::{Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW}, core::{PCWSTR, w}};
+fn set_installed(key: windows::core::PCWSTR, exe: &Path, version: &str) {
+    use windows::{Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW}, core::{PCWSTR, w}};
     let read = |name: PCWSTR| {
         let mut text = [0u16; 1024];
         let mut size = size_of_val(&text) as u32;
@@ -194,13 +194,20 @@ fn set_installed_version(key: windows::core::PCWSTR, exe: &Path, version: &str) 
         found.is_ok().then(|| String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]))
     };
     let Some(folder) = read(w!("InstallLocation")) else { return };
-    let here = exe.parent().unwrap_or(exe).to_string_lossy();
-    if !folder.trim_matches('"').trim_end_matches('\\').eq_ignore_ascii_case(&here) || read(w!("DisplayVersion")).as_deref() == Some(version) {
+    let here = exe.parent().unwrap_or(exe);
+    if !folder.trim_matches('"').trim_end_matches('\\').eq_ignore_ascii_case(&here.to_string_lossy()) {
         return;
     }
     let text: Vec<u16> = version.encode_utf16().chain([0]).collect();
     // SAFETY: `text` is a 0-terminated string of the given size in bytes. A failure only leaves the old version there.
     let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, w!("DisplayVersion"), REG_SZ.0, Some(text.as_ptr().cast()), size_of_val(&text[..]) as u32) };
+    // Everything in Nook's folder (the program and its uninstaller), in KB.
+    let bytes: u64 = std::fs::read_dir(here).into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
+    if bytes > 0 {
+        let kb = bytes.div_ceil(1024) as u32;
+        // SAFETY: a DWORD, of its own size. A failure only leaves the old size there.
+        let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, w!("EstimatedSize"), REG_DWORD.0, Some((&raw const kb).cast()), size_of_val(&kb) as u32) };
+    }
 }
 
 #[cfg(test)]
@@ -222,11 +229,11 @@ mod tests {
     /// In a key of its own, never the real one.
     #[cfg(target_os = "windows")]
     #[test]
-    fn windows_shows_the_installed_version() {
+    fn windows_shows_the_installed_version_and_size() {
         use std::process::Command;
         let reg = |args: &[&str]| String::from_utf8_lossy(&Command::new("reg").args(args).output().unwrap().stdout).into_owned();
         let key = r"HKCU\Software\NookUpdateTest";
-        let set = |exe: &str| set_installed_version(windows::core::w!(r"Software\NookUpdateTest"), Path::new(exe), "9.8.7");
+        let set = |exe: &str| set_installed(windows::core::w!(r"Software\NookUpdateTest"), Path::new(exe), "9.8.7");
         let version = || reg(&["query", key, "/v", "DisplayVersion"]);
         reg(&["delete", key, "/f"]);
         set(r"C:\Apps\Nook\nook.exe");
@@ -237,9 +244,19 @@ mod tests {
         let other = version();
         set(r"c:\apps\nook\nook.exe");
         let own = version();
+        let folder = std::env::temp_dir().join("NookUpdateTest");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("nook.exe"), [0; 3000]).unwrap();
+        std::fs::write(folder.join("uninstall.exe"), [0; 2000]).unwrap();
+        reg(&["add", key, "/v", "InstallLocation", "/d", &folder.to_string_lossy(), "/f"]);
+        reg(&["add", key, "/v", "EstimatedSize", "/t", "REG_DWORD", "/d", "1068", "/f"]);
+        set(&folder.join("nook.exe").to_string_lossy());
+        let size = reg(&["query", key, "/v", "EstimatedSize"]);
+        std::fs::remove_dir_all(&folder).unwrap();
         reg(&["delete", key, "/f"]);
         assert!(other.contains("0.1.0"), "another copy leaves it alone: {other}");
         assert!(own.contains("9.8.7"), "{own}");
+        assert!(size.contains("REG_DWORD") && size.trim_end().ends_with("0x5"), "5000 bytes are 5 KB: {size}");
     }
 
     #[test]
