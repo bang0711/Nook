@@ -1,0 +1,172 @@
+//! Nook's own pages (nook://newtab, settings, history, downloads, source): their addresses and how they're served.
+
+use crate::*;
+
+/// Nook's own pages (newtab.html, settings.html, history.html), served by Nook itself. Custom schemes are
+/// `nook://` on Linux and macOS; WebView2 serves them as `http://nook.<name>/` instead.
+pub(crate) fn page(name: &str) -> String {
+    if cfg!(target_os = "windows") { format!("http://nook.{name}/") } else { format!("nook://{name}/") }
+}
+
+/// Which of Nook's pages a URL is, if any.
+pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads"];
+
+pub(crate) fn internal(url: &str) -> Option<&'static str> {
+    let rest = url.strip_prefix(if cfg!(target_os = "windows") { "http://nook." } else { "nook://" })?;
+    let name = rest.split(['/', '?', '#']).next()?;
+    INTERNAL_PAGES.iter().copied().find(|p| *p == name)
+}
+
+pub(crate) const TOP_SITES: usize = 8;
+
+/// The address bar shows `nook://settings` for Nook's own pages on every system, and nothing for the start page.
+pub(crate) fn display_url(url: &str) -> String {
+    match internal(url) {
+        Some("newtab") => String::new(),
+        Some(name) => format!("nook://{name}"),
+        None => url.to_string(),
+    }
+}
+
+pub(crate) fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// Icons go into an <img> in the sidebar: only web and inline images, and not huge inline ones.
+pub(crate) fn valid_icon(url: &str) -> bool {
+    url.len() <= 100_000 && ["https://", "http://", "data:image/"].iter().any(|p| url.starts_with(p))
+}
+
+/// The last "View page source": the page's address and HTML, served as nook://source. shortcut: one at a time,
+/// so an older source tab shows the newest source after a reload; key it by tab if that ever matters.
+pub(crate) static SOURCE: std::sync::Mutex<(String, String)> = std::sync::Mutex::new((String::new(), String::new()));
+
+pub(crate) const SOURCE_LIMIT: usize = 10 << 20; // 10 MB of HTML
+
+/// Each search engine's own logo (assets/engines, from the engine's site), as a data: URL for settings and suggestions.
+pub(crate) fn engine_logo(id: &str) -> Option<String> {
+    let (kind, bytes): (&str, &[u8]) = match id {
+        "duckduckgo" => ("png", include_bytes!("../assets/engines/duckduckgo.png")),
+        "google" => ("png", include_bytes!("../assets/engines/google.png")),
+        "brave" => ("svg+xml", include_bytes!("../assets/engines/brave.svg")),
+        "bing" => ("svg+xml", include_bytes!("../assets/engines/bing.svg")),
+        "startpage" => ("png", include_bytes!("../assets/engines/startpage.png")),
+        "qwant" => ("png", include_bytes!("../assets/engines/qwant.png")),
+        "ecosia" => ("png", include_bytes!("../assets/engines/ecosia.png")),
+        _ => return None,
+    };
+    Some(format!("data:image/{kind};base64,{}", store::base64(bytes)))
+}
+
+/// Each secure DNS provider's logo (assets/dns, from the provider's site; Google's is its search one).
+fn dns_logo(id: &str) -> Option<String> {
+    let bytes: &[u8] = match id {
+        "google" => include_bytes!("../assets/engines/google.png"),
+        "cleanbrowsing" => include_bytes!("../assets/dns/cleanbrowsing.png"),
+        "opendns" => include_bytes!("../assets/dns/opendns.png"),
+        "cloudflare" => include_bytes!("../assets/dns/cloudflare.png"),
+        "nextdns" => include_bytes!("../assets/dns/nextdns.png"),
+        "quad9" => include_bytes!("../assets/dns/quad9.png"),
+        _ => return None,
+    };
+    Some(format!("data:image/png;base64,{}", store::base64(bytes)))
+}
+
+/// Nook's own pages, with their data filled in. Data goes inside a <script>, so `<` is escaped.
+pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let data = |v: Value| v.to_string().replace('<', "\\u003c");
+    let list = |name: &str| store::file(name).map(|p| store::read_list(&p)).unwrap_or_default();
+    // On Windows wry serves http://nook.<page>/ but hands this handler nook://<page>/: accept both.
+    let html = match internal(uri).or_else(|| internal(&uri.replacen("nook://", "http://nook.", 1))) {
+        Some("settings") => {
+            let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
+            let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
+            let webrtc: Vec<_> = store::WEBRTC.iter().map(|e| json!({ "id": e.0, "name": e.1 })).collect();
+            // What the engine started with (it reads these switches only then), to say when a restart is due.
+            let start = STARTUP.get().cloned().unwrap_or_default();
+            let dns: Vec<_> = store::DNS.iter().map(|d| json!({ "id": d.0, "name": d.1, "policy": d.3, "logo": dns_logo(d.0) })).collect();
+            let state = json!({
+                "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom },
+                "windows": cfg!(target_os = "windows"), "folder": store::config_dir(), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
+            });
+            asset!("pages/settings.html").replacen("/*STATE*/{}", &data(state), 1)
+        }
+        Some("source") => {
+            let (url, text) = SOURCE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            asset!("pages/source.html").replacen("/*SOURCE*/{}", &data(json!({ "url": url, "text": text })), 1)
+        }
+        Some("downloads") => asset!("pages/downloads.html").replacen("/*DOWNLOADS*/[]", &data(Value::Array(list("downloads.json"))), 1),
+        Some("history") => {
+            // History keeps no icons; the start page's sites list has one per site.
+            let icons: serde_json::Map<String, Value> = list("sites.json")
+                .into_iter()
+                .filter_map(|s| Some((s["url"].as_str()?.to_string(), s["icon"].as_str().filter(|i| valid_icon(i))?.into())))
+                .collect();
+            asset!("pages/history.html").replacen("/*HISTORY*/[]", &data(Value::Array(list("history.json"))), 1).replacen("/*ICONS*/{}", &data(Value::Object(icons)), 1)
+        }
+        _ => {
+            let sites = list("sites.json");
+            let top = sites[..sites.len().min(TOP_SITES)].to_vec();
+            asset!("pages/newtab.html").replacen("/*SITES*/[]", &data(Value::Array(top)), 1)
+        }
+    };
+    let html = html.replacen("/*BASE*/", asset!("pages/base.css"), 1);
+    wry::http::Response::builder()
+        .header("Content-Type", "text/html; charset=utf-8")
+        .body(std::borrow::Cow::Owned(html.into_bytes()))
+        .expect("static headers are valid")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_search_engine_has_its_logo() {
+        for (id, ..) in store::ENGINES {
+            assert!(engine_logo(id).is_some_and(|url| url.len() > 400), "{id}");
+        }
+        for (id, ..) in store::DNS {
+            assert!(dns_logo(id).is_some_and(|url| url.len() > 400), "DNS {id}");
+        }
+    }
+
+    #[test]
+    fn favicon_urls() {
+        assert!(valid_icon("https://github.com/favicon.ico"));
+        assert!(valid_icon("data:image/svg+xml,<svg/>"));
+        assert!(!valid_icon("javascript:alert(1)"));
+        assert!(!valid_icon("file:///etc/passwd"));
+        assert!(!valid_icon(&format!("data:image/png;base64,{}", "A".repeat(100_000))));
+    }
+
+    #[test]
+    fn nook_pages() {
+        assert_eq!(internal(&page("settings")), Some("settings"));
+        assert_eq!(internal(&format!("{}#x", page("history"))), Some("history"));
+        assert_eq!(internal(&page("evil")), None, "only Nook's own pages");
+        assert_eq!(internal("https://example.com/"), None);
+        assert_eq!(display_url(&page("newtab")), "");
+        assert_eq!(display_url(&page("settings")), "nook://settings");
+        assert_eq!(display_url("https://a.com/"), "https://a.com/");
+    }
+
+    #[test]
+    fn page_source_is_text_not_markup() {
+        *SOURCE.lock().unwrap() = ("https://a.com/".into(), "<script>alert(1)</script>\n</script>".into());
+        let body = nook_page(&page("source")).into_body();
+        let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains("https://a.com/"));
+        assert!(!html.contains("<script>alert"), "the page's HTML can't close our script tag");
+    }
+
+    #[test]
+    fn every_page_is_served_from_both_address_forms() {
+        // Windows: the engine shows http://nook.<page>/, wry hands the handler nook://<page>/.
+        for (uri, marker) in [("nook://settings/", "<title>Settings"), ("nook://history/", "<title>History"), ("nook://downloads/", "<title>Downloads"), (page("downloads").as_str(), "<title>Downloads")] {
+            let body = nook_page(uri).into_body();
+            let html = std::str::from_utf8(&body).unwrap().to_string();
+            assert!(html.contains(marker) && html.contains(".side a") && !html.contains("/*BASE*/"), "{uri}");
+        }
+    }
+}

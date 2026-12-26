@@ -1,0 +1,67 @@
+[package]
+name = "nook"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde_json = "1.0.157"
+# The right-click menu's "Create QR code": only the encoder and its SVG output, no image crates.
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
+wry = { version = "0.58.2", default-features = false, features = ["os-webview", "devtools"] }
+
+[build-dependencies]
+# Windows only (see build.rs): the app icon inside nook.exe.
+embed-resource = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+# Already pulled in by wry; used directly for ad blocking rules and permission prompts.
+webkit2gtk = { version = "3", features = ["v2_38"] }
+# Already pulled in by webkit2gtk; "png" turns tab pictures into PNGs for the sidebar's previews.
+cairo-rs = { version = "0.22", features = ["png"] }
+[target.'cfg(target_os = "macos")'.dependencies]
+# Already pulled in by tao and wry; used directly for the menu bar and ad blocking.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebView", "WKWebViewConfiguration"] }
+block2 = "0.6"
+[target.'cfg(target_os = "windows")'.dependencies]
+# Already pulled in by wry; used directly for ad blocking.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com_StructuredStorage"] } # rounded menus, foreground check, tab pictures
+
+# Debug builds keep only file:line for panics, not full debugger info: target/ held ~45-80 MB per build of nook.
+[profile.dev]
+debug = "line-tables-only"
+
+# Small builds to ship: `cargo build --profile dist` (about 0.7 MB on Linux, 0.55 MB on Windows).
+# Slower to compile (~50s), so day-to-day `cargo run --release` stays on the fast release profile.
+[profile.dist]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Installers, built by `cargo packager --profile dist --target <triple> --formats <...>` (see .github/workflows/build.yml).
+[package.metadata.packager]
+product-name = "Nook"
+identifier = "app.nook.browser"
+description = "A small, quiet web browser"
+category = "Utility"
+icons = ["assets/icon.png", "assets/icon.ico"]
+binaries = [{ path = "nook", main = true }]
+out-dir = "target/packages"
+
+[package.metadata.packager.deb]
+# Lists Nook as a web browser (and HTML viewer) in the system's default-apps settings.
+desktop-template = "assets/nook.desktop"
+depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0"]
+
+[package.metadata.packager.macos]
+# Lists Nook in System Settings > Default web browser.
+info-plist-path = "assets/Info.plist"
+minimum-system-version = "11.0"

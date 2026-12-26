@@ -1,0 +1,144 @@
+// Release builds on Windows: no console window next to the browser. Debug builds keep it for error output.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+/// A page or script from src/ui, src/pages or src/js, as build.rs stripped it (no comments or indentation).
+macro_rules! asset {
+    ($path:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/", $path))
+    };
+}
+
+mod adblock;
+mod app;
+mod downloads;
+mod menus;
+mod pages;
+mod platform;
+mod scripts;
+mod store;
+mod update;
+mod window;
+
+// Every module starts with `use crate::*;`, so these make their items visible to each other.
+use app::*;
+use downloads::*;
+use menus::*;
+use pages::*;
+use platform::*;
+use scripts::*;
+use window::*;
+
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use store::Settings;
+use tao::{
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
+    window::{Icon, Window, WindowBuilder, WindowId},
+};
+use wry::{
+    NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
+    dpi::{LogicalPosition, LogicalSize},
+};
+
+fn main() -> wry::Result<()> {
+    // On WSLg, WebKitGTK's DMA-BUF renderer kills the Wayland connection ("Error 71 (Protocol error)").
+    // Turn it off rather than switching to X11: WSLg's X11 mode misplaces windows without an OS title bar
+    // (maximize doesn't move them, clicks land offset). Set the variable yourself to override.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WSL_DISTRO_NAME").is_some() && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: runs first in main, before GTK or any other thread starts.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
+    // After an update: let the old Nook (and its web engine) finish closing before taking over its profile.
+    // shortcut: a fixed wait, not waiting on its process; enough for WebView2's shutdown in practice.
+    if std::env::args().nth(1).as_deref() == Some(update::RELAUNCHED) {
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    update::cleanup();
+
+    // One Nook at a time per profile: a second launch (say, a link clicked in another app) hands its links over.
+    #[cfg(unix)]
+    let socket = store::file("nook.sock");
+    #[cfg(unix)]
+    if socket.as_deref().is_some_and(|path| single::hand_off(path, std::env::args().skip(1))) {
+        return Ok(());
+    }
+
+    let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    mac_menu();
+    let proxy = event_loop.create_proxy();
+    let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
+    adblock::set_enabled(settings.block_ads);
+    let _ = STARTUP.set(settings.clone());
+    // Cookies, cache and site data live next to settings.json (on Windows that's %APPDATA%, which
+    // is writable even when Nook is installed in Program Files).
+    let context = WebContext::new(store::config_dir().map(|dir| dir.join("web")));
+    let s = Shared {
+        proxy: proxy.clone(),
+        settings,
+        downloads: Download::load(),
+        closed: Vec::new(),
+        next_tab: 0,
+        reduce_motion: false,
+        last_new_window: None,
+        context,
+    };
+    Download::save(&s.downloads); // marks downloads cut off by the last quit as failed in the file too
+    // Before any tab loads, so the first pages get the lists too (WebKit loads its cached copy in a few ms).
+    if let Some(dir) = store::config_dir() {
+        let ready = proxy.clone();
+        adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
+    }
+    let mut app = App { wins: Vec::new(), s, saved: String::new() };
+    let restored = restore(&mut app.s);
+    if restored.is_empty() {
+        app.new_window(&event_loop, false, Saved::default())?;
+    }
+    for saved in restored {
+        app.new_window(&event_loop, false, saved)?;
+    }
+    app.open_links(std::env::args().skip(1))?;
+    #[cfg(unix)]
+    if let Some(path) = socket {
+        single::listen(path, proxy.clone());
+    }
+    let tick = proxy.clone();
+    std::thread::spawn(move || {
+        // Sleep first: at startup the toolbar isn't loaded yet to run fetchLists (its "ready" asks instead).
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+            if tick.send_event(Msg::Tick).is_err() {
+                break;
+            }
+        }
+    });
+
+    event_loop.run(move |event, target, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        let result = match event {
+            Event::WindowEvent { window_id, event: WindowEvent::Resized(_), .. } => {
+                app.win_index(window_id).map_or(Ok(()), |w| app.wins[w].resized())
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
+                if let Some(w) = app.win_index(window_id) {
+                    app.close_window(w);
+                }
+                Ok(())
+            }
+            // macOS hands links to the running app as an event rather than as arguments.
+            Event::Opened { urls } => app.open_links(urls.into_iter().map(|u| u.to_string())),
+            Event::UserEvent(msg) => app.handle(msg, target),
+            _ => return,
+        };
+        if let Err(e) = result {
+            eprintln!("nook: {e}");
+        }
+        app.save_session();
+        if app.wins.is_empty() {
+            *control_flow = ControlFlow::Exit;
+        }
+    });
+}

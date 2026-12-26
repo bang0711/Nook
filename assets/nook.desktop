@@ -1,0 +1,11 @@
+[Desktop Entry]
+Categories=Network;WebBrowser;
+Comment={{comment}}
+Exec={{exec}} %U
+Icon={{icon}}
+Name={{name}}
+GenericName=Web Browser
+Terminal=false
+Type=Application
+StartupWMClass=nook
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
