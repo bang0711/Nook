@@ -16,6 +16,8 @@ mod pages;
 mod passwords;
 mod platform;
 mod scripts;
+mod secure;
+mod shields;
 mod sqlite;
 mod store;
 mod suggest;
@@ -38,7 +40,7 @@ use store::Settings;
 use tao::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
-    window::{Icon, Window, WindowBuilder, WindowId},
+    window::{Icon, Theme, Window, WindowBuilder, WindowId},
 };
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
@@ -77,7 +79,14 @@ fn main() -> wry::Result<()> {
     // A new profile gets the welcome page (import, search engine) instead of the start page, once.
     let first_run = store::file("settings.json").is_some_and(|p| !p.exists());
     let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
-    adblock::set_enabled(settings.block_ads);
+    adblock::configure(&settings);
+    // Linux: JavaScriptCore reads its options from the environment, and the engine's page processes inherit it.
+    #[cfg(target_os = "linux")]
+    if !settings.js_optimize {
+        // SAFETY: no other thread has started yet to read the environment at the same time.
+        unsafe { std::env::set_var("JSC_useJIT", "false") };
+    }
+    downloads::configure(&settings);
     let _ = STARTUP.set(settings.clone());
     // Cookies, cache and site data live next to settings.json (on Windows that's %APPDATA%, which
     // is writable even when Nook is installed in Program Files).
@@ -101,7 +110,7 @@ fn main() -> wry::Result<()> {
         adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
     }
     passwords::load(proxy.clone());
-    let mut app = App { wins: Vec::new(), s, saved: String::new(), pw_sent: None, pw_user: None, pw_offer: None };
+    let mut app = App { wins: Vec::new(), s, saved: String::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new() };
     let restored = restore(&mut app.s);
     let welcome = first_run && restored.is_empty();
     if restored.is_empty() {
@@ -153,6 +162,7 @@ fn main() -> wry::Result<()> {
             eprintln!("nook: {e}");
         }
         app.save_session();
+        app.forget_closed();
         if app.wins.is_empty() {
             *control_flow = ControlFlow::Exit;
         }

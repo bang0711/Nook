@@ -5,14 +5,9 @@ use crate::*;
 pub(crate) const SIDEBAR_W: u32 = 240; // must match --sidebar in toolbar.html
 pub(crate) const RAIL_W: u32 = 52; // collapsed sidebar; must match --rail in toolbar.html
 pub(crate) const GAP: u32 = 8; // must match --gap in toolbar.html
-pub(crate) const TOP_H: u32 = 76; // title row + address row; must match --top in toolbar.html
+pub(crate) const TOP_H: u32 = 72; // title row + address row; must match --top in toolbar.html
 pub(crate) const ZOOM_STEPS: &[f64] = &[0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
-/// Background tabs unused this long are put to sleep: their page is closed to free its memory, and
-/// reloaded when you switch back (like Edge's sleeping tabs). Scroll position and unsaved form text are lost.
-pub(crate) const SLEEP_AFTER: Duration = Duration::from_secs(15 * 60);
-/// Background tabs are frozen (kept, but stopped) this long after you leave them. The check runs once a minute.
-pub(crate) const SUSPEND_AFTER: Duration = Duration::from_secs(60);
 /// Settings as Nook started with them: the engine reads its switches (WebRTC policy, secure DNS) only then.
 pub(crate) static STARTUP: std::sync::OnceLock<Settings> = std::sync::OnceLock::new();
 
@@ -38,7 +33,12 @@ pub(crate) struct Tab {
     pub(crate) group: Option<u32>,
     pub(crate) loading: bool,
     pub(crate) zoom: f64,
+    pub(crate) blocked: Blocked,
 }
+
+/// Requests Shields blocked on a tab's page (Windows only: the other engines don't say), and whether Nook was told
+/// of new ones it hasn't shown yet (one Msg::Blocked per burst, not one per request).
+pub(crate) type Blocked = std::sync::Arc<(std::sync::atomic::AtomicU32, std::sync::atomic::AtomicBool)>;
 
 /// Colours a tab group can have; toolbar.html's .g-<name> classes hold the shades.
 pub(crate) const GROUP_COLORS: [&str; 8] = ["purple", "blue", "cyan", "green", "yellow", "orange", "red", "pink"];
@@ -110,7 +110,7 @@ pub(crate) fn move_group(tabs: &mut Vec<Tab>, id: u32, to: usize) {
 
 impl Tab {
     pub(crate) fn new(id: u32, url: &str) -> Tab {
-        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, pinned: false, group: None, loading: false, zoom: 1.0 }
+        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, pinned: false, group: None, loading: false, zoom: 1.0, blocked: Blocked::default() }
     }
 
     pub(crate) fn url(&self) -> String {
@@ -119,16 +119,38 @@ impl Tab {
     }
 }
 
+/// Settings › Appearance › Theme for tao: None follows the computer.
+pub(crate) fn theme(name: &str) -> Option<Theme> {
+    match name {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    }
+}
+
+/// WebView2 takes light or dark from its profile, not the window: this sets what pages' prefers-color-scheme says.
+#[cfg(target_os = "windows")]
+fn webview_theme(theme: Option<Theme>) -> wry::Theme {
+    match theme {
+        Some(Theme::Light) => wry::Theme::Light,
+        Some(Theme::Dark) => wry::Theme::Dark,
+        _ => wry::Theme::Auto,
+    }
+}
+
 /// The native window plus, on Linux, the GTK container webviews live in (needed for Wayland).
 pub(crate) struct Host {
     pub(crate) window: Window,
+    /// Settings › Appearance › Theme; None follows the computer.
+    pub(crate) theme: Option<Theme>,
     #[cfg(target_os = "linux")]
     pub(crate) fixed: gtk::Fixed,
 }
 
 impl Host {
-    pub(crate) fn new(target: &EventLoopWindowTarget<Msg>, private: bool) -> Host {
+    pub(crate) fn new(target: &EventLoopWindowTarget<Msg>, private: bool, theme: Option<Theme>) -> Host {
         let window = WindowBuilder::new()
+            .with_theme(theme)
             .with_title(if private { "Nook Private" } else { "Nook" })
             .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon-64.rgba").to_vec(), 64, 64).ok())
             .with_inner_size(tao::dpi::LogicalSize::new(1200.0, 800.0))
@@ -159,6 +181,7 @@ impl Host {
         };
         Host {
             window,
+            theme,
             #[cfg(target_os = "linux")]
             fixed,
         }
@@ -179,17 +202,28 @@ impl Host {
         // Windows: Edge's thin overlay scrollbars instead of the classic ones with arrow buttons. Every webview
         // shares one data folder, so all of them must use the same style, which is why it's set here.
         // The engine switches are shared for the same reason, and only read when the first window starts it.
-        // They replace wry's own, so its defaults (the first three features, autoplay) are repeated here.
+        // They replace wry's own, so its defaults (msWebOOUI, msPdfOOUI, msSmartScreenProtection, autoplay) are repeated here.
         // BackForwardCache: a tab no longer keeps the page you left alive for Back; Back reloads it instead.
         // force-gpu-mem-available-mb: each page keeps at most this much already drawn (Chromium's own is 512+).
-        // force-webrtc-ip-handling-policy and secure DNS: settings as Nook started (STARTUP).
+        // force-webrtc-ip-handling-policy, secure DNS, SmartScreen (msSmartScreenProtection, off unless Safe Browsing
+        // is on) and jitless (no JavaScript optimization): settings as Nook started (STARTUP).
         #[cfg(target_os = "windows")]
         let builder = {
             use wry::{ScrollBarStyle, WebViewBuilderExtWindows};
-            let mut args = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,BackForwardCache \
+            let start = STARTUP.get();
+            let smartscreen = if start.is_some_and(|s| s.safe_browsing) { "" } else { ",msSmartScreenProtection" };
+            let mut args = format!(
+                "--disable-features=msWebOOUI,msPdfOOUI,BackForwardCache{smartscreen} \
                  --autoplay-policy=no-user-gesture-required --force-gpu-mem-available-mb=128"
-                .to_string();
-            if let Some(start) = STARTUP.get() {
+            );
+            if let Some(start) = start {
+                if !start.js_optimize {
+                    args += " --js-flags=--jitless";
+                }
+                // Chromium's switch for testing the end of third-party cookies: blocks them all, as Brave does.
+                if start.cookies == "third_party" {
+                    args += " --test-third-party-cookie-phaseout";
+                }
                 if start.webrtc != "default" {
                     args += &format!(" --force-webrtc-ip-handling-policy={}", start.webrtc);
                 }
@@ -197,7 +231,7 @@ impl Host {
                     args += &format!(" {dns}");
                 }
             }
-            builder.with_scroll_bar_style(ScrollBarStyle::FluentOverlay).with_additional_browser_args(&args)
+            builder.with_scroll_bar_style(ScrollBarStyle::FluentOverlay).with_additional_browser_args(&args).with_theme(webview_theme(self.theme))
         };
         #[cfg(not(target_os = "linux"))]
         builder.build_as_child(&self.window)
@@ -293,6 +327,8 @@ pub(crate) struct Win {
     pub(crate) bubble: bool,
     /// The overlay shows the saved logins under a page's login field (menus.rs's login_list).
     pub(crate) logins: bool,
+    /// Where the Shields button's right edge is, so its panel stays put when its switch redraws it.
+    pub(crate) shields_right: u32,
     /// The address field's place and text at the last keystroke (x, width, text), for redrawing suggestions.
     pub(crate) typing: (u32, u32, String),
     /// The search engine's suggestions (suggest.rs), and the text they're for.
@@ -316,7 +352,7 @@ pub(crate) struct Win {
 
 impl Win {
     pub(crate) fn new(target: &EventLoopWindowTarget<Msg>, s: &mut Shared, private: bool) -> wry::Result<Win> {
-        let host = Host::new(target, private);
+        let host = Host::new(target, private, theme(&s.settings.theme));
         let id = host.window.id();
         let (w, h) = host.size();
         let flags = format!("window.__nookPrivate = {private};");
@@ -342,7 +378,7 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
-        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, private, quitting: false, prompts: Vec::new() })
+        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: false, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, private, quitting: false, prompts: Vec::new() })
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -411,14 +447,14 @@ impl Win {
 
     /// Adds a tab after the pinned ones (or at the end) and shows it.
     pub(crate) fn open(&mut self, s: &mut Shared, url: &str) -> wry::Result<()> {
-        let mut tab = Tab::new(s.next_tab, url);
+        let mut tab = Tab { zoom: s.settings.zoom(), ..Tab::new(s.next_tab, url) };
         s.next_tab += 1;
-        tab.view = Some(self.build_view(s, tab.id, url, 1.0)?);
+        tab.view = Some(self.build_view(s, tab.id, url, tab.zoom, tab.blocked.clone())?);
         self.tabs.push(tab);
         self.select(s, self.tabs.len() - 1)
     }
 
-    pub(crate) fn build_view(&mut self, s: &mut Shared, id: u32, url: &str, zoom: f64) -> wry::Result<WebView> {
+    pub(crate) fn build_view(&mut self, s: &mut Shared, id: u32, url: &str, zoom: f64, blocked: Blocked) -> wry::Result<WebView> {
         let (p1, p2, p3, p4) = (s.proxy.clone(), s.proxy.clone(), s.proxy.clone(), s.proxy.clone());
         let bounds = self.content_rect();
         let private = self.private;
@@ -434,7 +470,7 @@ impl Win {
         // Nook's pages start on their own colour (--base in newtab.html) instead of the engine's white, which
         // flashed for a moment on every new tab. Websites keep the engine's default.
         if internal(url).is_some() {
-            let dark = self.host.window.theme() == tao::window::Theme::Dark;
+            let dark = self.host.window.theme() == Theme::Dark;
             builder = builder.with_background_color(if dark { (0x21, 0x1b, 0x25, 255) } else { (0xf3, 0xeb, 0xf0, 255) });
         }
         // Windows hides ad slots with a stylesheet each page gets (WebKit does it in its content rules).
@@ -443,6 +479,13 @@ impl Win {
             builder = builder.with_initialization_script(js);
         }
         // shortcut: set when the tab opens, so switching these reaches open tabs only once they reopen.
+        // Shields' page protections, in every frame (shields.rs).
+        if s.settings.block_scripts {
+            builder = builder.with_initialization_script_for_main_only(shields::scripts_js(&s.settings.shields_down), false);
+        }
+        if s.settings.fingerprinting {
+            builder = builder.with_initialization_script_for_main_only(shields::fingerprint_js(&s.settings.shields_down), false);
+        }
         if s.settings.block_ads {
             builder = builder.with_initialization_script_for_main_only(YOUTUBE_JS, false);
         }
@@ -457,6 +500,8 @@ impl Win {
             builder = builder.with_initialization_script_for_main_only(DNT_JS, false);
         }
         let (debounce, amp, p5) = (s.settings.debounce, s.settings.amp, s.proxy.clone());
+        let secure = s.settings.secure_connections.clone();
+        let doh = store::doh_template(&s.settings.dns, &s.settings.dns_custom).map(String::from);
         let view = self.host.build(
             builder
                 .with_bounds(bounds)
@@ -475,9 +520,10 @@ impl Win {
                 .with_initialization_script(PASSWORDS_JS)
                 .with_ipc_handler(move |req| drop(p4.send_event(Msg::Page(id, req.into_body()))))
                 // "Auto-redirect tracking URLs" and Google's AMP viewer: go straight to where the link leads.
+                // Then "Always use secure connections" (secure.rs).
                 .with_navigation_handler(move |url| match store::skip_redirect(&url, debounce, amp) {
                     Some(target) => p5.send_event(Msg::Redirect(id, target)).is_err(),
-                    None => true,
+                    None => secure::check(&url, &secure, doh.as_deref(), id, &p5),
                 })
                 .with_on_page_load_handler(move |e, _| drop(p1.send_event(Msg::Load(id, matches!(e, PageLoadEvent::Started)))))
                 .with_document_title_changed_handler(move |t| drop(p2.send_event(Msg::Title(id, t))))
@@ -493,15 +539,26 @@ impl Win {
         )?;
         #[cfg(target_os = "windows")]
         {
-            adblock::install(&view);
+            let p6 = s.proxy.clone();
+            let blocked = blocked.clone();
+            adblock::install(&view, move || {
+                blocked.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if !blocked.1.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let _ = p6.send_event(Msg::Blocked(id));
+                }
+            });
             status_bubble(&view);
             if dnt {
                 do_not_track(&view);
             }
         }
-        adblock::apply(&view, s.settings.block_ads);
+        drop(blocked); // Windows' filter has its own handle
+        adblock::apply(&view, s.settings.block_ads && s.settings.shields_up(url));
         #[cfg(target_os = "linux")]
-        permissions::watch(&view, id, s.proxy.clone());
+        {
+            permissions::watch(&view, id, s.proxy.clone());
+            cookie_policy(&view, &s.settings.cookies);
+        }
         if zoom != 1.0 {
             view.zoom(zoom)?;
         }
@@ -529,8 +586,8 @@ impl Win {
         self.active = i;
         // Waking a sleeping tab: load its page again.
         if self.tabs[i].view.is_none() {
-            let (id, url, zoom) = (self.tabs[i].id, self.tabs[i].url.clone(), self.tabs[i].zoom);
-            self.tabs[i].view = Some(self.build_view(s, id, &url, zoom)?);
+            let (id, url, zoom, blocked) = (self.tabs[i].id, self.tabs[i].url.clone(), self.tabs[i].zoom, self.tabs[i].blocked.clone());
+            self.tabs[i].view = Some(self.build_view(s, id, &url, zoom, blocked)?);
         }
         self.tabs[i].last_used = now;
         for (j, tab) in self.tabs.iter().enumerate() {
@@ -545,23 +602,59 @@ impl Win {
         self.render(s)
     }
 
-    /// Freezes background tabs unused for SUSPEND_AFTER, and closes the pages of those unused for SLEEP_AFTER.
+    /// Memory saver, like Chrome's: closes the page of a background tab unused for the chosen time, and reloads it
+    /// when you switch back (scroll position and unsaved form text are lost). Until then tabs keep running (the
+    /// engine already slows hidden pages), so chats and mail still notify. Pinned tabs, tabs playing sound and the
+    /// sites you keep active stay awake. (Freezing tabs after a minute left Messenger stuck on its return.)
     pub(crate) fn sleep_idle_tabs(&mut self, s: &Shared) -> wry::Result<()> {
+        if !s.settings.memory_saver {
+            return Ok(());
+        }
+        let after = Duration::from_secs(u64::from(s.settings.sleep_minutes) * 60);
         let mut changed = false;
         for (i, tab) in self.tabs.iter_mut().enumerate() {
-            if i == self.active || tab.playing || tab.view.is_none() {
+            if i == self.active || tab.playing || tab.pinned || tab.view.is_none() {
                 continue;
             }
-            if tab.last_used.elapsed() >= SLEEP_AFTER {
-                tab.url = tab.url();
-                tab.view = None;
-                tab.loading = false;
+            if tab.last_used.elapsed() >= after && !s.settings.keeps_active(&tab.url()) {
+                unload(tab);
                 changed = true;
-            } else if tab.last_used.elapsed() >= SUSPEND_AFTER {
-                tab.view.iter().for_each(suspend);
             }
         }
         if changed { self.render(s) } else { Ok(()) }
+    }
+
+    /// Settings › Appearance › Theme, live: the window (and on Linux and macOS, through it, every page), and on
+    /// Windows each webview's profile.
+    pub(crate) fn set_theme(&mut self, theme: Option<Theme>) -> wry::Result<()> {
+        self.host.theme = theme;
+        self.host.window.set_theme(theme);
+        #[cfg(target_os = "windows")]
+        {
+            use wry::WebViewExtWindows;
+            for view in [&self.bar, &self.overlay].into_iter().chain(self.tabs.iter().filter_map(|t| t.view.as_ref())) {
+                view.set_theme(webview_theme(theme))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Changing the default zoom moves the tabs still at the old one to the new one, as Chrome does.
+    pub(crate) fn rezoom(&mut self, s: &Shared, old: f64) -> wry::Result<()> {
+        for tab in self.tabs.iter_mut().filter(|t| (t.zoom - old).abs() < 0.001) {
+            tab.zoom = s.settings.zoom();
+            if let Some(view) = &tab.view {
+                view.zoom(tab.zoom)?;
+            }
+        }
+        self.render(s)
+    }
+
+    /// Opens the active tab's page again in a fresh webview, which takes the Shields settings as they are now.
+    pub(crate) fn reopen(&mut self, s: &mut Shared) -> wry::Result<()> {
+        let i = self.active;
+        unload(&mut self.tabs[i]);
+        self.select(s, i)
     }
 
     /// Returns false when the last tab is closed.
@@ -603,6 +696,10 @@ impl Win {
             "title": active.title,
             "loading": active.loading,
             "zoom": active.zoom,
+            "zoomDefault": s.settings.zoom(),
+            "home": s.settings.home_button,
+            "tabSearch": s.settings.tab_search_button,
+            "pictures": s.settings.tab_pictures,
             "collapsed": self.collapsed,
             "groups": self.groups.iter().map(Group::json).collect::<Vec<_>>(),
             "pinsCollapsed": self.pins_collapsed,
@@ -610,6 +707,13 @@ impl Win {
             "downloads": s.downloads.len(),
             "downloading": s.downloads.iter().any(|d| d.done.is_none()),
             "bookmarked": s.bookmarks.iter().any(|b| b["url"] == url.as_str()),
+            // The Shields button, for websites only.
+            "shields": (is_web(&url) && internal(&url).is_none()).then(|| json!({
+                "site": store::host(&url).unwrap_or(""),
+                "up": s.settings.shields_up(&url),
+                "blocked": active.blocked.0.load(std::sync::atomic::Ordering::Relaxed),
+                "count": cfg!(target_os = "windows") && s.settings.blocked_count,
+            })),
         });
         let name = if self.private { "Nook Private" } else { "Nook" };
         let title = if active.title.is_empty() { name.to_string() } else { format!("{} — {name}", active.title) };
@@ -667,7 +771,7 @@ impl Win {
         tab.zoom = match how {
             "in" => ZOOM_STEPS[(at + 1).min(ZOOM_STEPS.len() - 1)],
             "out" => ZOOM_STEPS[at.saturating_sub(1)],
-            _ => 1.0,
+            _ => s.settings.zoom(),
         };
         if let Some(view) = &tab.view {
             view.zoom(tab.zoom)?;
@@ -717,9 +821,10 @@ impl Win {
         view.focus()
     }
 
-    /// Opens a menu next to the sidebar: inside the peek sidebar when that's out, so it stays out under it.
-    fn sidebar_menu(&mut self, items: Value, x: u32, y: u32) -> wry::Result<()> {
-        if self.overlay_mode == Overlay::Peek { self.peek_menu(json!({ "items": items }), x, y, 220) } else { self.menu(Overlay::Menu, json!({ "items": items }), x, y, 220) }
+    /// Opens a menu beside the sidebar, level with the pointer (like Zen's), so it never covers the tab list. The
+    /// peek sidebar stays out under it.
+    fn sidebar_menu(&mut self, items: Value, y: u32) -> wry::Result<()> {
+        if self.overlay_mode == Overlay::Peek { self.peek_menu(json!({ "items": items }), y, 220) } else { self.menu(Overlay::Menu, json!({ "items": items }), self.sidebar_w() + GAP, y, 220) }
     }
 
     pub(crate) fn find(&self, text: &str, backwards: bool) -> wry::Result<()> {
@@ -737,7 +842,7 @@ impl Win {
         }
         // Choosing a menu item closes the menu (commands that open another menu show it again).
         // The sidebar's hover messages (previews, pictures) come while a menu is open too: they leave it alone.
-        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "menu-close" | "unsuggest" | "pick" | "snap" | "preview" | "preview-off") {
+        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "menu-close" | "unsuggest" | "pick" | "snap" | "preview" | "preview-off" | "tabsearch-close") {
             self.close_menu()?;
         }
         match cmd {
@@ -804,6 +909,14 @@ impl Win {
                 }
             }
             "focus" => self.focus_url()?,
+            "tabsearch" => self.tab_search(s, false)?,
+            // Its ✕ (or Delete): the panel stays, without that tab.
+            "tabsearch-close" if index.is_some() => {
+                if !self.close(s, index.unwrap_or(0))? {
+                    return Ok(Action::CloseWindow);
+                }
+                self.tab_search(s, true)?;
+            }
             "switch" if index.is_some() => self.select(s, index.unwrap_or(0))?,
             "preview" => {
                 // "tab id,top,height" from the full sidebar.
@@ -891,13 +1004,15 @@ impl Win {
                 }
             }
             "tabmenu" => {
-                // "i,x,y" in window coordinates.
+                // "i,x,y" in window coordinates (x unused: the menu goes beside the sidebar).
                 let mut parts = arg.split(',').map(|p| p.parse::<f64>().unwrap_or(0.0) as u32);
-                let (i, x, y) = (parts.next().unwrap_or(0) as usize, parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+                let (i, _, y) = (parts.next().unwrap_or(0) as usize, parts.next().unwrap_or(0), parts.next().unwrap_or(0));
                 let Some(tab) = self.tabs.get(i) else { return Ok(Action::None) };
                 let mut items = vec![
                     json!({ "icon": "pin", "label": if tab.pinned { "Unpin tab" } else { "Pin tab" }, "cmd": format!("pin:{i}") }),
                     json!({ "icon": "duplicate", "label": "Duplicate tab", "cmd": format!("dup:{i}") }),
+                    // Like Chrome's memory saver, by hand: not the tab you're on, nor one already unloaded.
+                    json!({ "icon": "unload", "label": "Unload tab", "cmd": format!("unload:{i}"), "disabled": i == self.active || tab.view.is_none() }),
                     json!({ "sep": true }),
                     json!({ "icon": "group", "label": "Add to new group", "cmd": format!("group-new:{i}") }),
                 ];
@@ -908,12 +1023,12 @@ impl Win {
                     items.push(json!({ "icon": "ungroup", "label": "Remove from group", "cmd": format!("group-leave:{i}") }));
                 }
                 items.extend([json!({ "sep": true }), json!({ "icon": "stop", "label": "Close tab", "cmd": format!("close:{i}") })]);
-                self.sidebar_menu(items.into(), x, y)?;
+                self.sidebar_menu(items.into(), y)?;
             }
             "groupmenu" => {
                 // "id,x,y" in window coordinates.
                 let mut parts = arg.split(',').map(|p| p.parse::<f64>().unwrap_or(0.0) as u32);
-                let (id, x, y) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+                let (id, _, y) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
                 let Some(g) = self.groups.iter().find(|g| g.id == id) else { return Ok(Action::None) };
                 let swatches: Vec<_> = GROUP_COLORS.iter().map(|c| json!({ "color": c, "on": *c == g.color, "cmd": format!("group-color:{id},{c}") })).collect();
                 let mut items = vec![json!({ "swatches": swatches }), json!({ "sep": true })];
@@ -930,7 +1045,7 @@ impl Win {
                     json!({ "sep": true }),
                     json!({ "icon": "stop", "label": "Close group", "cmd": format!("group-close:{id}") }),
                 ]);
-                self.sidebar_menu(items.into(), x, y)?;
+                self.sidebar_menu(items.into(), y)?;
             }
             "group-new" if index.is_some() => {
                 let i = index.unwrap_or(0);
@@ -1022,6 +1137,10 @@ impl Win {
                 // tidy(): a newly pinned tab ends up last among the pinned (out of its group), an unpinned one first
                 // among the rest.
                 self.reorder(|tabs, _| tabs[i].pinned = !tabs[i].pinned);
+                self.render(s)?;
+            }
+            "unload" if index.is_some_and(|i| i != self.active) => {
+                unload(&mut self.tabs[index.unwrap_or(0)]);
                 self.render(s)?;
             }
             "dup" if index.is_some() => {
@@ -1134,4 +1253,11 @@ mod tests {
         tidy(&mut t, &mut g);
         assert_eq!(ids(&t), [0, 2, 1, 3]);
     }
+}
+
+/// Closes a background tab's page to free its memory; it loads again when you switch to it.
+fn unload(tab: &mut Tab) {
+    tab.url = tab.url();
+    tab.view = None;
+    tab.loading = false;
 }

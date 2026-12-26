@@ -31,9 +31,28 @@
   #dns-custom:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
   #dns-custom[aria-invalid=true] { border-color: var(--warn); }
   .row p.bad { color: var(--warn); }
+  /* Memory saver's sites: an add field, then the list, under the row's text. */
+  .row.keep { flex-wrap: wrap; }
+  .row.keep > .keep-box { flex: 1 0 100%; }
+  .keep-add { display: flex; gap: 8px; }
+  #keep-input { flex: 1; min-width: 0; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; }
+  #keep-input:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+  #keep-input[aria-invalid=true] { border-color: var(--warn); }
+  .keep-list { margin: 6px 0 0; padding: 0; list-style: none; }
+  .keep-list li { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 12px; border-radius: 8px; }
+  .keep-list li:hover { background: var(--hover); }
   .logo.os { padding: 2px; }
   .note { margin: 10px 4px 0; color: var(--muted); font-size: 12px; }
   .restart { color: var(--ring); }
+  /* Security: subheadings between cards, the way back to Privacy and security, and radio rows under a switch. */
+  section h3 { margin: 24px 4px 10px; font-size: 15px; font-weight: 600; }
+  .row.intro b { font-weight: 600; }
+  .note.lead { margin: -2px 4px 18px; font-size: 13px; line-height: 1.5; }
+  section h2 + h3, section h2 + div:not([hidden]) > h3:first-child, section h2 + div[hidden] + h3 { margin-top: 0; }
+  section h2 .back { display: inline-flex; vertical-align: -3px; margin-right: 10px; padding: 2px; border-radius: 8px; color: var(--muted); }
+  section h2 .back:hover { background: var(--hover); color: var(--text); }
+  .row.sub { padding-left: 34px; border-top: 0; min-height: 44px; }
+  .row.sub:has(:disabled) { opacity: .5; }
 
   /* "Delete browsing data", Brave's dialog: a time range and what to delete. */
   dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 16px; background: var(--pop); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgb(0 0 0 / .3); }
@@ -100,9 +119,12 @@
 <div class="page">
   <nav class="side" aria-label="Settings sections">
     <a href="#startup"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>Get started</a>
+    <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3-3 3h-2a2 2 0 0 0-1.5 3.3A1.6 1.6 0 0 1 12 21z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>Appearance</a>
     <a href="#shields"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg>Shields</a>
     <a href="#search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search engine</a>
     <a href="#autofill"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-5-1 2 2"/></svg>Autofill and passwords</a>
+    <a href="#performance"><svg viewBox="0 0 24 24"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13" r="1"/></svg>Performance</a>
+    <a href="#downloads"><svg viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/></svg>Downloads</a>
     <a href="#privacy"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Privacy and security</a>
     <hr>
     <a href="#about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>About Nook</a>
@@ -124,15 +146,99 @@
       </div>
     </section>
 
+    <section id="appearance">
+      <h2>Appearance</h2>
+      <div class="card">
+        <div class="row">
+          <div><label for="theme">Theme</label>
+            <p>Nook’s colors and its own pages. Sites that have a dark design use it in Dark.</p></div>
+          <select id="theme"><option value="system">Same as device</option><option value="light">Light</option><option value="dark">Dark</option></select>
+        </div>
+        <label class="row">
+          <div>Show home button
+            <p>Next to reload. It opens the start page.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="home_button">
+        </label>
+        <label class="row">
+          <div>Show tab search button
+            <p>Next to the sidebar button. It finds your open and recently closed tabs. <span id="ts-keys"></span> works either way.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="tab_search_button">
+        </label>
+      </div>
+      <h3 id="tabs-head">Tabs</h3>
+      <div class="card" id="tabs-card">
+        <label class="row">
+          <div>Show a picture of the page in tab hover cards
+            <p>Off, the cards show only the page’s title and address, and Nook takes no pictures of your tabs.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="tab_pictures">
+        </label>
+      </div>
+      <h3>Content</h3>
+      <div class="card">
+        <div class="row">
+          <div><label for="page_zoom">Page zoom</label>
+            <p>The size new tabs open at. Tabs you’ve zoomed keep their own size.</p></div>
+          <select id="page_zoom">
+            <option value="50">50%</option><option value="67">67%</option><option value="75">75%</option><option value="80">80%</option>
+            <option value="90">90%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option>
+            <option value="150">150%</option><option value="175">175%</option><option value="200">200%</option><option value="250">250%</option>
+            <option value="300">300%</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
     <section id="shields">
       <h2>Shields</h2>
       <div class="card">
-        <label class="row">
-          <div>Block ads and trackers
-            <p>Blocks ad networks and trackers from EasyList and EasyPrivacy (updated weekly), hides the empty spaces they leave, and skips YouTube's video ads.</p></div>
-          <input type="checkbox" class="switch" role="switch" id="block_ads">
+        <div class="row intro">
+          <div><b>Block trackers and ads which follow you across the web</b>
+            <p>These are the default Shields settings. They apply to every website, except the ones where you put Shields down with the Shields button in the address bar.</p></div>
+        </div>
+        <label class="row" data-os="windows">
+          <div>Show the number of blocked items on the Shields icon</div>
+          <input type="checkbox" class="switch" role="switch" id="blocked_count">
         </label>
+        <div class="row">
+          <div><label for="trackers">Trackers &amp; ads blocking</label>
+            <p id="trackers-note"></p></div>
+          <select id="trackers"><option value="aggressive">Aggressive</option><option value="standard">Standard</option><option value="off">Disabled</option></select>
+        </div>
+        <label class="row">
+          <div>Block scripts
+            <p>Sites’ own JavaScript doesn’t run. Safer and faster, but many sites need it: put Shields down on those.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="block_scripts">
+        </label>
+        <label class="row">
+          <div>Block fingerprinting
+            <p>Slightly randomizes what your canvas, audio and processor reveal, differently on each site and each time you start Nook, so sites can’t recognize you by your device.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="fingerprinting">
+        </label>
+        <div class="row" id="cookies-row">
+          <div><label for="cookies">Block cookies</label>
+            <p>Third-party cookies let other companies follow you from site to site. <span class="restart" id="cookies-restart" hidden>Restart Nook to apply.</span></p></div>
+          <select id="cookies"><option value="third_party">Block third-party cookies</option><option value="all">Block all cookies</option><option value="allow">Allow all cookies</option></select>
+        </div>
+        <label class="row">
+          <div>Forget me when I close this site
+            <p>Clears a site’s cookies and other data once you close its last tab.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="forget_sites">
+        </label>
+        <a class="row link" href="#filters">
+          <div>Content filtering
+            <p>Add filter lists that block regional ads and trackers, and annoyances like cookie notices</p></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </a>
       </div>
+    </section>
+
+    <section id="filters" data-parent="shields">
+      <h2><a class="back" href="#shields" aria-label="Back to Shields"><svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg></a>Content filtering</h2>
+      <p class="note lead">Extra lists Shields blocks and hides with, on top of EasyList and EasyPrivacy. They download when you turn them on and update weekly. Each one adds a little to what every page has to check.</p>
+      <h3>Annoyances</h3>
+      <div class="card" id="filters-main"></div>
+      <h3>Regional</h3>
+      <div class="card" id="filters-regional"></div>
     </section>
 
     <section id="search">
@@ -150,7 +256,7 @@
         </div>
         <label class="row">
           <div>Show search suggestions
-            <p>Your search engine suggests searches as you type in the address bar, so what you type is sent to it. Never in private windows.</p></div>
+            <p>Your search engine suggests searches as you type in the address bar, so what you type is sent to it. Never addresses, and never in private windows. Suggestions from your history and bookmarks stay on your computer either way.</p></div>
           <input type="checkbox" class="switch" role="switch" id="search_suggest">
         </label>
       </div>
@@ -172,6 +278,53 @@
       </div>
     </section>
 
+    <section id="performance">
+      <h2>Performance</h2>
+      <div class="card">
+        <label class="row">
+          <div>Memory saver
+            <p>Unloads tabs you haven’t used for a while, so the tabs you’re using and your other apps get the memory. They reload when you go back. Pinned tabs and tabs playing sound stay.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="memory_saver">
+        </label>
+        <div class="row" id="sleep-row">
+          <div><label for="sleep_minutes">Unload tabs after</label>
+            <p>How long a tab goes unused before it’s unloaded.</p></div>
+          <select id="sleep_minutes"><option value="15">15 minutes</option><option value="60">1 hour</option><option value="240">4 hours</option></select>
+        </div>
+        <div class="row keep" id="keep-row">
+          <div>Always keep these sites active
+            <p>They never unload, so they keep sending notifications. Covers their subdomains too.</p></div>
+          <div class="keep-box">
+            <form class="keep-add" id="keep-add">
+              <input id="keep-input" placeholder="facebook.com" aria-label="Site to keep active" spellcheck="false" autocomplete="off">
+              <button type="submit" class="change">Add</button>
+            </form>
+            <p class="bad" id="keep-bad" role="alert" hidden>Enter a site address, like facebook.com</p>
+            <ul class="keep-list" id="keep-list" aria-label="Sites kept active"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="downloads">
+      <h2>Downloads</h2>
+      <div class="card">
+        <div class="row">
+          <div>Location<p id="download-place" style="overflow-wrap: anywhere"></p></div>
+          <button type="button" class="change" id="download-change">Change</button>
+        </div>
+        <label class="row">
+          <div>Ask where to save each file before downloading</div>
+          <input type="checkbox" class="switch" role="switch" id="download_ask">
+        </label>
+        <label class="row">
+          <div>Show downloads when they start
+            <p>Opens the downloads list under the toolbar’s downloads button.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="download_show">
+        </label>
+      </div>
+    </section>
+
     <section id="privacy">
       <h2>Privacy and security</h2>
       <div class="card">
@@ -180,6 +333,11 @@
           <div>Delete browsing data<p id="clear-status">Delete history, cookies, cache, and more</p></div>
           <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
         </button>
+        <a class="row link" href="#security">
+          <svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg>
+          <div>Security<p>Safe Browsing, secure connections, secure DNS and other security settings</p></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+        </a>
         <div class="row">
           <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>
           <div><label for="history_days">Local history retention</label>
@@ -194,18 +352,6 @@
           <div><label for="webrtc">WebRTC IP handling policy</label>
             <p>Which of your network addresses video and voice calls can reveal. <span class="restart" id="webrtc-restart" hidden>Restart Nook to apply.</span></p></div>
           <select id="webrtc"></select>
-        </div>
-        <div class="row dns" data-os="windows">
-          <svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
-          <div><label for="dns">Use secure DNS</label>
-            <p>Looks up sites over an encrypted connection to the provider you pick, so your network can’t see or change them.
-              <span id="dns-policy-line" hidden><a href="#" id="dns-policy" target="_blank">See this provider’s privacy policy</a>.</span>
-              <span class="restart" id="dns-restart" hidden>Restart Nook to apply.</span></p></div>
-          <select id="dns"><option value="off">OS default</option><option value="custom">Custom DNS provider</option></select>
-          <div class="dns-custom" id="dns-custom-box" hidden>
-            <input id="dns-custom" type="url" placeholder="https://example.com/dns-query" aria-label="Custom DNS over HTTPS address" spellcheck="false" autocomplete="off">
-            <p class="bad" id="dns-bad" role="alert" hidden>Enter an address that starts with https://</p>
-          </div>
         </div>
         <label class="row">
           <svg viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>
@@ -233,6 +379,61 @@
         </label>
       </div>
       <p class="note">Switches here apply to tabs opened after the change.</p>
+    </section>
+
+    <!-- Brave's Security page, under Privacy and security. -->
+    <section id="security" data-parent="privacy">
+      <h2><a class="back" href="#privacy" aria-label="Back to Privacy and security"><svg viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg></a>Security</h2>
+      <div data-os="windows">
+        <h3>Safe Browsing</h3>
+        <div class="card" role="radiogroup" aria-label="Safe Browsing">
+          <label class="row"><input type="radio" name="safe_browsing" value="1">
+            <div>Standard protection<p>Microsoft Defender SmartScreen warns you before sites and downloads known to be dangerous. To check them, it sends their addresses to Microsoft.</p></div></label>
+          <label class="row"><input type="radio" name="safe_browsing" value="0">
+            <div>No protection<p>Nook’s default. Nothing is sent to Microsoft, and nothing warns you about dangerous sites and downloads.</p></div></label>
+        </div>
+        <p class="note restart" id="safe-restart" hidden>Restart Nook to apply.</p>
+      </div>
+      <h3>Secure connections</h3>
+      <div class="card">
+        <label class="row">
+          <div>Always use secure connections
+            <p>Opens sites over https:// when they support it, and warns you before loading one that doesn’t.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="secure-on">
+        </label>
+        <div role="radiogroup" aria-label="Which sites to warn about">
+          <label class="row sub"><input type="radio" name="secure" value="public">
+            <div>Warns you for insecure public sites</div></label>
+          <label class="row sub"><input type="radio" name="secure" value="all">
+            <div>Warns you for insecure public and private sites<p>Private sites are the ones on your own network, like your router or your company’s intranet.</p></div></label>
+        </div>
+      </div>
+      <h3>Advanced</h3>
+      <div class="card">
+        <div class="row dns" data-os="windows">
+          <svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>
+          <div><label for="dns">Use secure DNS</label>
+            <p>Looks up sites over an encrypted connection to the provider you pick, so your network can’t see or change them.
+              <span id="dns-policy-line" hidden><a href="#" id="dns-policy" target="_blank">See this provider’s privacy policy</a>.</span>
+              <span class="restart" id="dns-restart" hidden>Restart Nook to apply.</span></p></div>
+          <select id="dns"><option value="off">OS default</option><option value="custom">Custom DNS provider</option></select>
+          <div class="dns-custom" id="dns-custom-box" hidden>
+            <input id="dns-custom" type="url" placeholder="https://example.com/dns-query" aria-label="Custom DNS over HTTPS address" spellcheck="false" autocomplete="off">
+            <p class="bad" id="dns-bad" role="alert" hidden>Enter an address that starts with https://</p>
+          </div>
+        </div>
+        <label class="row" id="jit-row">
+          <svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5"/></svg>
+          <div>Optimize JavaScript
+            <p>Sites run faster with the engine’s JavaScript optimizer. Turning it off makes some attacks harder, but makes sites slower. <span class="restart" id="jit-restart" hidden>Restart Nook to apply.</span></p></div>
+          <input type="checkbox" class="switch" role="switch" id="js_optimize">
+        </label>
+        <button class="row" type="button" id="certificates">
+          <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20l2-4h4l2 4M8 8h8M8 11h5"/></svg>
+          <div>Manage certificates<p>The HTTPS certificates your system trusts</p></div>
+          <svg class="chev" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+        </button>
+      </div>
     </section>
 
     <section id="about">
@@ -310,7 +511,7 @@
     choice.append(el('input', { type: 'radio', name: 'engine', value: engine.id }));
     $('choices').append(choice);
   }
-  for (const button of document.querySelectorAll('button.change')) {
+  for (const button of document.querySelectorAll('button.change[data-key]')) {
     button.addEventListener('click', () => {
       pickingFor = button.dataset.key;
       $('engines-for').textContent = pickingFor === 'search' ? 'Used in the address bar and on the start page of normal windows.' : 'Used in private windows.';
@@ -329,7 +530,7 @@
     send('set:' + pickingFor + '=' + picked.value);
     showEngines();
   });
-  for (const key of ['block_ads', 'restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords']) {
+  for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures']) {
     $(key).checked = STATE.settings[key];
     $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
   }
@@ -345,7 +546,7 @@
     o.dataset.logo = option.logo || '';
     $('dns').append(o);
   }
-  for (const key of ['history_days', 'webrtc', 'dns']) {
+  for (const key of ['history_days', 'webrtc', 'dns', 'sleep_minutes', 'cookies', 'theme', 'page_zoom']) {
     $(key).value = String(STATE.settings[key]);
     $(key).addEventListener('change', () => { send('set:' + key + '=' + $(key).value); notes(); });
   }
@@ -356,6 +557,9 @@
     const custom = $('dns').value === 'custom';
     const differs = $('dns').value !== (started.dns ?? $('dns').value) || (custom && STATE.settings.dns_custom !== started.dns_custom);
     $('dns-restart').hidden = !differs || (custom && !STATE.settings.dns_custom);
+    $('cookies-restart').hidden = !STATE.windows || $('cookies').value === (started.cookies ?? $('cookies').value);
+    $('safe-restart').hidden = STATE.settings.safe_browsing === (started.safe_browsing ?? STATE.settings.safe_browsing);
+    $('jit-restart').hidden = $('js_optimize').checked === (started.js_optimize ?? $('js_optimize').checked);
     $('dns-custom-box').hidden = !custom;
     if (!custom) $('dns-bad').hidden = true;
     const provider = STATE.dns.find((d) => d.id === $('dns').value);
@@ -375,6 +579,84 @@
     notes();
   });
   $('dns').addEventListener('change', () => { if ($('dns').value === 'custom') $('dns-custom').focus(); });
+
+  // Memory saver: its choices only matter while it's on. The sites list is checked here as Nook checks it
+  // (store::valid_site) and saved whole.
+  const saver = () => { $('sleep-row').hidden = $('keep-row').hidden = !$('memory_saver').checked; };
+  $('memory_saver').addEventListener('change', saver);
+  let keep = STATE.settings.keep_active || [];
+  function site(typed) {
+    let h = typed.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[\/?#:]/)[0].replace(/^\*\./, '').replace(/^www\./, '');
+    const label = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
+    return h.length <= 253 && (h.includes('.') || h === 'localhost') && h.split('.').every((l) => label.test(l)) ? h : null;
+  }
+  function drawKeep() {
+    $('keep-list').replaceChildren(...keep.map((s) => {
+      const remove = el('button', { type: 'button', className: 'icon', title: 'Remove', ariaLabel: 'Stop keeping ' + s + ' active' });
+      remove.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+      remove.onclick = () => { keep = keep.filter((k) => k !== s); send('set:keep_active=' + keep.join(',')); drawKeep(); $('keep-input').focus(); };
+      return el('li', {}, el('span', { textContent: s }), remove);
+    }));
+  }
+  $('keep-add').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const s = site($('keep-input').value);
+    $('keep-bad').hidden = !!s || !$('keep-input').value.trim();
+    $('keep-input').setAttribute('aria-invalid', String(!s && !!$('keep-input').value.trim()));
+    if (!s) return;
+    if (!keep.includes(s)) keep = [...keep, s].slice(0, 100);
+    send('set:keep_active=' + keep.join(','));
+    $('keep-input').value = '';
+    drawKeep();
+  });
+  drawKeep();
+  saver();
+  // Shields. Trackers & ads blocking is two settings in Nook (block_ads, aggressive), one choice here.
+  const TRACKERS = { aggressive: 'Also blocks ads and trackers on a site’s own domains, which can break a few sites.', standard: 'Blocks ads and trackers from other companies on every site.', off: 'Nothing is blocked.' };
+  $('trackers').value = !STATE.settings.block_ads ? 'off' : STATE.settings.aggressive ? 'aggressive' : 'standard';
+  const trackersNote = () => { $('trackers-note').textContent = TRACKERS[$('trackers').value]; };
+  $('trackers').addEventListener('change', () => { send('set:trackers=' + $('trackers').value); trackersNote(); });
+  trackersNote();
+  // Cookies: macOS's engine decides on its own; Windows' can't block all of them.
+  $('cookies-row').hidden = STATE.os === 'macos';
+  $('ts-keys').textContent = STATE.os === 'macos' ? '⌘⇧A' : 'Ctrl+Shift+A';
+  // macOS's engine gives Nook no pictures of tabs (platform::snapshot), so its cards never have one.
+  $('tabs-head').hidden = $('tabs-card').hidden = STATE.os === 'macos';
+  if (STATE.windows) $('cookies').querySelector('[value=all]').remove();
+  // Content filtering: a switch per list (store::FILTERS), saved as the whole set.
+  let filters = STATE.settings.filters || [];
+  for (const f of STATE.filters || []) {
+    const box = el('input', { type: 'checkbox', className: 'switch', role: 'switch', checked: filters.includes(f.id) });
+    box.addEventListener('change', () => {
+      filters = box.checked ? [...filters, f.id] : filters.filter((id) => id !== f.id);
+      send('set:filters=' + filters.join(','));
+    });
+    const row = el('label', { className: 'row' }, el('div', {}, f.name, el('p', { textContent: f.about })), box);
+    $(f.regional ? 'filters-regional' : 'filters-main').append(row);
+  }
+
+  // Security. Safe Browsing (SmartScreen) and the JavaScript optimizer are engine switches, read when it starts.
+  for (const radio of document.querySelectorAll('[name=safe_browsing]')) {
+    radio.checked = radio.value === (STATE.settings.safe_browsing ? '1' : '0');
+    radio.addEventListener('change', () => { STATE.settings.safe_browsing = radio.value === '1'; send('set:safe_browsing=' + radio.value); notes(); });
+  }
+  $('js_optimize').addEventListener('change', notes);
+  // Secure connections: the switch, and which sites it warns about (kept while it's off, for turning it back on).
+  const secureMode = () => $('secure-on').checked ? document.querySelector('[name=secure]:checked').value : 'off';
+  function drawSecure() { for (const radio of document.querySelectorAll('[name=secure]')) radio.disabled = !$('secure-on').checked; }
+  $('secure-on').checked = STATE.settings.secure_connections !== 'off';
+  document.querySelector(`[name=secure][value=${STATE.settings.secure_connections === 'all' ? 'all' : 'public'}]`).checked = true;
+  $('secure-on').addEventListener('change', () => { send('set:secure_connections=' + secureMode()); drawSecure(); });
+  for (const radio of document.querySelectorAll('[name=secure]')) radio.addEventListener('change', () => send('set:secure_connections=' + secureMode()));
+  drawSecure();
+  // Windows and macOS have a certificate manager to open; macOS's engine has no switch for its JavaScript optimizer.
+  $('certificates').hidden = STATE.os === 'linux';
+  $('jit-row').hidden = STATE.os === 'macos';
+  $('certificates').addEventListener('click', () => send('certificates'));
+  // Downloads: Change opens the system's folder picker, and Nook answers with the folder chosen.
+  $('download-place').textContent = STATE.download_place || '';
+  $('download-change').addEventListener('click', () => send('download-dir'));
+  window.__nookDownloadDir = (dir) => { $('download-place').textContent = dir; };
   notes();
 
   // Every <select> becomes a dropdown (see .pick): the button opens a list of the select's options; picking one
@@ -510,7 +792,8 @@
   function route() {
     const id = sections.some((s) => s.id === location.hash.slice(1)) ? location.hash.slice(1) : 'startup';
     for (const s of sections) s.classList.toggle('on', s.id === id);
-    for (const a of document.querySelectorAll('.side a')) a.toggleAttribute('aria-current', a.hash === '#' + id);
+    const parent = document.getElementById(id).dataset.parent || id; // a sub-page lights up its section in the menu
+    for (const a of document.querySelectorAll('.side a')) a.toggleAttribute('aria-current', a.hash === '#' + parent);
   }
   addEventListener('hashchange', route);
   for (const a of document.querySelectorAll('.side a')) a.addEventListener('click', () => { $('q').value = ''; search(); });

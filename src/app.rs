@@ -10,6 +10,9 @@ pub(crate) enum Msg {
     Thumb(u32, String),
     /// A tab started (true) or finished (false) loading.
     Load(u32, bool),
+    /// Shields blocked more requests on a tab's page (Windows), for its button's count.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    Blocked(u32),
     /// From a page's injected scripts. Any page can post anything here, so it's checked.
     Page(u32, String),
     /// A tab was about to open a click-logging redirect: open where it leads instead (store::skip_redirect).
@@ -18,7 +21,7 @@ pub(crate) enum Msg {
     Popup(u32, String),
     /// A window's closing animation has played: close it now.
     Exit(WindowId),
-    /// Once a minute: put tabs unused for SLEEP_AFTER to sleep.
+    /// Once a minute: memory saver puts tabs unused for a while to sleep (Win::sleep_idle_tabs).
     Tick,
     DownloadStarted(String, PathBuf),
     DownloadDone(String, Option<PathBuf>, bool),
@@ -50,6 +53,8 @@ pub(crate) struct App {
     pub(crate) pw_user: Option<(u32, String, String)>,
     /// The site the "Save password?" card is showing for.
     pub(crate) pw_offer: Option<String>,
+    /// The sites open in normal tabs, with the hosts seen on each, for "Forget me when I close this site".
+    pub(crate) open_sites: Vec<(String, Vec<String>)>,
 }
 
 pub(crate) struct Sent {
@@ -116,6 +121,25 @@ impl App {
                     self.bookmarks_changed()?;
                 }
                 return self.wins[w].bookmark_card(&self.s, added, arg.parse().unwrap_or(0));
+            }
+            // The Shields button (arg: its right edge) and its panel.
+            "shields" => return self.wins[w].shields_card(&self.s, arg.parse().unwrap_or(0)),
+            "shields-toggle" => {
+                let win = &mut self.wins[w];
+                let Some(url) = win.tabs.get(win.active).map(Tab::url) else { return Ok(()) };
+                if self.s.settings.toggle_shields(&url).is_some() {
+                    self.s.save_settings();
+                    adblock::configure(&self.s.settings);
+                    self.wins[w].reopen(&mut self.s)?; // the page again, with its site's new Shields
+                    self.apply_shields();
+                    return self.wins[w].shields_card(&self.s, 0);
+                }
+                return Ok(());
+            }
+            "shields-settings" => {
+                self.wins[w].hide_overlay()?;
+                let url = format!("{}#shields", page("settings"));
+                return self.wins[w].open(&mut self.s, &url);
             }
             // From the card, on each change: {url, title, folder}.
             "bookmark-set" => {
@@ -198,7 +222,9 @@ impl App {
     /// of its own, so the web engine fetches them.
     fn fetch_lists(&self, w: usize) -> wry::Result<()> {
         match store::file("adblock") {
-            Some(dir) if self.s.settings.block_ads && adblock::should_fetch(&dir) => self.wins[w].bar.evaluate_script(&format!("fetchLists({})", json!(adblock::LISTS))),
+            Some(dir) if self.s.settings.block_ads && adblock::should_fetch(&dir, &adblock::lists(&self.s.settings.filters)) => {
+                self.wins[w].bar.evaluate_script(&format!("fetchLists({})", json!(adblock::lists(&self.s.settings.filters))))
+            }
             _ => Ok(()),
         }
     }
@@ -273,9 +299,12 @@ impl App {
                 };
                 self.tell_pages("welcome", &format!("window.__nookImported?.({report})"))?;
             }
-            Msg::AdblockReady => {
-                for view in self.wins.iter().flat_map(|w| &w.tabs).filter_map(|t| t.view.as_ref()) {
-                    adblock::apply(view, self.s.settings.block_ads);
+            Msg::AdblockReady => self.apply_shields(),
+            Msg::Blocked(tab) => {
+                let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
+                self.wins[w].tabs[i].blocked.1.store(false, std::sync::atomic::Ordering::Relaxed);
+                if i == self.wins[w].active && self.s.settings.blocked_count {
+                    self.wins[w].render(&self.s)?;
                 }
             }
             Msg::DownloadStarted(url, path) => {
@@ -284,7 +313,8 @@ impl App {
                 self.s.downloads.drain(..extra);
                 self.downloads_changed()?;
                 // Like Brave, the downloads bubble opens by itself, in the window being used, unless a menu is up.
-                if let Some(win) = self.wins.iter_mut().find(|w| in_use(&w.host.window) && w.overlay_mode != Overlay::Menu) {
+                let show = self.s.settings.download_show;
+                if let Some(win) = self.wins.iter_mut().find(|w| show && in_use(&w.host.window) && w.overlay_mode != Overlay::Menu) {
                     win.downloads_menu(&self.s, false)?;
                 }
             }
@@ -327,6 +357,13 @@ impl App {
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 let win = &mut self.wins[w];
                 win.tabs[i].loading = started;
+                if started {
+                    // A new page: its own count, and on Linux and macOS the rules for its site (Shields up or down).
+                    win.tabs[i].blocked.0.store(0, std::sync::atomic::Ordering::Relaxed);
+                    if let Some(view) = &win.tabs[i].view {
+                        adblock::apply(view, self.s.settings.block_ads && self.s.settings.shields_up(&win.tabs[i].url()));
+                    }
+                }
                 if !started {
                     if i == win.active {
                         win.layout()?;
@@ -369,7 +406,7 @@ impl App {
                     "adlists" => {
                         if let Some(dir) = store::file("adblock") {
                             let ready = self.s.proxy.clone();
-                            adblock::update(&dir, arg, Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
+                            adblock::update(&dir, arg, &adblock::lists(&self.s.settings.filters), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
                         }
                     }
                     "collapse" => {
@@ -641,6 +678,24 @@ impl App {
                 };
                 self.tell_pages("passwords", &format!("window.__nookExported?.({result})"))?;
             }
+            // The warning before an http:// site (secure.rs): load it after all, and don't ask again this session.
+            "insecure-continue" if arg.starts_with("http://") => {
+                secure::allow(arg);
+                if let Some(view) = self.wins[w].tabs.get(i).and_then(|t| t.view.as_ref()) {
+                    view.load_url(arg)?;
+                }
+            }
+            // Settings › Security › Manage certificates: the system's own certificate manager.
+            "certificates" => certificates(),
+            // Settings › Downloads › Change: the system's folder picker.
+            "download-dir" => {
+                if let Some(dir) = folder_dialog(&downloads::place(&self.s.settings)) {
+                    self.s.settings.download_dir = dir.to_string_lossy().into_owned();
+                    self.s.save_settings();
+                    downloads::configure(&self.s.settings);
+                    self.tell_pages("settings", &format!("window.__nookDownloadDir?.({})", Value::from(self.s.settings.download_dir.as_str())))?;
+                }
+            }
             "forget-bookmark" => {
                 self.s.bookmarks.retain(|b| b["url"] != arg);
                 self.bookmarks_changed()?;
@@ -722,17 +777,82 @@ impl App {
             }
             "set" => {
                 let (key, value) = arg.split_once('=').unwrap_or((arg, ""));
+                let old_zoom = self.s.settings.zoom();
                 if self.s.settings.set(key, value) {
                     self.s.save_settings();
-                    adblock::set_enabled(self.s.settings.block_ads);
+                    for w in &mut self.wins {
+                        match key {
+                            "theme" => w.set_theme(theme(&self.s.settings.theme))?,
+                            "page_zoom" => w.rezoom(&self.s, old_zoom)?,
+                            "home_button" | "tab_search_button" | "tab_pictures" => w.render(&self.s)?,
+                            _ => {}
+                        }
+                    }
+                    downloads::configure(&self.s.settings);
+                    let _aggressive_changed = adblock::configure(&self.s.settings);
+                    // Linux and macOS compile Aggressive into their rules.
+                    #[cfg(not(target_os = "windows"))]
+                    if _aggressive_changed && let Some(dir) = store::file("adblock") {
+                        let ready = self.s.proxy.clone();
+                        adblock::recompile(&dir, Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
+                    }
+                    self.apply_shields();
+                    #[cfg(target_os = "linux")]
                     for view in self.wins.iter().flat_map(|w| &w.tabs).filter_map(|t| t.view.as_ref()) {
-                        adblock::apply(view, self.s.settings.block_ads);
+                        cookie_policy(view, &self.s.settings.cookies);
+                    }
+                    if key == "filters" || key == "trackers" {
+                        adblock::fetch_soon();
+                        if let Some(w) = self.wins.iter().position(|w| !w.private) {
+                            self.fetch_lists(w)?;
+                        }
                     }
                 }
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// Puts the ad blocking rules on every tab (Linux and macOS: off on sites with Shields down).
+    fn apply_shields(&self) {
+        for tab in self.wins.iter().flat_map(|w| &w.tabs) {
+            if let Some(view) = &tab.view {
+                adblock::apply(view, self.s.settings.block_ads && self.s.settings.shields_up(&tab.url()));
+            }
+        }
+    }
+
+    /// "Forget me when I close this site": a site no normal tab has open any more loses its cookies and data.
+    /// Runs after every event, so it's a few string compares per tab.
+    pub(crate) fn forget_closed(&mut self) {
+        if !self.s.settings.forget_sites {
+            self.open_sites.clear();
+            return;
+        }
+        let mut open: Vec<(String, Vec<String>)> = Vec::new();
+        for url in self.wins.iter().filter(|w| !w.private).flat_map(|w| &w.tabs).map(Tab::url).filter(|u| is_web(u) && internal(u).is_none()) {
+            let Some(host) = store::host(&url).map(str::to_ascii_lowercase) else { continue };
+            let site = store::site(&host);
+            match open.iter_mut().find(|(s, _)| *s == site) {
+                Some((_, hosts)) if !hosts.contains(&host) => hosts.push(host),
+                Some(_) => {}
+                None => open.push((site, vec![host])),
+            }
+        }
+        // Hosts seen earlier on a site still open are kept, so its data on all of them goes when it closes.
+        for (site, hosts) in &mut open {
+            if let Some((_, before)) = self.open_sites.iter().find(|(s, _)| s == site) {
+                hosts.extend(before.iter().filter(|h| !hosts.contains(h)).cloned().collect::<Vec<_>>());
+            }
+        }
+        let gone: Vec<(String, Vec<String>)> = self.open_sites.drain(..).filter(|(s, _)| !open.iter().any(|(o, _)| o == s)).collect();
+        self.open_sites = open;
+        // shortcut: with no normal tab left to ask (the last window closing), the data stays.
+        let Some(view) = self.wins.iter().filter(|w| !w.private).flat_map(|w| &w.tabs).find_map(|t| t.view.as_ref()) else { return };
+        for (site, hosts) in gone {
+            forget_site(view, &site, &hosts);
+        }
     }
 
     /// Links handed to Nook by the system (another app, or `nook <url>`): open them in the last-used window.
@@ -769,7 +889,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
                 }
                 continue;
             }
-            let mut tab = Tab::new(s.next_tab, url);
+            let mut tab = Tab { zoom: s.settings.zoom(), ..Tab::new(s.next_tab, url) };
             s.next_tab += 1;
             tab.title = t["title"].as_str().unwrap_or_default().into();
             tab.icon = t["icon"].as_str().filter(|i| valid_icon(i)).unwrap_or_default().into();
@@ -794,7 +914,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
         // Pinned tabs only: gather them into one window, with a start page to begin on.
         let pins_collapsed = windows.iter().any(|w| w.pins_collapsed);
         let mut tabs: Vec<Tab> = windows.into_iter().flat_map(|w| w.tabs).collect();
-        tabs.push(Tab::new(s.next_tab, &page("newtab")));
+        tabs.push(Tab { zoom: s.settings.zoom(), ..Tab::new(s.next_tab, &page("newtab")) });
         s.next_tab += 1;
         let active = tabs.len() - 1;
         windows = vec![Saved { tabs, active, pins_collapsed, ..Saved::default() }];

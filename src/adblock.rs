@@ -13,6 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const LISTS: &[&str] = &["https://easylist.to/easylist/easylist.txt", "https://easylist.to/easylist/easyprivacy.txt"];
+
+/// The lists to download: EasyList and EasyPrivacy, then the optional ones chosen in Settings (store::FILTERS).
+pub fn lists(filters: &[String]) -> Vec<&'static str> {
+    LISTS.iter().copied().chain(crate::store::FILTERS.iter().filter(|f| filters.iter().any(|id| id == f.0)).map(|f| f.3)).collect()
+}
 const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 const RETRY: Duration = Duration::from_secs(3600);
 
@@ -42,6 +47,21 @@ pub const DOMAINS: &[&str] = &[
 
 /// Off in settings: the Windows filter checks this per request; Linux and macOS remove their rules instead.
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
+/// Aggressive: a site's own requests to listed domains are blocked too (Standard blocks only other sites').
+pub static AGGRESSIVE: AtomicBool = AtomicBool::new(false);
+/// Sites with Shields down, for the Windows filter (Linux and macOS take the rules off those tabs instead).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+static DOWN: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// Takes Settings' Shields choices. Returns whether Aggressive changed, which Linux and macOS compile into their
+/// rules (the caller rebuilds them).
+pub fn configure(s: &crate::store::Settings) -> bool {
+    ENABLED.store(s.block_ads, Ordering::Relaxed);
+    if let Ok(mut down) = DOWN.write() {
+        down.clone_from(&s.shields_down);
+    }
+    AGGRESSIVE.swap(s.aggressive, Ordering::Relaxed) != s.aggressive
+}
 
 /// The downloaded lists, kept as two files in Nook's adblock folder, one rule per line, sorted.
 pub struct Rules {
@@ -55,9 +75,12 @@ pub struct Rules {
 pub fn parse(lists: &[String]) -> Option<Rules> {
     use std::collections::BTreeSet;
     let (mut block, mut allow, mut hide, mut unhide, mut youtube) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
-    for list in lists {
+    for (i, list) in lists.iter().enumerate() {
         if !list.starts_with("[Adblock Plus") {
-            return None;
+            if i < LISTS.len() {
+                return None;
+            }
+            continue; // an optional list that didn't download right doesn't hold up the others
         }
         for line in list.lines().map(str::trim) {
             if let Some(rest) = line.strip_prefix("@@||") {
@@ -104,7 +127,7 @@ fn saved_rules(dir: &Path) -> Rules {
 
 /// Saves freshly downloaded lists (`lists`: the JSON array of their texts, from toolbar.html's fetchLists) and
 /// puts them to use; `ready` runs once the engines have them. Bad or partial downloads are ignored.
-pub fn update(dir: &Path, lists: &str, ready: Box<dyn FnOnce()>) {
+pub fn update(dir: &Path, lists: &str, wanted: &[&str], ready: Box<dyn FnOnce()>) {
     let Some(rules) = serde_json::from_str::<Vec<String>>(lists).ok().and_then(|l| parse(&l)) else {
         eprintln!("nook: ad blocking lists didn't download whole; trying again later");
         return;
@@ -113,7 +136,8 @@ pub fn update(dir: &Path, lists: &str, ready: Box<dyn FnOnce()>) {
         let (path, tmp) = (dir.join(name), dir.join(format!("{name}.tmp")));
         std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&tmp, lines.join("\n"))).and_then(|_| std::fs::rename(&tmp, &path))
     };
-    if let Err(e) = save("hide.txt", &rules.hide).and_then(|_| save("youtube.txt", &rules.youtube)).and_then(|_| save("domains.txt", &rules.domains)) {
+    let sources = wanted.iter().map(|u| u.to_string()).collect::<Vec<_>>();
+    if let Err(e) = save("hide.txt", &rules.hide).and_then(|_| save("youtube.txt", &rules.youtube)).and_then(|_| save("domains.txt", &rules.domains)).and_then(|_| save("lists.txt", &sources)) {
         eprintln!("nook: could not save ad blocking lists: {e}");
         return;
     }
@@ -124,16 +148,26 @@ thread_local! {
     static NEXT_FETCH: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// Whether to download the lists now: they're missing or a week old. Asks at most once an hour, so a failed
-/// download (offline) is retried later rather than every minute.
-pub fn should_fetch(dir: &Path) -> bool {
+/// Whether to download the lists now: they're missing, a week old, or not the `wanted` ones (a list was turned on
+/// or off in Settings). Asks at most once an hour, so a failed download (offline) is retried later rather than
+/// every minute.
+pub fn should_fetch(dir: &Path, wanted: &[&str]) -> bool {
     let now = Instant::now();
     if NEXT_FETCH.get().is_some_and(|next| now < next) {
         return false;
     }
     NEXT_FETCH.set(Some(now + RETRY));
+    let saved = read_lines(dir, "lists.txt"); // empty from Nooks before optional lists: those had only the base two
+    if if saved.is_empty() { wanted.len() > LISTS.len() } else { saved != wanted } {
+        return true;
+    }
     let modified = std::fs::metadata(dir.join("domains.txt")).and_then(|m| m.modified());
     modified.map_or(true, |t| SystemTime::now().duration_since(t).unwrap_or_default() > MAX_AGE)
+}
+
+/// The lists changed in Settings: the next should_fetch asks now, not after its hourly wait.
+pub fn fetch_soon() {
+    NEXT_FETCH.set(None);
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))] // used by the Windows filter and the tests
@@ -199,18 +233,30 @@ pub fn blocked(url: &str) -> bool {
     in_builtin(&host) || LIST.read().is_ok_and(|list| list.blocks(&host))
 }
 
+/// Whether the Windows filter blocks a request `url` made by the page at `page`: never with Shields down there,
+/// and in Standard mode only other sites' requests (the page's own site may use its listed domains).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn blocks(page: &str, url: &str) -> bool {
+    if DOWN.read().is_ok_and(|down| crate::store::listed(&down, page)) {
+        return false;
+    }
+    blocked(url) && (AGGRESSIVE.load(Ordering::Relaxed) || !crate::store::same_site(page, url))
+}
+
 /// The rules as WebKit content rules (the format Safari content blockers use), in lists of at most 50,000
 /// rules, the most older WebKits accept in one.
 #[cfg_attr(target_os = "windows", allow(dead_code))]
-pub fn webkit_rules(rules: &Rules) -> Vec<String> {
+pub fn webkit_rules(rules: &Rules, aggressive: bool) -> Vec<String> {
     let mut domains: Vec<&str> = DOMAINS.iter().copied().chain(rules.domains.iter().map(String::as_str)).collect();
     domains.sort_unstable();
     domains.dedup();
     // Written as text: a serde_json::Value per rule took ~330 MB for ~110k rules, which the allocator then kept.
     let text = |s: &str| serde_json::to_string(s).unwrap_or_default(); // a JSON string, quoted and escaped
+    // Standard: other sites' requests only (WebKit's "third-party" is another registrable domain than the page's).
+    let party = if aggressive { "" } else { r#","load-type":["third-party"]"# };
     let block = domains.into_iter().map(|d| {
         let filter = format!("^[^:]+://+([^:/]+\\.)?{}[:/]", d.replace('.', "\\."));
-        format!(r#"{{"trigger":{{"url-filter":{}}},"action":{{"type":"block"}}}}"#, text(&filter))
+        format!(r#"{{"trigger":{{"url-filter":{}{party}}},"action":{{"type":"block"}}}}"#, text(&filter))
     });
     // Web pages only, not Nook's own. WebKit skips any selector it can't parse, one rule each.
     let hide = rules.hide.iter().map(|s| format!(r#"{{"trigger":{{"url-filter":"^https?://"}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s)));
@@ -231,8 +277,10 @@ pub fn hide_script() -> Option<String> {
     // a selector Edge can't parse then drops only its own rule. Adopted, so it needs no <head> to exist yet.
     let pages = crate::INTERNAL_PAGES.join("|");
     let (all, youtube) = (serde_json::Value::from(all.as_str()), serde_json::Value::from(youtube.as_str()));
+    // Not on sites with Shields down (as they were when the tab opened: the Shields switch reopens its tab).
+    let down = serde_json::Value::from(DOWN.read().ok()?.clone());
     Some(format!(
-        "(() => {{ const h = location.hostname; if (/^nook\\.({pages})$/.test(h)) return; \
+        "(() => {{ const h = location.hostname; if (/^nook\\.({pages})$/.test(h) || {down}.some((s) => h === s || h.endsWith('.' + s))) return; \
          const list = (/(^|\\.)youtube\\.com$/.test(h) ? {all} + '\\n' + {youtube} : {all}).split('\\n').filter(Boolean); \
          const s = new CSSStyleSheet(); s.replaceSync(list.map((x) => x + '{{display:none!important}}').join('')); \
          document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }})()"
@@ -250,6 +298,11 @@ mod cached {
     type Done = Box<dyn FnOnce(bool)>;
     const STAMP: &str = "compiled";
 
+    /// Which Nook compiled the lists, and how (Aggressive or not): another means compiling them again.
+    fn stamp() -> String {
+        format!("{}{}", env!("CARGO_PKG_VERSION"), if AGGRESSIVE.load(Ordering::Relaxed) { "a" } else { "" })
+    }
+
     /// Runs step(i)…step(n - 1) in turn, each once the one before succeeds; then done(whether all did).
     fn each(i: usize, n: usize, step: Rc<dyn Fn(usize, Done)>, done: Done) {
         if i == n {
@@ -261,7 +314,7 @@ mod cached {
 
     pub fn start(dir: &Path, ready: Box<dyn FnOnce()>) {
         let stamp = std::fs::read_to_string(dir.join(STAMP)).unwrap_or_default();
-        let count = stamp.strip_prefix(env!("CARGO_PKG_VERSION")).and_then(|n| n.trim().parse().ok());
+        let count = stamp.strip_prefix(&self::stamp()).and_then(|n| n.trim().parse().ok());
         let dir = dir.to_path_buf();
         let from_files = move |dir: &Path, ready| rebuild(dir, saved_rules(dir), ready);
         let Some(n) = count else { return from_files(&dir, ready) };
@@ -277,16 +330,21 @@ mod cached {
         each(0, n, Rc::new(move |i, done| super::platform::load(&store, i, done)), loaded);
     }
 
+    /// Compiles the saved lists again (Aggressive changed).
+    pub fn recompile(dir: &Path, ready: Box<dyn FnOnce()>) {
+        rebuild(dir, saved_rules(dir), ready);
+    }
+
     pub fn rebuild(dir: &Path, rules: Rules, ready: Box<dyn FnOnce()>) {
         let _ = std::fs::remove_file(dir.join(STAMP)); // out of date until the new lists have compiled
         let fallback = !rules.domains.is_empty() || !rules.hide.is_empty() || !rules.youtube.is_empty();
-        let lists = RefCell::new(webkit_rules(&rules));
+        let lists = RefCell::new(webkit_rules(&rules, AGGRESSIVE.load(Ordering::Relaxed)));
         drop(rules);
         let n = lists.borrow().len();
         let (store, dir) = (dir.to_path_buf(), dir.to_path_buf());
         let compiled: Done = Box::new(move |ok| {
             if ok {
-                let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(STAMP), format!("{} {n}", env!("CARGO_PKG_VERSION"))));
+                let _ = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(STAMP), format!("{} {n}", self::stamp())));
                 super::platform::keep(n);
                 ready();
             } else if fallback {
@@ -503,19 +561,22 @@ mod platform {
     }
 
     /// Installs the request filter once per webview; ENABLED decides per request, so `on` isn't needed here.
-    pub fn install(view: &WebView) {
+    /// `blocked` runs for each request it blocks (the Shields button's count).
+    pub fn install(view: &WebView, blocked: impl Fn() + 'static) {
         let (webview, env) = (view.webview(), view.environment());
-        let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
-            let Some(args) = args else { return Ok(()) };
+        let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
             if !super::ENABLED.load(super::Ordering::Relaxed) {
                 return Ok(());
             }
-            let mut uri = PWSTR::null();
-            // SAFETY: COM calls on objects WebView2 handed us; `take_pwstr` frees the string.
+            let (mut uri, mut page) = (PWSTR::null(), PWSTR::null());
+            // SAFETY: COM calls on objects WebView2 handed us; `take_pwstr` frees the strings.
             unsafe {
                 args.Request()?.Uri(&mut uri)?;
-                if super::blocked(&take_pwstr(uri)) {
+                sender.Source(&mut page)?; // the top page's address, whichever frame asked
+                if super::blocks(&take_pwstr(page), &take_pwstr(uri)) {
                     args.SetResponse(&env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?)?;
+                    blocked();
                 }
             }
             Ok(())
@@ -536,14 +597,11 @@ mod platform {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub use cached::{rebuild, start};
+pub use cached::{rebuild, recompile, start};
 pub use platform::apply;
 #[cfg(target_os = "windows")]
 pub use platform::{install, rebuild, start};
 
-pub fn set_enabled(on: bool) {
-    ENABLED.store(on, Ordering::Relaxed);
-}
 
 #[cfg(test)]
 mod tests {
@@ -556,7 +614,7 @@ mod tests {
         assert!(!blocked("https://notdoubleclick.net/"), "not a subdomain");
         assert!(!blocked("https://github.com/doubleclick.net"), "path doesn't count");
         let quoted = r#"a[title="x\y"]"#;
-        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules { domains: Vec::new(), hide: vec![".ad".into(), quoted.into()], youtube: vec!["#masthead-ad".into()] })[0]).unwrap();
+        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules { domains: Vec::new(), hide: vec![".ad".into(), quoted.into()], youtube: vec!["#masthead-ad".into()] }, true)[0]).unwrap();
         assert_eq!(rules[0]["trigger"]["url-filter"], "^[^:]+://+([^:/]+\\.)?33across\\.com[:/]");
         assert_eq!(rules[0]["action"]["type"], "block");
         let rules = rules.as_array().unwrap();
@@ -586,6 +644,17 @@ mod tests {
     }
 
     #[test]
+    fn standard_blocks_other_sites_only() {
+        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules { domains: Vec::new(), hide: Vec::new(), youtube: Vec::new() }, false)[0]).unwrap();
+        assert_eq!(rules[0]["trigger"]["load-type"][0], "third-party");
+        assert!(blocks("https://news.example/", "https://doubleclick.net/ad.js"));
+        assert!(!blocks("https://www.doubleclick.net/", "https://stats.doubleclick.net/x"), "the site's own, in Standard");
+        let base = format!("[Adblock Plus 2.0]\n{}", (0..1001).map(|i| format!("||f{i}.example^\n")).collect::<String>());
+        assert!(parse(&[base.clone(), "[Adblock Plus 2.0]".into(), "<html>".into()]).is_some(), "a broken optional list is skipped");
+        assert!(parse(&[base, "<html>".into()]).is_none(), "a broken EasyPrivacy isn't");
+    }
+
+    #[test]
     fn domains_match_hosts_and_their_subdomains() {
         let list = Domains::from_sorted(["ads.example.com", "b.example", "track.example"].join("\n"));
         assert!(list.blocks("ads.example.com") && list.blocks("x.y.ads.example.com") && list.blocks("b.example"));
@@ -596,7 +665,7 @@ mod tests {
     #[test]
     fn rules_split_into_lists_webkit_accepts() {
         let domains = (0..60_000).map(|i| format!("d{i:05}.example")).collect();
-        let lists = webkit_rules(&Rules { domains, hide: Vec::new(), youtube: Vec::new() });
+        let lists = webkit_rules(&Rules { domains, hide: Vec::new(), youtube: Vec::new() }, false);
         assert_eq!(lists.len(), 2);
         let first: serde_json::Value = serde_json::from_str(&lists[0]).unwrap();
         assert_eq!(first.as_array().unwrap().len(), 50_000);

@@ -18,23 +18,26 @@ after Zen (tabs down the side) and the settings after Brave.
 **Tabs**
 - Vertical tabs in a sidebar you can collapse, with hover previews of each tab
 - Pinned tabs, and tab groups you can name, fold and move
-- Tabs you haven't used for a while go to sleep to free memory (not ones playing sound)
+- Memory saver, like Chrome's (off until you turn it on): tabs you haven't used for 15 minutes (or 1 or 4 hours) unload to free memory and reload when you go back. Pinned tabs, tabs playing sound and sites you choose stay active, so chats and mail keep notifying
 - Reopens your tabs from last time; private windows are never saved
 
 **Privacy** (Shields)
-- Blocks ads and trackers with EasyList and EasyPrivacy, updated weekly, and skips YouTube's video ads
+- Shields, like Brave's: blocks ads and trackers with EasyList and EasyPrivacy (updated weekly, plus optional annoyance and regional lists), skips YouTube's video ads, blocks third-party cookies and fingerprinting, can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
 - Skips click-tracking redirects (Google, Facebook, YouTube and others) and AMP pages
 - Sites only see your main language, to make you harder to fingerprint
 - Optional Do Not Track; WebRTC IP handling and secure DNS (DNS over HTTPS) on Windows
+- Always uses secure connections: sites open over https:// when they can, with a warning before one that can't; optional Safe Browsing (SmartScreen) on Windows, and a switch to turn off the JavaScript optimizer
 - Delete browsing data by time range, and choose how long history is kept
 
 **Everyday**
 - Bookmarks: the star in the address bar or Ctrl+D, and a Bookmarks page with your folders
 - Import bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera or Firefox
 - Saved passwords: Nook offers to save them when you sign in and fills them when you pick one; a Passwords page to see, edit, import and export them (CSV)
-- Address bar suggestions from your bookmarks and history, and a choice of seven search engines
-- History, a downloads page and a Brave-style downloads bubble
-- Find in page, zoom, a QR code for the page, view source, save and print
+- Address bar suggestions from your bookmarks and history, which stay on your computer, and a choice of seven search engines (their search suggestions are off unless you turn them on)
+- History, a downloads page and a Brave-style downloads bubble; choose where downloads go, or be asked each time
+- Find in page, zoom (and a default zoom for new tabs), a QR code for the page, view source, save and print
+- Tab search (Ctrl+Shift+A) through your open and recently closed tabs
+- Light, dark or your computer's theme, and an optional home button
 - Updates itself from GitHub Releases (Settings › About)
 
 ## Install
@@ -143,11 +146,13 @@ named for its system.
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
 | `src/store.rs` | Settings, history, bookmarks and other saved data |
 | `src/adblock.rs` | Ad and tracker blocking |
+| `src/shields.rs` | Shields' page protections: script blocking and fingerprint randomizing |
+| `src/secure.rs` | "Always use secure connections": https:// first, a warning before http:// |
 | `src/passwords.rs` | Saved passwords and the system keystores that keep them |
 | `src/import.rs`, `src/sqlite.rs` | Importing from other browsers, and a tiny read-only SQLite reader for it |
 | `src/update.rs` | Updates from GitHub Releases |
 | `src/platform.rs` | Windows, Linux and macOS specifics |
 | `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
-| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome |
+| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome, the insecure-site warning |
 | `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) |
 | `assets/` | Icons and logos |

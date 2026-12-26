@@ -72,6 +72,22 @@ pub struct Settings {
     pub search: String,
     pub search_private: String,
     pub block_ads: bool,
+    /// Shields. Aggressive: ads and trackers are blocked on a site's own domains too, not only on others'.
+    pub aggressive: bool,
+    /// Pages' own scripts don't run (Nook's still do).
+    pub block_scripts: bool,
+    /// Canvas, audio and processor count are slightly randomized per site and session, like Brave's.
+    pub fingerprinting: bool,
+    /// One of COOKIES. Windows (read when its engine starts) and Linux; macOS's engine decides on its own.
+    pub cookies: String,
+    /// "Forget me when I close this site": its cookies and data go once no tab has it open.
+    pub forget_sites: bool,
+    /// The Shields button shows how many items it blocked (Windows: the other engines don't report them).
+    pub blocked_count: bool,
+    /// Optional filter lists, ids from FILTERS.
+    pub filters: Vec<String>,
+    /// Sites with Shields down (valid_site, each covering its subdomains): nothing above applies there.
+    pub shields_down: Vec<String>,
     /// Reopen the last session's tabs on start (pinned tabs always come back).
     pub restore: bool,
     /// Days of history kept; 0 keeps it all (up to MAX_HISTORY entries). One of HISTORY_DAYS.
@@ -88,6 +104,33 @@ pub struct Settings {
     pub search_suggest: bool,
     /// Offer to save passwords after you sign in (never in private windows).
     pub save_passwords: bool,
+    /// Memory saver: background tabs unused for `sleep_minutes` (one of SLEEP_MINUTES) are put to sleep, except
+    /// pinned ones, ones playing sound and `keep_active` sites (valid_site, each covering its subdomains).
+    pub memory_saver: bool,
+    pub sleep_minutes: u32,
+    pub keep_active: Vec<String>,
+    /// Where downloads go: a folder chosen in Settings › Downloads, or "" for the engine's (your Downloads folder).
+    pub download_dir: String,
+    /// Windows: Microsoft Defender SmartScreen checks sites and downloads (it sends their addresses to Microsoft).
+    pub safe_browsing: bool,
+    /// "Always use secure connections" (secure.rs): one of SECURE.
+    pub secure_connections: String,
+    /// V8's optimizing compilers (JIT); off is slower but harder to attack. Read when the engine starts.
+    pub js_optimize: bool,
+    /// Ask where to save each download instead.
+    pub download_ask: bool,
+    /// The downloads bubble opens by itself when a download starts.
+    pub download_show: bool,
+    /// Appearance: one of THEMES ("system" follows the computer's light or dark mode).
+    pub theme: String,
+    /// A home button next to reload, which opens the start page.
+    pub home_button: bool,
+    /// The tab search button next to the sidebar button (Ctrl+Shift+A works either way).
+    pub tab_search_button: bool,
+    /// Tab hover cards show a picture of the page (taking it costs a little each time the pointer enters the tabs).
+    pub tab_pictures: bool,
+    /// The zoom new tabs start at, in percent: one of window::ZOOM_STEPS.
+    pub page_zoom: u32,
     /// Windows: send "DNT: 1".
     pub dnt: bool,
     /// Windows: "off" (the system's DNS), "custom" (dns_custom) or an id from DNS, read when the engine starts.
@@ -116,7 +159,7 @@ pub fn valid_doh(url: &str) -> bool {
 /// pick a provider.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))] // only WebView2 takes these
 pub fn dns_switches(id: &str, custom: &str) -> Option<String> {
-    let template = if id == "custom" { Some(custom).filter(|c| valid_doh(c))? } else { DNS.iter().find(|d| d.0 == id)?.2 };
+    let template = doh_template(id, custom)?;
     let escaped: String = template
         .bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-._".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
@@ -124,6 +167,122 @@ pub fn dns_switches(id: &str, custom: &str) -> Option<String> {
     Some(format!(
         "--enable-features=DnsOverHttps<NookDoH --force-fieldtrials=NookDoH/On --force-fieldtrial-params=NookDoH.On:Fallback/false/Templates/{escaped}"
     ))
+}
+
+/// Shields' "Block cookies": third-party ones (the default), all, or none.
+pub const COOKIES: &[&str] = &["third_party", "all", "allow"];
+
+/// Optional filter lists (Settings › Shields › Content filtering): id, name, what it's for, address. All from
+/// EasyList's servers, which let a page download them. Annoyances includes cookie notices and social widgets.
+pub const FILTERS: &[(&str, &str, &str, &str)] = &[
+    ("annoyances", "Annoyances", "Cookie notices, pop-ups, newsletter prompts, social widgets and other clutter", "https://easylist-downloads.adblockplus.org/fanboy-annoyance.txt"),
+    ("cookies", "Cookie notices", "Only the cookie consent banners", "https://easylist-downloads.adblockplus.org/fanboy-cookiemonster.txt"),
+    ("social", "Social media widgets", "Like, share and follow buttons, which track you across sites", "https://easylist-downloads.adblockplus.org/fanboy-social.txt"),
+    ("china", "Chinese", "EasyList China", "https://easylist-downloads.adblockplus.org/easylistchina.txt"),
+    ("dutch", "Dutch", "EasyList Dutch", "https://easylist-downloads.adblockplus.org/easylistdutch.txt"),
+    ("french", "French", "Liste FR", "https://easylist-downloads.adblockplus.org/liste_fr.txt"),
+    ("german", "German", "EasyList Germany", "https://easylist.to/easylistgermany/easylistgermany.txt"),
+    ("indonesian", "Indonesian", "ABPindo", "https://easylist-downloads.adblockplus.org/abpindo.txt"),
+    ("italian", "Italian", "EasyList Italy", "https://easylist-downloads.adblockplus.org/easylistitaly.txt"),
+    ("japanese", "Japanese", "ABP Japanese filters", "https://raw.githubusercontent.com/k2jp/abp-japanese-filters/master/abpjf.txt"),
+    ("korean", "Korean", "KoreanList", "https://easylist-downloads.adblockplus.org/koreanlist.txt"),
+    ("polish", "Polish", "EasyList Polish", "https://easylist-downloads.adblockplus.org/easylistpolish.txt"),
+    ("portuguese", "Portuguese", "EasyList Portuguese", "https://easylist-downloads.adblockplus.org/easylistportuguese.txt"),
+    ("spanish", "Spanish", "EasyList Spanish", "https://easylist-downloads.adblockplus.org/easylistspanish.txt"),
+    ("vietnamese", "Vietnamese", "ABPVN", "https://easylist-downloads.adblockplus.org/abpvn.txt"),
+];
+
+/// Known filter list ids, each once, in FILTERS' order.
+fn filters<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let ids: Vec<&str> = ids.collect();
+    FILTERS.iter().filter(|f| ids.contains(&f.0)).map(|f| f.0.to_string()).collect()
+}
+
+/// Whether a URL's host is one of `sites` (valid_site entries) or under one.
+pub fn listed(sites: &[String], url: &str) -> bool {
+    let Some(host) = host(url).map(str::to_ascii_lowercase) else { return false };
+    sites.iter().any(|s| host == *s || host.ends_with(&format!(".{s}")))
+}
+
+/// A host's site, the part a company registers: news.example.co.uk -> example.co.uk. Used to tell a page's own
+/// requests from other sites', and what "Forget me" clears.
+// shortcut: guesses the public suffix (two letters after a short label, like co.uk or com.au, count as one)
+// instead of shipping the Public Suffix List; good enough for first- vs third-party, wrong for a few hosts.
+pub fn site(host: &str) -> String {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') {
+        return host;
+    }
+    let labels: Vec<&str> = host.split('.').collect();
+    let n = labels.len();
+    let keep = if n >= 3 && labels[n - 1].len() == 2 && labels[n - 2].len() <= 3 { 3 } else { 2 };
+    labels[n.saturating_sub(keep)..].join(".")
+}
+
+/// Whether two URLs are on the same site.
+pub fn same_site(a: &str, b: &str) -> bool {
+    matches!((host(a), host(b)), (Some(a), Some(b)) if site(a) == site(b))
+}
+
+/// "Always use secure connections": off, warn before insecure public sites, or before private ones too.
+pub const SECURE: &[&str] = &["off", "public", "all"];
+
+/// Settings › Appearance › Theme.
+pub const THEMES: &[&str] = &["system", "light", "dark"];
+
+/// A default page zoom (percent) the zoom buttons can also reach.
+fn page_zoom_ok(n: u32) -> bool {
+    crate::window::ZOOM_STEPS.iter().any(|z| (z * 100.0).round() as u32 == n)
+}
+
+/// Whether a URL's host is on your own computer or network, as Chrome counts it for HTTPS-First mode: localhost,
+/// private and link-local addresses, one-word names (an intranet's) and the .local, .lan, .internal, .home.arpa,
+/// .test and .localhost names.
+pub fn private_host(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |r| r.1);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => authority.split(':').next().unwrap_or(""),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unspecified() || ip.segments()[0] & 0xfe00 == 0xfc00 || ip.segments()[0] & 0xffc0 == 0xfe80,
+        Err(_) => !host.contains('.') || [".localhost", ".local", ".lan", ".internal", ".home.arpa", ".test"].iter().any(|end| host.ends_with(end)),
+    }
+}
+
+/// The DNS over HTTPS address for a `dns` setting, if it's one.
+pub fn doh_template<'a>(id: &str, custom: &'a str) -> Option<&'a str> {
+    if id == "custom" { Some(custom).filter(|c| valid_doh(c)) } else { DNS.iter().find(|d| d.0 == id).map(|d| d.2) }
+}
+
+/// Memory saver's choices for when tabs sleep, in minutes.
+pub const SLEEP_MINUTES: &[u32] = &[15, 60, 240];
+
+/// A site for "Always keep these sites active", as typed: lowercased, without the scheme, path, port or "www.".
+/// None unless it looks like a host name.
+pub fn valid_site(typed: &str) -> Option<String> {
+    let t = typed.trim().to_lowercase();
+    let t = t.split_once("://").map_or(t.as_str(), |(_, rest)| rest);
+    let host = t.split(['/', '?', '#', ':']).next()?;
+    let host = host.strip_prefix("*.").unwrap_or(host);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let label_ok = |l: &str| l.len() <= 63 && !l.starts_with('-') && !l.ends_with('-') && !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    (host.len() <= 253 && (host.contains('.') || host == "localhost") && host.split('.').all(label_ok)).then(|| host.to_string())
+}
+
+/// The keep_active list from what was typed or saved: valid sites only, once each, at most 100.
+fn sites<'a>(typed: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for site in typed.filter_map(valid_site) {
+        if !out.contains(&site) && out.len() < 100 {
+            out.push(site);
+        }
+    }
+    out
 }
 
 /// Choices for keeping history, in days (0 = forever).
@@ -144,14 +303,36 @@ impl Default for Settings {
             search: "duckduckgo".into(),
             search_private: "duckduckgo".into(),
             block_ads: true,
+            aggressive: false,
+            block_scripts: false,
+            fingerprinting: true,
+            cookies: "third_party".into(),
+            forget_sites: false,
+            blocked_count: true,
+            filters: Vec::new(),
+            shields_down: Vec::new(),
             restore: true,
             history_days: 0,
             webrtc: "default".into(),
             amp: true,
             debounce: true,
             one_language: true,
-            search_suggest: true,
+            search_suggest: false, // what you type goes to the engine: only once you turn it on
             save_passwords: true,
+            memory_saver: false, // off: every tab keeps running (and notifying) until you turn it on
+            sleep_minutes: 15,
+            keep_active: Vec::new(),
+            download_dir: String::new(),
+            download_ask: false,
+            safe_browsing: false, // SmartScreen sends the addresses you visit to Microsoft: only once you turn it on
+            secure_connections: "public".into(),
+            js_optimize: true,
+            download_show: true,
+            theme: "system".into(),
+            home_button: false,
+            tab_search_button: true,
+            tab_pictures: true,
+            page_zoom: 100,
             dnt: false,
             dns: "off".into(),
             dns_custom: String::new(),
@@ -169,6 +350,14 @@ impl Settings {
             search: engine("search").unwrap_or(d.search),
             search_private: engine("search_private").unwrap_or(d.search_private),
             block_ads: v["block_ads"].as_bool().unwrap_or(d.block_ads),
+            aggressive: v["aggressive"].as_bool().unwrap_or(d.aggressive),
+            block_scripts: v["block_scripts"].as_bool().unwrap_or(d.block_scripts),
+            fingerprinting: v["fingerprinting"].as_bool().unwrap_or(d.fingerprinting),
+            cookies: v["cookies"].as_str().filter(|c| COOKIES.contains(c)).map_or(d.cookies, String::from),
+            forget_sites: v["forget_sites"].as_bool().unwrap_or(d.forget_sites),
+            blocked_count: v["blocked_count"].as_bool().unwrap_or(d.blocked_count),
+            filters: v["filters"].as_array().map_or(d.filters, |a| filters(a.iter().filter_map(Value::as_str))),
+            shields_down: v["shields_down"].as_array().map_or(d.shields_down, |a| sites(a.iter().filter_map(Value::as_str))),
             restore: v["restore"].as_bool().unwrap_or(d.restore),
             history_days: v["history_days"].as_u64().map(|n| n as u32).filter(|n| HISTORY_DAYS.contains(n)).unwrap_or(d.history_days),
             webrtc: v["webrtc"].as_str().filter(|s| WEBRTC.iter().any(|e| e.0 == *s)).map_or(d.webrtc, String::from),
@@ -177,9 +366,52 @@ impl Settings {
             one_language: v["one_language"].as_bool().unwrap_or(d.one_language),
             search_suggest: v["search_suggest"].as_bool().unwrap_or(d.search_suggest),
             save_passwords: v["save_passwords"].as_bool().unwrap_or(d.save_passwords),
+            memory_saver: v["memory_saver"].as_bool().unwrap_or(d.memory_saver),
+            sleep_minutes: v["sleep_minutes"].as_u64().map(|n| n as u32).filter(|n| SLEEP_MINUTES.contains(n)).unwrap_or(d.sleep_minutes),
+            keep_active: v["keep_active"].as_array().map_or(d.keep_active, |a| sites(a.iter().filter_map(Value::as_str))),
+            download_dir: v["download_dir"].as_str().map_or(d.download_dir, String::from),
+            download_ask: v["download_ask"].as_bool().unwrap_or(d.download_ask),
+            safe_browsing: v["safe_browsing"].as_bool().unwrap_or(d.safe_browsing),
+            secure_connections: v["secure_connections"].as_str().filter(|m| SECURE.contains(m)).map_or(d.secure_connections, String::from),
+            js_optimize: v["js_optimize"].as_bool().unwrap_or(d.js_optimize),
+            download_show: v["download_show"].as_bool().unwrap_or(d.download_show),
+            theme: v["theme"].as_str().filter(|t| THEMES.contains(t)).map_or(d.theme, String::from),
+            home_button: v["home_button"].as_bool().unwrap_or(d.home_button),
+            tab_search_button: v["tab_search_button"].as_bool().unwrap_or(d.tab_search_button),
+            tab_pictures: v["tab_pictures"].as_bool().unwrap_or(d.tab_pictures),
+            page_zoom: v["page_zoom"].as_u64().map(|n| n as u32).filter(|n| page_zoom_ok(*n)).unwrap_or(d.page_zoom),
             dnt: v["dnt"].as_bool().unwrap_or(d.dnt),
             dns: v["dns"].as_str().filter(|s| *s == "custom" || DNS.iter().any(|e| e.0 == *s)).map_or(d.dns, String::from),
             dns_custom: v["dns_custom"].as_str().filter(|s| valid_doh(s)).map_or(d.dns_custom, String::from),
+        }
+    }
+
+    /// The zoom new tabs start at (page_zoom as a factor).
+    pub fn zoom(&self) -> f64 {
+        f64::from(self.page_zoom) / 100.0
+    }
+
+    /// Whether memory saver leaves this page's tab awake: a keep_active site or one of its subdomains.
+    pub fn keeps_active(&self, url: &str) -> bool {
+        listed(&self.keep_active, url)
+    }
+
+    /// Whether Shields are up on this page's site (they're down on shields_down sites and their subdomains).
+    pub fn shields_up(&self, url: &str) -> bool {
+        !listed(&self.shields_down, url)
+    }
+
+    /// The Shields panel's switch: puts Shields down on the page's site, or back up. Returns whether they're up
+    /// now, or None for a page with no site.
+    pub fn toggle_shields(&mut self, url: &str) -> Option<bool> {
+        let host = host(url)?.to_ascii_lowercase();
+        if self.shields_up(url) {
+            let site = valid_site(&host)?;
+            self.shields_down = sites(self.shields_down.iter().map(String::as_str).chain([site.as_str()]));
+            Some(false)
+        } else {
+            self.shields_down.retain(|s| host != *s && !host.ends_with(&format!(".{s}")));
+            Some(true)
         }
     }
 
@@ -187,7 +419,12 @@ impl Settings {
         json!({
             "sidebar_collapsed": self.sidebar_collapsed, "search": self.search, "search_private": self.search_private, "block_ads": self.block_ads, "restore": self.restore,
             "history_days": self.history_days, "webrtc": self.webrtc, "amp": self.amp, "debounce": self.debounce,
-            "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
+            "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "memory_saver": self.memory_saver, "sleep_minutes": self.sleep_minutes, "keep_active": self.keep_active,
+            "aggressive": self.aggressive, "block_scripts": self.block_scripts, "fingerprinting": self.fingerprinting, "cookies": self.cookies,
+            "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down,
+            "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
+            "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
+            "theme": self.theme, "home_button": self.home_button, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "page_zoom": self.page_zoom,
         })
     }
 
@@ -197,13 +434,45 @@ impl Settings {
             "search" if ENGINES.iter().any(|e| e.0 == value) => self.search = value.into(),
             "search_private" if ENGINES.iter().any(|e| e.0 == value) => self.search_private = value.into(),
             "block_ads" => self.block_ads = value == "1",
+            "trackers" => match value {
+                "off" => self.block_ads = false,
+                "standard" | "aggressive" => (self.block_ads, self.aggressive) = (true, value == "aggressive"),
+                _ => return false,
+            },
+            "block_scripts" => self.block_scripts = value == "1",
+            "fingerprinting" => self.fingerprinting = value == "1",
+            "cookies" if COOKIES.contains(&value) => self.cookies = value.into(),
+            "forget_sites" => self.forget_sites = value == "1",
+            "blocked_count" => self.blocked_count = value == "1",
+            // The whole set, comma-separated; unknown ids are dropped.
+            "filters" => self.filters = filters(value.split(',')),
             "restore" => self.restore = value == "1",
             "amp" => self.amp = value == "1",
             "debounce" => self.debounce = value == "1",
             "one_language" => self.one_language = value == "1",
             "search_suggest" => self.search_suggest = value == "1",
             "save_passwords" => self.save_passwords = value == "1",
+            "memory_saver" => self.memory_saver = value == "1",
+            "download_ask" => self.download_ask = value == "1",
+            "safe_browsing" => self.safe_browsing = value == "1",
+            "secure_connections" if SECURE.contains(&value) => self.secure_connections = value.into(),
+            "js_optimize" => self.js_optimize = value == "1",
+            "download_show" => self.download_show = value == "1",
+            // The whole list, comma-separated; what isn't a site is dropped.
+            "keep_active" => self.keep_active = sites(value.split(',')),
+            "sleep_minutes" => match value.parse() {
+                Ok(n) if SLEEP_MINUTES.contains(&n) => self.sleep_minutes = n,
+                _ => return false,
+            },
             "dnt" => self.dnt = value == "1",
+            "theme" if THEMES.contains(&value) => self.theme = value.into(),
+            "home_button" => self.home_button = value == "1",
+            "tab_search_button" => self.tab_search_button = value == "1",
+            "tab_pictures" => self.tab_pictures = value == "1",
+            "page_zoom" => match value.parse() {
+                Ok(n) if page_zoom_ok(n) => self.page_zoom = n,
+                _ => return false,
+            },
             "webrtc" if WEBRTC.iter().any(|e| e.0 == value) => self.webrtc = value.into(),
             "dns" if value == "off" || value == "custom" || DNS.iter().any(|e| e.0 == value) => self.dns = value.into(),
             "dns_custom" if valid_doh(value) => self.dns_custom = value.into(),
@@ -240,6 +509,13 @@ pub fn to_url(input: &str, search: &str) -> String {
         return format!("https://{s}");
     }
     format!("{search}{}", encode_query(s))
+}
+
+/// Whether the address bar goes to this as an address instead of searching for it (see to_url). Addresses are
+/// never sent for search suggestions: they can be private (a router's page, an intranet, a private repo).
+pub fn is_address(input: &str) -> bool {
+    const SEARCH: &str = "\0";
+    !to_url(input, SEARCH).starts_with(SEARCH)
 }
 
 /// Inline completion for the address bar: the first of `urls` whose address, without `https://` and `www.`,
@@ -513,6 +789,78 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn addresses_are_not_searches() {
+        for a in ["github.com/me/private", "192.168.1.1/admin", "localhost:3000", "https://x", "about:blank", "intranet.corp"] {
+            assert!(is_address(a), "{a}");
+        }
+        for q in ["rust borrow checker", "github", "what is 1.5 + 2", ""] {
+            assert!(!is_address(q), "{q}");
+        }
+        assert!(!Settings::default().search_suggest, "off until you turn it on");
+    }
+
+    #[test]
+    fn private_hosts() {
+        for url in ["http://localhost:3000/", "http://192.168.1.1/admin", "http://10.0.0.5", "http://[::1]:8080/", "http://router/", "http://nas.local/", "http://user@172.20.1.1/", "http://100.64.0.1/", "http://[fd00::1]/"] {
+            assert!(private_host(url), "{url}");
+        }
+        for url in ["http://example.com/", "http://8.8.8.8/", "http://172.32.0.1/", "http://[2001:db8::1]/", "http://localhost.example.com/"] {
+            assert!(!private_host(url), "{url}");
+        }
+        let mut s = Settings::default();
+        assert_eq!(s.secure_connections, "public", "warns before insecure public sites by default");
+        assert!(!s.safe_browsing && s.js_optimize);
+        assert!(!s.set("secure_connections", "strict") && s.set("secure_connections", "all"));
+    }
+
+    #[test]
+    fn shields_settings() {
+        let mut s = Settings::default();
+        assert!(s.block_ads && !s.aggressive && s.fingerprinting && !s.block_scripts && s.cookies == "third_party" && s.blocked_count);
+        assert!(s.set("trackers", "aggressive") && s.block_ads && s.aggressive);
+        assert!(s.set("trackers", "off") && !s.block_ads);
+        assert!(!s.set("trackers", "max") && !s.set("cookies", "some"));
+        assert!(s.set("filters", "german,nope,annoyances") && s.filters == ["annoyances", "german"], "known ids, in list order");
+        assert_eq!(s.toggle_shields("https://www.youtube.com/watch"), Some(false));
+        assert!(!s.shields_up("https://m.youtube.com/") && s.shields_up("https://example.com/"));
+        assert_eq!(s.toggle_shields("https://music.youtube.com/"), Some(true), "back up from a subdomain");
+        assert!(s.shields_down.is_empty() && s.toggle_shields("nook://settings").is_none());
+        assert_eq!(site("news.example.co.uk"), "example.co.uk");
+        assert_eq!(site("a.b.github.com"), "github.com");
+        assert_eq!(site("localhost"), "localhost");
+        assert!(same_site("https://www.youtube.com/", "https://i.ytimg.com/") == false && same_site("https://www.youtube.com/", "https://s.youtube.com/x"));
+    }
+
+    #[test]
+    fn appearance_settings() {
+        let mut s = Settings::default();
+        assert!(s.theme == "system" && !s.home_button && s.tab_pictures && s.page_zoom == 100);
+        assert!(s.set("theme", "dark") && !s.set("theme", "blue") && s.theme == "dark");
+        assert!(s.set("page_zoom", "67") && s.set("page_zoom", "125") && s.page_zoom == 125);
+        assert!(!s.set("page_zoom", "120") && !s.set("page_zoom", "x"), "only the zoom buttons' steps");
+    }
+
+    #[test]
+    fn memory_saver_sites() {
+        assert_eq!(valid_site(" https://WWW.Facebook.com:443/messages?x "), Some("facebook.com".into()));
+        assert_eq!(valid_site("*.slack.com"), Some("slack.com".into()));
+        assert_eq!(valid_site("localhost"), Some("localhost".into()));
+        for bad in ["", "facebook", "face book.com", "a..com", "-x.com/", "évil.com"] {
+            assert_eq!(valid_site(bad), None, "{bad:?}");
+        }
+        let mut s = Settings::default();
+        assert!(!s.memory_saver && s.sleep_minutes == 15, "off by default; 15 minutes once on");
+        assert!(s.set("keep_active", "facebook.com,nope,Facebook.com,mail.google.com"));
+        assert_eq!(s.keep_active, ["facebook.com", "mail.google.com"]);
+        assert!(s.keeps_active("https://www.facebook.com/messages/t/1"));
+        assert!(s.keeps_active("https://facebook.com/"));
+        assert!(!s.keeps_active("https://notfacebook.com/"), "not a subdomain");
+        assert!(!s.keeps_active("https://google.com/"), "only the listed subdomain");
+        assert!(!s.set("sleep_minutes", "5"), "only the offered choices");
+        assert!(s.set("sleep_minutes", "60") && s.sleep_minutes == 60);
+    }
 
     #[test]
     fn inline_completion() {

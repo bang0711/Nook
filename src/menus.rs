@@ -10,6 +10,10 @@ pub(crate) const QR_H: u32 = 232; // must match .qr in toolbar.html
 const BOOKMARK_H: u32 = 132 + 176; // the bookmark card's picture and form, must match .bm-pic and .bm in toolbar.html
 const BOOKMARK_W: u32 = 320;
 const LOGIN_H: u32 = 176; // the "Save password?" card's form, .bm in toolbar.html
+const SHIELDS_H: u32 = 176; // the Shields panel, .sh in toolbar.html
+const SHIELDS_W: u32 = 300;
+const TABSEARCH_H: u32 = 520; // the tab search panel at most (less in a short window), .ts in toolbar.html
+const TABSEARCH_W: u32 = 360;
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) const MENU_RADIUS: u32 = 10; // must match #menu's border-radius in toolbar.html
 const SUB_W: u32 = 340; // the ⋯ menu's History panel
@@ -28,6 +32,10 @@ fn menu_height(spec: &Value) -> u32 {
         BOOKMARK_H
     } else if spec["login"].is_object() {
         LOGIN_H
+    } else if spec["shields"].is_object() {
+        SHIELDS_H
+    } else if let Some(h) = spec["tabsearch"]["h"].as_u64() {
+        h as u32
     } else if items.is_empty() { MENU_ROW } else { rows_height(items) };
     let title = if spec["title"].is_string() { 44 } else { 0 };
     let qr = if spec["qr"].is_string() { QR_H } else { 0 };
@@ -115,24 +123,30 @@ impl Win {
         }
         self.over_peek = false;
         self.overlay_mode = Overlay::Peek;
+        self.overlay.set_bounds(self.flyout_rect(SIDEBAR_W))?; // back from peek_menu's width
+        #[cfg(target_os = "windows")]
+        round_corners(&self.overlay, &[], 1.0);
         self.overlay.evaluate_script("unmenu()")?;
         // Keys go back to the page, which had them before the right-click.
         self.active_view().map_or(Ok(()), |v| v.focus())
     }
 
-    /// A tab's menu while the peek sidebar is out: drawn inside the sidebar, which stays out under it. The overlay
-    /// keeps its place and size, so the sidebar doesn't move or flicker.
-    pub(crate) fn peek_menu(&mut self, mut spec: Value, x: u32, y: u32, width: u32) -> wry::Result<()> {
+    /// A tab's menu while the peek sidebar is out: beside the sidebar, which stays out under it. The overlay widens
+    /// to the right to hold both (its left part doesn't move, so the sidebar doesn't flicker); close_menu narrows it.
+    pub(crate) fn peek_menu(&mut self, mut spec: Value, y: u32, width: u32) -> wry::Result<()> {
         let height = self.host.size().1.saturating_sub(TOP_H);
         let menu_h = menu_height(&spec);
-        let x = x.min(SIDEBAR_W.saturating_sub(width + 8)).max(8);
-        let y = y.saturating_sub(TOP_H).min(height.saturating_sub(menu_h + 4));
-        spec["layout"] = json!([(x, y, width, menu_h)]);
+        let panel = (SIDEBAR_W + GAP, y.saturating_sub(TOP_H).min(height.saturating_sub(menu_h + 4)), width, menu_h);
+        spec["layout"] = json!([panel]);
         spec["peeking"] = true.into();
         self.bubble = false;
         self.over_peek = true;
         self.overlay_mode = Overlay::Menu;
         spec["at"] = json!([0, TOP_H]); // the peek sidebar's place
+        self.overlay.set_bounds(rect(0, TOP_H, panel.0 + width, height))?;
+        // Windows can't see through the overlay: clipped to the sidebar and the menu, the page shows in the gap.
+        #[cfg(target_os = "windows")]
+        clip(&self.overlay, &[(0, 0, SIDEBAR_W, height)], &[panel], self.host.window.scale_factor());
         self.overlay.evaluate_script(&format!("showMenu({spec}, 0)"))?;
         self.overlay.focus()
     }
@@ -271,6 +285,59 @@ impl Win {
         }
         let x = if right > 0 { right + 8 } else { self.host.size().0.saturating_sub(GAP) };
         self.menu(Overlay::Menu, spec, x.saturating_sub(BOOKMARK_W), TOP_H - 6, BOOKMARK_W)
+    }
+
+    /// The Shields panel, under its button (`right`: the button's right edge; 0 redraws it where it is): Shields up
+    /// or down on this site, and what they blocked on this page (Windows).
+    pub(crate) fn shields_card(&mut self, s: &Shared, right: u32) -> wry::Result<()> {
+        let Some(tab) = self.tabs.get(self.active) else { return Ok(()) };
+        let url = tab.url();
+        if !is_web(&url) || internal(&url).is_some() {
+            return Ok(());
+        }
+        let card = json!({
+            "site": store::host(&url).unwrap_or(""),
+            "up": s.settings.shields_up(&url),
+            "blocked": tab.blocked.0.load(std::sync::atomic::Ordering::Relaxed),
+            "count": cfg!(target_os = "windows"),
+        });
+        let update = right == 0 && self.overlay_mode == Overlay::Menu;
+        if right > 0 {
+            self.shields_right = right;
+        }
+        let spec = json!({ "title": "Shields", "close": true, "items": [], "shields": card, "origin": "top right", "update": update });
+        let x = if self.shields_right > 0 { self.shields_right + 8 } else { self.host.size().0.saturating_sub(GAP) };
+        self.menu(Overlay::Menu, spec, x.saturating_sub(SHIELDS_W), TOP_H - 6, SHIELDS_W)
+    }
+
+    /// Tab search (its toolbar button, or Ctrl+Shift+A): this window's tabs, then recently closed ones, which
+    /// toolbar.html filters as you type. Under its button, the toolbar's second (8px padding, 32px buttons, 2px gaps).
+    /// shortcut: one window's tabs, not every window's as in Brave; fine while most people use one window.
+    pub(crate) fn tab_search(&mut self, s: &Shared, update: bool) -> wry::Result<()> {
+        let name = |title: &str, url: &str| if title.is_empty() { store::host(url).unwrap_or(url).to_string() } else { title.to_string() };
+        let row = |title: &str, url: &str, icon: &str, cmd: String| {
+            // Sites by their host, Nook's pages as nook://name (the start page's address shows empty elsewhere).
+            let detail = match internal(url) {
+                Some(name) => format!("nook://{name}"),
+                None => store::host(url).unwrap_or(url).to_string(),
+            };
+            let mut it = json!({ "label": name(title, url), "detail": detail, "icon": "globe", "cmd": cmd });
+            if valid_icon(icon) {
+                it["img"] = icon.into();
+            }
+            it
+        };
+        let open: Vec<_> = self.tabs.iter().enumerate().map(|(i, t)| {
+            let mut it = row(&t.title, &t.url(), &t.icon, format!("switch:{i}"));
+            it["remove"] = format!("tabsearch-close:{i}").into();
+            it["active"] = (i == self.active).into();
+            it
+        }).collect();
+        let closed: Vec<_> = s.closed.iter().enumerate().rev().take(10).map(|(i, c)| row(&c.title, &c.url, &c.icon, format!("reopen:{i}"))).collect();
+        let h = TABSEARCH_H.min(self.host.size().1.saturating_sub(TOP_H + GAP));
+        let spec = json!({ "items": [], "tabsearch": { "open": open, "closed": closed, "h": h - 14 }, "origin": "top left", "update": update });
+        let x = if s.settings.tab_search_button { GAP + 34 } else { GAP };
+        self.menu(Overlay::Menu, spec, x - 4, TOP_H - 6, TABSEARCH_W)
     }
 
     /// After a sign-in: "Save password?" (or "Update password?") with the username and password to check, under
@@ -474,7 +541,7 @@ impl Win {
         }
         // The engine's suggested searches (suggest.rs): asked for each new text, shown once they're back. Until
         // then the last ones stay while they still fit what's typed, so the list doesn't jump.
-        if !self.private && s.settings.search_suggest {
+        if !self.private && s.settings.search_suggest && !store::is_address(text) {
             if self.hints.0 != text {
                 suggest::ask(&s.proxy, self.host.window.id(), id, text);
             }
@@ -516,6 +583,7 @@ mod tests {
         assert_eq!(menu_height(&json!({ "items": [] })), 36 + 14);
         assert_eq!(menu_height(&json!({ "title": "t", "items": [{ "label": "a" }] })), 44 + 36 + 14);
         assert_eq!(menu_height(&json!({ "items": [{ "label": "a", "detail": "b" }] })), 52 + 14, "two-line rows");
+        assert_eq!(menu_height(&json!({ "items": [], "tabsearch": { "h": 300 } })), 300 + 14, "tab search says its own");
     }
 
     #[test]

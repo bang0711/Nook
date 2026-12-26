@@ -9,7 +9,7 @@ pub(crate) fn page(name: &str) -> String {
 }
 
 /// Which of Nook's pages a URL is, if any.
-pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords"];
+pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "insecure"];
 
 pub(crate) fn internal(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix(if cfg!(target_os = "windows") { "http://nook." } else { "nook://" })?;
@@ -100,8 +100,10 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
             let start = STARTUP.get().cloned().unwrap_or_default();
             let dns: Vec<_> = store::DNS.iter().map(|d| json!({ "id": d.0, "name": d.1, "policy": d.3, "logo": dns_logo(d.0) })).collect();
             let state = json!({
-                "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom },
-                "windows": cfg!(target_os = "windows"), "folder": store::config_dir(), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
+                "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom, "safe_browsing": start.safe_browsing, "js_optimize": start.js_optimize, "cookies": start.cookies },
+                "windows": cfg!(target_os = "windows"), "os": std::env::consts::OS,
+                // The first three lists are annoyances, the rest regional (store::FILTERS' order).
+                "filters": store::FILTERS.iter().enumerate().map(|(i, f)| json!({ "id": f.0, "name": f.1, "about": f.2, "regional": i >= 3 })).collect::<Vec<_>>(), "folder": store::config_dir(), "download_place": downloads::place(&settings), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
             });
             asset!("pages/settings.html").replacen("/*STATE*/{}", &data(state), 1)
         }
@@ -117,6 +119,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         Some("bookmarks") => asset!("pages/bookmarks.html").replacen("/*BOOKMARKS*/[]", &data(Value::Array(list("bookmarks.json"))), 1).replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
         // Its logins come after it loads ("pw-list"), so the page's source never holds a password.
         Some("passwords") => asset!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
+        Some("insecure") => asset!("pages/insecure.html").to_string(),
         Some("welcome") => {
             let sources: Vec<_> = import::sources().iter().map(|s| json!({ "id": s.id, "name": s.name, "logo": browser_logo(s.id) })).collect();
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();

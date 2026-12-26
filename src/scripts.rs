@@ -9,6 +9,7 @@ pub(crate) const SHORTCUTS_JS: &str = asset!("js/shortcuts.js");
 pub(crate) const PAGE_SHORTCUTS: &[&str] = &[
     "new", "close", "focus", "reopen", "window", "private", "devtools", "prev", "next", "reload", "find", "history",
     "downloads", "settings", "zoom", "tab", "back", "forward", "save", "print", "source", "bookmark", "bookmarks",
+    "tabsearch",
 ];
 
 /// Rounds the page's corners, and provides the "veil" window animations fade in to dissolve the page

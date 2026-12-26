@@ -7,7 +7,13 @@ use crate::*;
 /// square for the peek sidebar (none). Must match the menu's border-radius in toolbar.html.
 #[cfg(target_os = "windows")]
 pub(crate) fn round_corners(view: &WebView, panels: &[(u32, u32, u32, u32)], scale: f64) {
-    use windows::Win32::{Foundation::HWND, Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR}};
+    clip(view, &[], panels, scale);
+}
+
+/// Clips the overlay to some square panels (the peek sidebar) and some rounded ones (menus); none: no clip.
+#[cfg(target_os = "windows")]
+pub(crate) fn clip(view: &WebView, square: &[(u32, u32, u32, u32)], panels: &[(u32, u32, u32, u32)], scale: f64) {
+    use windows::Win32::{Foundation::HWND, Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR}};
     use wry::WebViewExtWindows;
     let mut hwnd = HWND::default();
     let px = |v: u32| (v as f64 * scale).round() as i32;
@@ -17,8 +23,9 @@ pub(crate) fn round_corners(view: &WebView, panels: &[(u32, u32, u32, u32)], sca
             return;
         }
         let mut region = None;
-        for &(x, y, w, h) in panels {
-            let r = CreateRoundRectRgn(px(x), px(y), px(x + w) + 1, px(y + h) + 1, px(MENU_RADIUS * 2), px(MENU_RADIUS * 2));
+        let squares = square.iter().map(|&(x, y, w, h)| CreateRectRgn(px(x), px(y), px(x + w), px(y + h)));
+        let rounded = panels.iter().map(|&(x, y, w, h)| CreateRoundRectRgn(px(x), px(y), px(x + w) + 1, px(y + h) + 1, px(MENU_RADIUS * 2), px(MENU_RADIUS * 2)));
+        for r in squares.chain(rounded) {
             match region {
                 None => region = Some(r),
                 Some(all) => {
@@ -206,31 +213,6 @@ pub(crate) fn snapshot(view: &WebView, done: impl FnOnce(String) + 'static) {
     let _ = (view, done);
 }
 
-/// Windows: freezes a hidden tab, like Edge's sleeping tabs. Its timers stop and Windows can reuse its memory, but
-/// the page stays put, and showing the tab resumes it. WebView2 refuses pages that play sound or hold a connection
-/// open. Other engines have no such call.
-pub(crate) fn suspend(view: &WebView) {
-    #[cfg(target_os = "windows")]
-    {
-        use webview2_com::{Microsoft::Web::WebView2::Win32::*, TrySuspendCompletedHandler};
-        use windows::core::{BOOL, Interface};
-        use wry::WebViewExtWindows;
-        // SAFETY: COM calls on the webview's own controller, on the UI thread that owns it.
-        let _ = unsafe {
-            view.controller().CoreWebView2().and_then(|core| core.cast::<ICoreWebView2_3>()).and_then(|core| {
-                let mut suspended = BOOL(0);
-                core.IsSuspended(&mut suspended)?;
-                if suspended.as_bool() {
-                    return Ok(());
-                }
-                core.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))))
-            })
-        };
-    }
-    #[cfg(not(target_os = "windows"))]
-    let _ = view;
-}
-
 /// Opens DevTools docked inside the tab, where the engine can: WebKitGTK and WKWebView dock it, while
 /// WebView2 has no API for that and always opens its own window.
 pub(crate) fn open_devtools(view: &WebView) {
@@ -403,4 +385,201 @@ pub(crate) fn mac_menu() {
     bar.addItem(&submenu("Edit", &edit));
     bar.addItem(&submenu("Window", &[item("Minimize", sel!(performMiniaturize:), "m")]));
     NSApplication::sharedApplication(mtm).setMainMenu(Some(&bar));
+}
+
+/// The system's "Save as" dialog, starting at `path` (its folder and name). None when cancelled.
+pub(crate) fn save_dialog(path: &std::path::Path) -> Option<PathBuf> {
+    file_dialog(path, false)
+}
+
+/// The system's folder picker, starting in `dir`. None when cancelled.
+pub(crate) fn folder_dialog(dir: &std::path::Path) -> Option<PathBuf> {
+    file_dialog(dir, true)
+}
+
+#[cfg(target_os = "windows")]
+fn file_dialog(path: &std::path::Path, folder: bool) -> Option<PathBuf> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    use windows::core::HSTRING;
+    let dir = if folder { path } else { path.parent()? };
+    // SAFETY: COM calls on the UI thread, which WebView2 already set up as a COM apartment; the path string
+    // the dialog returns is freed with CoTaskMemFree, as its documentation says.
+    unsafe {
+        let dialog: IFileDialog = CoCreateInstance(if folder { &FileOpenDialog } else { &FileSaveDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog.SetOptions(options | FOS_FORCEFILESYSTEM | if folder { FOS_PICKFOLDERS } else { Default::default() }).ok()?;
+        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None) {
+            let _ = dialog.SetFolder(&item);
+        }
+        if let Some(name) = path.file_name().filter(|_| !folder) {
+            let _ = dialog.SetFileName(&HSTRING::from(name));
+        }
+        dialog.Show(Some(GetForegroundWindow())).ok()?;
+        let chosen = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = chosen.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(chosen.0 as _));
+        path
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn file_dialog(path: &std::path::Path, folder: bool) -> Option<PathBuf> {
+    use gtk::prelude::*;
+    let (action, title, accept) = if folder { (gtk::FileChooserAction::SelectFolder, "Choose where downloads go", "Select") } else { (gtk::FileChooserAction::Save, "Save as", "Save") };
+    // The portal's dialog when there is one (Flatpak, GNOME, KDE), else GTK's.
+    let dialog = gtk::FileChooserNative::new(Some(title), None::<&gtk::Window>, action, Some(accept), Some("Cancel"));
+    if folder {
+        dialog.set_current_folder(path);
+    } else {
+        if let Some(dir) = path.parent() {
+            dialog.set_current_folder(dir);
+        }
+        dialog.set_current_name(&path.file_name().unwrap_or_default().to_string_lossy());
+        dialog.set_do_overwrite_confirmation(true);
+    }
+    let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+    dialog.destroy();
+    chosen
+}
+
+#[cfg(target_os = "macos")]
+fn file_dialog(path: &std::path::Path, folder: bool) -> Option<PathBuf> {
+    use objc2::{MainThreadMarker, rc::Retained};
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel, NSSavePanel};
+    use objc2_foundation::{NSString, NSURL};
+    let mtm = MainThreadMarker::new()?;
+    let dir = if folder { path } else { path.parent()? };
+    let panel: Retained<NSSavePanel> = if folder {
+        let open = NSOpenPanel::openPanel(mtm);
+        open.setCanChooseDirectories(true);
+        open.setCanChooseFiles(false);
+        open.setCanCreateDirectories(true);
+        open.setPrompt(Some(&NSString::from_str("Select")));
+        Retained::into_super(open)
+    } else {
+        let save = NSSavePanel::savePanel(mtm);
+        save.setNameFieldStringValue(&NSString::from_str(&path.file_name().unwrap_or_default().to_string_lossy()));
+        save
+    };
+    panel.setDirectoryURL(Some(&NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&dir.to_string_lossy()), true)));
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    panel.URL()?.path().map(|p| PathBuf::from(p.to_string()))
+}
+
+/// Opens the system's certificate manager: the one Chrome opens on Windows, Keychain Access on macOS. Linux
+/// has no common one (Settings hides the row there).
+pub(crate) fn certificates() {
+    #[cfg(not(target_os = "linux"))]
+    use std::process::Command;
+    #[cfg(target_os = "windows")]
+    let result = Command::new("rundll32.exe").arg("cryptui.dll,CryptUIStartCertMgr").spawn();
+    #[cfg(target_os = "macos")]
+    let result = Command::new("open").args(["-b", "com.apple.keychainaccess"]).spawn();
+    #[cfg(target_os = "linux")]
+    let result: std::io::Result<()> = Ok(());
+    if let Err(e) = result {
+        eprintln!("nook: could not open the certificate manager: {e}");
+    }
+}
+
+/// "Forget me when I close this site": deletes a site's cookies (its subdomains' too) and what its pages kept
+/// (storage, caches, service workers). `hosts` are the ones seen on it, for engines that clear per origin.
+pub(crate) fn forget_site(view: &WebView, site: &str, hosts: &[String]) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, GetCookiesCompletedHandler, Microsoft::Web::WebView2::Win32::*, take_pwstr};
+        use windows::core::{HSTRING, Interface, PWSTR};
+        use wry::WebViewExtWindows;
+        let webview = view.webview();
+        let mine = {
+            let site = site.to_string();
+            move |domain: &str| {
+                let d = domain.trim_start_matches('.');
+                d == site || d.ends_with(&format!(".{site}"))
+            }
+        };
+        // SAFETY: COM calls on a live webview on its UI thread; `take_pwstr` frees the strings.
+        unsafe {
+            if let Ok(manager) = webview.cast::<ICoreWebView2_2>().and_then(|v| v.CookieManager()) {
+                let deleter = manager.clone();
+                let _ = manager.GetCookies(&HSTRING::new(), &GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+                    let Some(list) = list else { return Ok(()) };
+                    let mut count = 0;
+                    list.Count(&mut count)?;
+                    for i in 0..count {
+                        let cookie = list.GetValueAtIndex(i)?;
+                        let mut domain = PWSTR::null();
+                        cookie.Domain(&mut domain)?;
+                        if mine(&take_pwstr(domain)) {
+                            deleter.DeleteCookie(&cookie)?;
+                        }
+                    }
+                    Ok(())
+                })));
+            }
+            let mut names: Vec<String> = vec![site.to_string(), format!("www.{site}")];
+            names.extend(hosts.iter().filter(|h| !names.contains(h)).cloned().collect::<Vec<_>>());
+            for origin in names.iter().flat_map(|h| [format!("https://{h}"), format!("http://{h}")]) {
+                let params = HSTRING::from(json!({ "origin": origin, "storageTypes": "all" }).to_string());
+                let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                let _ = webview.CallDevToolsProtocolMethod(&HSTRING::from("Storage.clearDataForOrigin"), &params, &done);
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // WebKit keeps data per site already (a record's name is the registrable domain).
+        use webkit2gtk::{WebContextExt, WebViewExt, WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
+        use wry::WebViewExtUnix;
+        let _ = hosts;
+        let Some(manager) = view.webview().context().and_then(|c| c.website_data_manager()) else { return };
+        let (site, remover) = (site.to_string(), manager.clone());
+        manager.fetch(WebsiteDataTypes::ALL, None::<&webkit2gtk::gio::Cancellable>, move |records| {
+            let mine: Vec<_> = records.unwrap_or_default().into_iter().filter(|r| r.name().is_some_and(|n| n == site)).collect();
+            if !mine.is_empty() {
+                remover.remove(WebsiteDataTypes::ALL, &mine.iter().collect::<Vec<_>>(), None::<&webkit2gtk::gio::Cancellable>, |_| {});
+            }
+        });
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // WebKit keeps data per site already (a record's display name is the registrable domain).
+        use objc2::{MainThreadMarker, rc::Retained};
+        use objc2_foundation::NSArray;
+        use objc2_web_kit::{WKWebsiteDataRecord, WKWebsiteDataStore};
+        let _ = (view, hosts);
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        // SAFETY: main-thread calls on the default store (the one Nook's tabs use); WebKit runs the blocks there.
+        unsafe {
+            let store = WKWebsiteDataStore::defaultDataStore(mtm);
+            let types = WKWebsiteDataStore::allWebsiteDataTypes(mtm);
+            let (site, remover, all) = (site.to_string(), store.clone(), types.clone());
+            let found = block2::RcBlock::new(move |records: std::ptr::NonNull<NSArray<WKWebsiteDataRecord>>| {
+                let mine: Vec<Retained<WKWebsiteDataRecord>> = records.as_ref().iter().filter(|r| r.displayName().to_string() == site).collect();
+                if !mine.is_empty() {
+                    remover.removeDataOfTypes_forDataRecords_completionHandler(&all, &NSArray::from_retained_slice(&mine), &block2::RcBlock::new(|| {}));
+                }
+            });
+            store.fetchDataRecordsOfTypes_completionHandler(&types, &found);
+        }
+    }
+}
+
+/// Linux: Shields' "Block cookies" (store::COOKIES) for a tab's engine context.
+#[cfg(target_os = "linux")]
+pub(crate) fn cookie_policy(view: &WebView, choice: &str) {
+    use webkit2gtk::{CookieAcceptPolicy, CookieManagerExt, WebContextExt, WebViewExt, WebsiteDataManagerExt};
+    use wry::WebViewExtUnix;
+    let policy = match choice {
+        "all" => CookieAcceptPolicy::Never,
+        "allow" => CookieAcceptPolicy::Always,
+        _ => CookieAcceptPolicy::NoThirdParty,
+    };
+    if let Some(cookies) = view.webview().context().and_then(|c| c.website_data_manager()).and_then(|m| m.cookie_manager()) {
+        cookies.set_accept_policy(policy);
+    }
 }

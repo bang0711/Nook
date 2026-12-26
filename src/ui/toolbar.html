@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <style>
   /* --sidebar, --rail, --gap and --top must match SIDEBAR_W, RAIL_W, GAP and TOP_H in window.rs:
-     the page webview floats in the space they leave. --top is the title row (32) + address row (44). */
+     the page webview floats in the space they leave. --top is the title row (28) + address row (44). */
   :root {
-    --sidebar: 240px; --rail: 52px; --gap: 8px; --top: 76px; --preview-w: 300px; /* PREVIEW_W in menus.rs */
+    --sidebar: 240px; --rail: 52px; --gap: 8px; --top: 72px; --preview-w: 300px; /* PREVIEW_W in menus.rs */
     /* js/corners.js repeats --bg exactly. */
     --bg: linear-gradient(160deg, #ece7f6, #f4ece6);
     /* Glass: a milky tint, a bright hairline edge and a highlight along the top. */
     --glass: rgb(255 255 255 / .55); --glass-edge: rgb(255 255 255 / .75); --glass-hi: rgb(255 255 255 / .9);
     --text: #2b2633; --muted: #6f6878;
     --hover: rgb(255 255 255 / .45); --active: rgb(255 255 255 / .85);
-    --field: rgb(255 255 255 / .6); --ring: #7c5cd6;
+    --field: rgb(255 255 255 / .6); --ring: #7c5cd6; --well: rgb(255 255 255 / .82);
     --panel: #fbf8fd; --pick: rgb(124 92 214 / .12);
     --shadow: 0 1px 2px rgb(40 20 60 / .08), 0 4px 16px rgb(40 20 60 / .10);
     --edge: rgb(40 20 60 / .10); --warn: #b4412f;
@@ -26,7 +26,7 @@
       --glass: rgb(255 255 255 / .06); --glass-edge: rgb(255 255 255 / .1); --glass-hi: rgb(255 255 255 / .07);
       --text: #ece8f1; --muted: #a59eb0;
       --hover: rgb(255 255 255 / .06); --active: rgb(255 255 255 / .12);
-      --field: rgb(255 255 255 / .07); --ring: #b49cff;
+      --field: rgb(255 255 255 / .07); --ring: #b49cff; --well: rgb(0 0 0 / .24);
       --panel: #2a2431; --pick: rgb(180 156 255 / .16);
       --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 6px 20px rgb(0 0 0 / .35);
       --edge: rgb(255 255 255 / .08); --warn: #f08b78;
@@ -39,7 +39,7 @@
     --glass: rgb(255 255 255 / .07); --glass-edge: rgb(255 255 255 / .11); --glass-hi: rgb(255 255 255 / .08);
     --text: #ece8f1; --muted: #b0a6c2;
     --hover: rgb(255 255 255 / .07); --active: rgb(255 255 255 / .13);
-    --field: rgb(255 255 255 / .08); --ring: #b49cff;
+    --field: rgb(255 255 255 / .08); --ring: #b49cff; --well: rgb(0 0 0 / .24);
     --panel: #2c2438; --pick: rgb(180 156 255 / .18);
     --edge: rgb(255 255 255 / .09); --warn: #f08b78;
     color-scheme: dark;
@@ -56,24 +56,32 @@
   .icon:hover { color: var(--text); }
   svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-  /* Row 1: window title and window buttons. Row 2: page navigation and the address bar. */
-  #titlebar { height: 32px; display: flex; align-items: center; gap: 8px; padding-left: 12px; }
-  #title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+  /* Row 1: window title and window buttons (28px, like Brave's and macOS's title bars). Row 2: page navigation and the
+     address bar. */
+  #titlebar { height: 28px; display: flex; align-items: center; gap: 8px; padding-left: 10px; }
+  #title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); opacity: .85; font-size: 12px; }
   #private-pill { display: none; padding: 2px 8px; border-radius: 999px; background: var(--active); color: var(--text); font-size: 11px; font-weight: 600; }
   body.private #private-pill { display: block; }
-  .win { width: 46px; height: 32px; border-radius: 0; justify-content: center; color: var(--muted); }
-  .win:hover { color: var(--text); }
+  .win { width: 46px; height: 28px; border-radius: 0; justify-content: center; color: var(--text); }
+  .win svg { width: 14px; height: 14px; stroke-width: 1.3; } /* thin, like Windows' own */
   #quit:hover { background: #d9363e; color: #fff; }
   /* macOS keeps its own red/yellow/green buttons at the left of this row. */
   body.mac .win { display: none; }
   body.mac #titlebar { padding-left: 78px; }
 
-  #toolbar { height: 44px; display: flex; align-items: center; gap: 2px; padding: 0 var(--gap) 4px; }
-  /* As wide as there's room for up to 860px (Brave-like), centred between the buttons; suggestions match it. */
-  #field { flex: 1; min-width: 0; max-width: 860px; height: 34px; margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 12px; border-radius: 17px; background: var(--field); box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi); color: var(--muted); }
+  /* Like Brave's: the address bar is centred on the window, up to 1080px wide, and gives way to the buttons on
+     either side when the window is narrow. Suggestions match its width. */
+  #toolbar { height: 44px; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 1080px) minmax(max-content, 1fr); align-items: center; gap: 8px; padding: 0 var(--gap) 4px; }
+  .tools { display: flex; align-items: center; gap: 2px; }
+  .tools.end { justify-content: flex-end; }
+  #toolbar .tools > .icon { color: var(--text); }
+  #toolbar .tools > .icon svg { width: 17px; height: 17px; }
+  #field { min-width: 0; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; border-radius: 8px; background: var(--well); box-shadow: inset 0 0 0 1px var(--edge); color: var(--muted); }
   #field:focus-within { outline: 2px solid var(--ring); outline-offset: -2px; }
-  #reload { margin-right: 6px; }
-  #site { display: flex; }
+  #site { display: flex; align-items: center; gap: 6px; flex: none; }
+  /* Nook's own pages: its logo and name before the address, like Brave's "Brave" chip. */
+  #site .name { color: var(--text); font-weight: 600; }
+  #site .logo { width: 16px; height: 16px; stroke: none; }
   #site.http { color: var(--warn); }
   #url { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
   #url::placeholder { color: var(--muted); }
@@ -82,6 +90,12 @@
   #star:hover { color: var(--text); }
   #star.on { color: var(--ring); }
   #star.on svg { fill: currentColor; }
+  /* Shields, at the field's right end like Brave's: the count of what it blocked on this page (Windows). */
+  #shields { position: relative; width: 26px; height: 26px; flex: none; justify-content: center; border-radius: 13px; color: var(--ring); }
+  #shields svg { width: 16px; height: 16px; }
+  #shields.down { color: var(--muted); }
+  #shields .badge { position: absolute; top: -1px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px;
+    background: var(--ring); color: var(--panel); font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; pointer-events: none; }
   #zoom { height: 24px; padding: 0 8px; border-radius: 12px; background: var(--active); color: var(--text); font-size: 12px; }
   #find { display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 2px 0 12px; margin-right: 4px; border-radius: 17px; background: var(--field); box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi); }
   #find:focus-within { outline: 2px solid var(--ring); outline-offset: -2px; }
@@ -213,10 +227,14 @@
   #menu, #sub { display: none; }
   /* The overlay is see-through (except on Windows, where Nook clips it to the same rounded shape), so the
      menu draws its own rounded panel and the page shows around its corners. */
-  html:has(body.menu:not(.peeking)), body.flyout.menu:not(.peeking) { background: transparent; }
+  html:has(body.menu), body.flyout.menu { background: transparent; }
   body.menu:not(.peeking) #sidebar { display: none; }
-  /* A tab's menu opened from the peek sidebar (menus.rs's peek_menu) sits over the sidebar, which stays. A clear
-     cover takes clicks beside the menu, so they close it instead of acting on the sidebar under it. */
+  /* A tab's menu opened from the peek sidebar (menus.rs's peek_menu) sits beside it, in an overlay widened to hold
+     both: the sidebar takes the backdrop the body had, and the rest is see-through. A clear cover takes clicks
+     beside the menu, so they close it instead of acting on the sidebar under it. */
+  body.flyout.menu.peeking { border: 0; }
+  body.flyout.menu.peeking #sidebar { background: var(--bg); background-size: var(--w, 100vw) var(--h, 100vh);
+    background-position: 0 calc(-1 * var(--top)); border-right: 1px solid var(--edge); }
   body.menu.peeking::after { content: ''; position: fixed; inset: 0; z-index: 9; }
   body.menu.peeking #menu { z-index: 10; }
   /* Row and title heights must match MENU_ROW and the title allowance in menus.rs's menu(). */
@@ -304,6 +322,33 @@
   .bm .pick span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .bm .pick svg { flex: none; color: var(--muted); transition: transform .2s cubic-bezier(.16, 1, .3, 1); }
   .bm .pick[aria-expanded=true] svg { transform: rotate(180deg); }
+  /* Tab search (menus.rs's tab_search): its height comes from there; the list scrolls under the search field. */
+  .ts { display: flex; flex-direction: column; }
+  .ts-q { flex: none; height: 40px; display: flex; align-items: center; gap: 10px; margin: 0 0 6px; padding: 0 12px; border-radius: 8px; background: var(--field); color: var(--muted); }
+  .ts-q:focus-within { box-shadow: 0 0 0 2px var(--ring); }
+  .ts-q input { flex: 1; min-width: 0; border: 0; padding: 0; background: none; outline: none; color: var(--text); font: inherit; }
+  .ts-q input::-webkit-search-cancel-button { display: none; }
+  .ts-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+  .ts-list .item.on .label { font-weight: 600; }
+  .ts-list .item:focus-visible .rm { opacity: 1; }
+  /* The Shields panel (menus.rs's shields_card): .sh = SHIELDS_H there. */
+  .sh { flex: none; height: 176px; padding: 0 4px; display: flex; flex-direction: column; }
+  .sh-top { height: 56px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 6px; border-radius: 8px; cursor: pointer; }
+  .sh-top:hover { background: var(--hover); }
+  .sh-top > svg { width: 22px; height: 22px; color: var(--ring); }
+  .sh-top.down > svg { color: var(--muted); }
+  .sh-top div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .sh-top b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sh-top span { color: var(--muted); font-size: 12px; }
+  .sh-body { height: 74px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 6px; border-block: 1px solid var(--edge); }
+  .sh-body strong { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .sh-body p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+  .sh .item { margin-top: 6px; }
+  input.switch { appearance: none; position: relative; width: 34px; height: 20px; margin: 0; flex: none; border-radius: 10px; background: var(--edge); cursor: pointer; transition: background .15s; }
+  input.switch::before { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: transform .15s; }
+  input.switch:checked { background: var(--ring); }
+  input.switch:checked::before { transform: translateX(14px); }
+  input.switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   .bm-act { margin: auto 0 6px; display: flex; justify-content: flex-end; gap: 8px; }
   .bm-act button { height: 32px; padding: 0 16px; border: 1px solid var(--edge); }
   .bm-act button:hover { background: var(--hover); }
@@ -343,16 +388,22 @@
   <button class="win" id="quit" aria-label="Close window" title="Close window" onclick="send('quit')"><svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>
 </header>
 <div id="toolbar">
+  <div class="tools">
   <button class="icon" id="collapse" onclick="send('collapse')"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
+  <button class="icon" id="tabsearch" hidden onclick="send('tabsearch')"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="7.5" cy="7.8" r="2"/><path d="m9 9.3 1.7 1.7"/></svg></button>
   <button class="icon" aria-label="Back" title="Back" onclick="send('back')"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5"/></svg></button>
   <button class="icon" aria-label="Forward" title="Forward" onclick="send('forward')"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5"/></svg></button>
   <button class="icon" id="reload" onclick="send(state.loading ? 'stop' : 'reload')"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/></svg></button>
+  <button class="icon" id="home" aria-label="Home" title="Home" hidden onclick="send('go:nook://newtab')"><svg viewBox="0 0 16 16"><path d="M2.5 7.5 8 3l5.5 4.5V13a.5.5 0 0 1-.5.5h-3v-4H6v4H3a.5.5 0 0 1-.5-.5z"/></svg></button>
+  </div>
   <label id="field">
     <span id="site"></span>
     <input id="url" aria-label="Address" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
     <button id="zoom" hidden onclick="send('zoom:reset')"></button>
+    <button id="shields" hidden onclick="send('shields:' + Math.round(this.getBoundingClientRect().right))"><svg viewBox="0 0 16 16"><path d="M8 1.8 3.2 3.8v3.4c0 3 2 5.6 4.8 6.8 2.8-1.2 4.8-3.8 4.8-6.8V3.8z"/></svg><span class="badge" hidden></span></button>
     <button id="star" hidden onclick="send('bookmark:' + Math.round(this.getBoundingClientRect().right))"><svg viewBox="0 0 16 16"><path d="m8 1.8 1.9 3.9 4.2.6-3 3 .7 4.2L8 11.5l-3.8 2 .7-4.2-3-3 4.2-.6z"/></svg></button>
   </label>
+  <div class="tools end">
   <div id="find" role="search" hidden>
     <input id="find-text" aria-label="Find in page" spellcheck="false" placeholder="Find in page">
     <span id="find-count" aria-live="polite"></span>
@@ -362,6 +413,7 @@
   </div>
   <button class="icon" id="dl" aria-label="Downloads" hidden onclick="send('downloads-menu')"><svg viewBox="0 0 16 16"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg></button>
   <button class="icon" id="more" aria-label="Menu" title="Menu" onclick="send('menu')"><svg viewBox="0 0 16 16"><circle class="dots" cx="3.5" cy="8" r="1.2"/><circle class="dots" cx="8" cy="8" r="1.2"/><circle class="dots" cx="12.5" cy="8" r="1.2"/></svg></button>
+  </div>
 </div>
 <div id="progress" hidden></div>
 <aside id="sidebar"><div id="tabs" role="list" aria-label="Tabs"></div></aside>
@@ -372,6 +424,9 @@
 <script>
   const send = (m) => window.ipc.postMessage(m);
   const flyout = window.__nookFlyout === true; // set by Nook for the overlay copy of this page
+  const TOP = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--top')); // TOP_H in window.rs
+  // Nook's alcove (assets/icon.svg), for its own pages in the address bar.
+  const LOGO = '<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a98bff"/><stop offset="1" stop-color="#5d3bc9"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#lg-a)"/><path d="M17 51V30a15 15 0 0 1 30 0v21z" fill="#2a1f45"/><circle cx="32" cy="34" r="6.5" fill="#ffd27a"/></svg>';
   document.body.classList.toggle('flyout', flyout);
   document.body.classList.toggle('private', window.__nookPrivate === true);
   const mac = navigator.platform.startsWith('Mac');
@@ -701,6 +756,8 @@
     bm = null;
     if (spec.bookmark) { const [pic, form] = bookmarkCard(spec.bookmark); rows.unshift(pic); rows.push(form); } // picture above the title
     else if (spec.login) rows.push(loginCard(spec.login));
+    else if (spec.shields) rows.push(shieldsCard(spec.shields));
+    else if (spec.tabsearch) rows.push(tabSearchCard(spec.tabsearch, spec.update));
     else if (!spec.items.length) rows.push(el('p', { className: 'empty', textContent: spec.empty || '' }));
     rows.push(...menuRows(spec.items));
     // A submenu, when menus.rs made room for it: spec.layout is [menu, submenu], each x, y, w, h.
@@ -721,6 +778,7 @@
     // The list, so no item shows a focus ring until arrows/Tab; the bookmark card's name, selected for retyping.
     if (spec.bookmark) requestAnimationFrame(() => $('bm-name').select());
     else if (spec.login) requestAnimationFrame(() => $('pw-save').focus());
+    else if (spec.tabsearch) requestAnimationFrame(() => $('ts-q').focus());
     else if (!isSuggest) requestAnimationFrame(() => $('menu').focus());
   }
   // The star's card (menus.rs's bookmark_card): b is {tab, url, name, folder, folders}. Name and folder save as
@@ -832,6 +890,54 @@
     return el('div', { className: 'bm' }, el('label', { htmlFor: 'pw-user', textContent: 'Username on ' + l.site }), user,
       el('label', { htmlFor: 'pw-pass', textContent: 'Password' }), el('div', { className: 'pwf' }, pass, eye), el('div', { className: 'bm-act' }, never, ok));
   }
+
+  // The Shields panel (menus.rs's shields_card): c is {site, up, blocked, count}. The switch puts Shields down on
+  // the site, or back up; Nook reopens the page and draws the panel again.
+  function shieldsCard(c) {
+    const sw = el('input', { type: 'checkbox', className: 'switch', role: 'switch', id: 'sh-switch', checked: c.up, onchange: () => send('shields-toggle') });
+    const top = el('label', { className: 'sh-top' + (c.up ? '' : ' down'), htmlFor: 'sh-switch' },
+      el('div', {}, el('b', { textContent: c.site }), el('span', { textContent: c.up ? 'Shields are up' : 'Shields are down' })), sw);
+    top.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 16 16"><path d="' + (c.up ? SHIELD : SHIELD + 'M3 3l10 10') + '"/></svg>');
+    const body = el('div', { className: 'sh-body' });
+    if (!c.up) body.append(el('p', { textContent: 'Ads, trackers, fingerprinting protection and script blocking are off on this site.' }));
+    else if (c.count) body.append(el('strong', { textContent: c.blocked }), el('p', { textContent: c.blocked === 1 ? 'tracker or ad blocked on this page' : 'trackers and ads blocked on this page' }));
+    else body.append(el('p', { textContent: 'Blocking trackers and ads on this site, as set in Shields settings.' }));
+    const more = el('button', { type: 'button', className: 'item', onclick: () => send('shields-settings') }, el('span', { className: 'label', textContent: 'Shields settings' }));
+    more.insertAdjacentHTML('afterbegin', svg('settings'));
+    return el('div', { className: 'sh' }, top, body, more);
+  }
+  // Tab search (menus.rs's tab_search): c is {open, closed, h}, menu items each; typing filters them here. The
+  // query survives the redraw after a tab is closed from the list (keep).
+  let tsQuery = '';
+  function tabSearchCard(c, keep) {
+    if (!keep) tsQuery = '';
+    const list = el('div', { className: 'ts-list' });
+    const q = el('input', { id: 'ts-q', type: 'search', placeholder: 'Search tabs', ariaLabel: 'Search tabs', spellcheck: false, autocomplete: 'off', value: tsQuery });
+    let first = null;
+    const draw = () => {
+      tsQuery = q.value;
+      const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = (it) => words.every((w) => (it.label + ' ' + it.detail).toLowerCase().includes(w));
+      const open = c.open.filter(hit), closed = c.closed.filter(hit);
+      first = open[0] || closed[0];
+      const items = [];
+      if (open.length) items.push({ heading: 'Open tabs' }, ...open);
+      if (closed.length) items.push({ heading: 'Recently closed' }, ...closed);
+      const rows = menuRows(items);
+      rows.forEach((row, k) => row.classList.toggle('on', !!items[k].active)); // one row per item
+      list.replaceChildren(...(rows.length ? rows : [el('p', { className: 'empty', textContent: 'No tabs match' })]));
+    };
+    q.addEventListener('input', draw);
+    q.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector('.item')?.focus(); }
+      else if (e.key === 'Enter' && first) { e.preventDefault(); send(first.cmd); }
+    });
+    draw();
+    const field = el('label', { className: 'ts-q' }, q);
+    field.insertAdjacentHTML('afterbegin', svg('search'));
+    return el('div', { className: 'ts', style: 'height: ' + c.h + 'px' }, field, list);
+  }
+  const SHIELD = 'M8 1.8 3.2 3.8v3.4c0 3 2 5.6 4.8 6.8 2.8-1.2 4.8-3.8 4.8-6.8V3.8z';
 
   // Overlay only: a menu opened over the peek sidebar closed. Back to the sidebar, which closes as well if the
   // pointer left while the menu was up (its mouseleave was ignored then).
@@ -972,6 +1078,7 @@
     check: '<path d="m3.5 8.5 3 3 6-7"/>',
     up: '<path d="M8 13V3M4 7l4-4 4 4"/>',
     down: '<path d="M8 3v10M4 9l4 4 4-4"/>',
+    unload: '<path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z"/>',
     duplicate: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
     trash: '<path d="M2.5 4.5h11M6.5 7.5v4M9.5 7.5v4M3.8 4.5l.7 9h7l.7-9M6 4.5v-2h4v2"/>',
     close: '<path d="m4.5 4.5 7 7m0-7-7 7"/>',
@@ -1064,7 +1171,7 @@
     }
     if (!g.pinned) head.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      send('groupmenu:' + g.id + ',' + e.clientX + ',' + (e.clientY + (flyout ? 76 : 0)));
+      send('groupmenu:' + g.id + ',' + e.clientX + ',' + (e.clientY + (flyout ? TOP : 0)));
     });
     return head;
   }
@@ -1084,7 +1191,7 @@
     img.src = src;
   }
   let lastSnap = 0;
-  $('tabs').addEventListener('mouseenter', () => { if (performance.now() - lastSnap > 2000) { lastSnap = performance.now(); send('snap'); } });
+  $('tabs').addEventListener('mouseenter', () => { if (state.pictures && performance.now() - lastSnap > 2000) { lastSnap = performance.now(); send('snap'); } });
   // The tab hovered (by id, so it survives re-renders), the delay before its card shows, and when one last hid:
   // moving from tab to tab shows the next card at once, like tooltips do. In the full sidebar the card is drawn by
   // the overlay, right of the sidebar over the page (remote: what was last asked of Nook); in the peek sidebar,
@@ -1188,6 +1295,7 @@
     const now = performance.now();
     animateFolds(s, now); // before state and rowById change: it copies the rows a section's folding hides
     state = s;
+    if (!s.pictures) thumbs.clear(); // Settings › Appearance: cards without pictures, so none are kept
     animateTabs(s.tabs.map((t) => t.id), now); // before rowById is reset: it copies closing rows from it
     rowById = new Map();
     const rows = [];
@@ -1234,7 +1342,7 @@
       row.addEventListener('auxclick', (e) => { if (e.button === 1) send('close:' + i); });
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        send('tabmenu:' + i + ',' + e.clientX + ',' + (e.clientY + (flyout ? 76 : 0))); // the overlay sits --top lower
+        send('tabmenu:' + i + ',' + e.clientX + ',' + (e.clientY + (flyout ? TOP : 0))); // the overlay sits --top lower
       });
       // Drag to reorder; dropping among pinned tabs pins it.
       row.addEventListener('mouseenter', () => hoverTab(t.id));
@@ -1295,21 +1403,34 @@
     $('progress').hidden = !s.loading;
     const site = $('site');
     const kind = { https: ['lock', 'Connection is secure'], http: ['open', 'Not secure: this page isn’t encrypted'], internal: ['nook', 'Nook page'] }[s.secure] || ['search', ''];
-    site.innerHTML = svg(kind[0]);
+    site.innerHTML = s.secure === 'internal' ? LOGO + '<span class="name">Nook</span>' : svg(kind[0]);
     site.className = s.secure;
     site.title = kind[1];
     site.setAttribute('role', kind[1] ? 'img' : 'presentation');
     if (kind[1]) site.setAttribute('aria-label', kind[1]); else site.removeAttribute('aria-label');
     const zoom = $('zoom');
-    zoom.hidden = Math.abs(s.zoom - 1) < 0.001;
+    zoom.hidden = Math.abs(s.zoom - s.zoomDefault) < 0.001; // Settings › Appearance › Page zoom
     zoom.textContent = Math.round(s.zoom * 100) + '%';
-    zoom.title = zoom.ariaLabel = 'Zoom ' + zoom.textContent + ' — reset to 100%';
+    zoom.title = zoom.ariaLabel = 'Zoom ' + zoom.textContent + ' — reset to ' + Math.round(s.zoomDefault * 100) + '%';
+    $('home').hidden = !s.home;
+    const ts = $('tabsearch');
+    ts.hidden = !s.tabSearch;
+    ts.title = ts.ariaLabel = 'Search tabs (' + MOD + (mac ? '⇧A' : 'Shift+A') + ')';
     // Web pages only, like Brave.
     const star = $('star');
     star.hidden = s.secure !== 'https' && s.secure !== 'http';
     star.classList.toggle('on', s.bookmarked);
     star.ariaPressed = String(!!s.bookmarked);
-    star.title = star.ariaLabel = s.bookmarked ? 'Remove bookmark' : 'Bookmark this tab (' + (/Mac/.test(navigator.platform) ? '⌘D' : 'Ctrl+D') + ')';
+    star.title = star.ariaLabel = s.bookmarked ? 'Edit bookmark' : 'Bookmark this tab (' + (/Mac/.test(navigator.platform) ? '⌘D' : 'Ctrl+D') + ')';
+    // Shields, on websites: down shows grey; the count of blocked items when there's one to show.
+    const shields = $('shields'), info = s.shields, n = info && info.up && info.count ? info.blocked : 0;
+    shields.hidden = !info;
+    if (info) {
+      shields.classList.toggle('down', !info.up);
+      shields.lastChild.hidden = !n;
+      shields.lastChild.textContent = n > 99 ? '99+' : n;
+      shields.title = shields.ariaLabel = info.up ? 'Shields are up' + (n ? ' — ' + n + ' blocked' : '') : 'Shields are down on ' + info.site;
+    }
     $('dl').hidden = !s.downloads;
     $('dl').classList.toggle('busy', s.downloading);
     setMaximized(s.maximized);
