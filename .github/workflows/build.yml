@@ -1,6 +1,6 @@
 # Tests and builds Nook on Linux, Windows and macOS (Apple Silicon and Intel), plus installers:
 # .deb and AppImage (Linux), an NSIS setup .exe (Windows), .app and .dmg (macOS).
-# Each run uploads them; download them from the run's summary page.
+# Each run uploads them; download them from the run's summary page. A version tag also publishes them.
 name: Build
 
 on:
@@ -16,9 +16,6 @@ jobs:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, bin: nook, formats: "deb,appimage" }
           - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, bin: nook.exe, formats: nsis }
-          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin, bin: nook, formats: "app,dmg" }
-          # Intel Macs: cross-built on the Apple Silicon runner, so its tests can't run there.
-          - { name: macos-x86_64, os: macos-latest, target: x86_64-apple-darwin, bin: nook, formats: "app,dmg", cross: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +40,6 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Test
-        if: ${{ !matrix.cross }}
         run: cargo test --locked --target ${{ matrix.target }}
 
       # Panics abort with no message: about 18% smaller. The installers below package this same binary.
@@ -79,11 +75,60 @@ jobs:
             target/packages/*.deb
             target/packages/*.AppImage
             target/packages/*-setup.exe
-            target/packages/*.dmg
+          if-no-files-found: error
+
+  # Both kinds of Mac on one machine: GitHub has few, and waiting for one takes longer than building. Not for each
+  # push to main, so a release asks for one Mac, not two.
+  mac:
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly-2026-12-22
+          components: rust-src
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+
+      # Apple Silicon only: the machine is one, so the Intel build's tests can't run there.
+      - name: Test
+        run: cargo test --locked --target aarch64-apple-darwin
+
+      - name: Build
+        env:
+          RUSTFLAGS: -Zunstable-options -Cpanic=immediate-abort
+        run: cargo +nightly-2026-12-22 build --locked --profile dist -Z build-std=std,panic_abort --target aarch64-apple-darwin --target x86_64-apple-darwin
+
+      - name: Installers
+        run: |
+          cargo install cargo-packager --locked
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo packager --profile dist --target $target --formats app,dmg
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nook-macos-arm64
+          path: target/aarch64-apple-darwin/dist/nook
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nook-macos-x86_64
+          path: target/x86_64-apple-darwin/dist/nook
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nook-macos-installers
+          path: target/packages/*.dmg
           if-no-files-found: error
 
   # Pushing a tag like v0.2.0 (matching Cargo.toml's version) publishes a GitHub Release. Nook's update check
-  # (src/update.rs) reads the latest one and downloads the bare binary named for its system.
+  # (src/update.rs) reads the latest one and downloads the bare binary named for its system. It doesn't wait for the
+  # Mac: release-mac adds those files when they're ready, and until then Nook on a Mac says the version isn't out
+  # for it yet.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -102,6 +147,7 @@ jobs:
           cat .github/release-footer.md >> notes.md
       - uses: actions/download-artifact@v4
         with:
+          pattern: nook-{linux,windows}-*
           path: artifacts
       - name: Publish
         env:
@@ -118,3 +164,23 @@ jobs:
           done
           ls -l out
           gh release create "$GITHUB_REF_NAME" out/* --title "Nook ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes
+
+  release-mac:
+    needs: [release, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nook-macos-*
+          path: artifacts
+      - name: Add the Mac files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out
+          cp artifacts/nook-macos-installers/* out/
+          for name in nook-macos-arm64 nook-macos-x86_64; do cp "artifacts/$name/nook" "out/$name"; done
+          ls -l out
+          gh release upload "$GITHUB_REF_NAME" out/* --clobber --repo "$GITHUB_REPOSITORY"

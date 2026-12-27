@@ -1610,7 +1610,8 @@ function render(s) {
 for (const b of document.querySelectorAll('[data-send]')) b.onclick = () => send(b.dataset.send);
 // Ctrl+D works with the bookmark button hidden too: from the address bar then.
 const edge = (id, side) => Math.round($($(id).hidden ? 'field' : id).getBoundingClientRect()[side]);
-$('reload').onclick = () => send(state.loading ? 'stop' : 'reload');
+// The second click of a double-click doesn't stop what the first one started.
+$('reload').onclick = (e) => { if (!state.loading) send('reload'); else if (e.detail < 2) send('stop'); };
 $('star').onclick = () => send('bookmark:' + edge('star', 'left'));
 $('site').onclick = () => send('site:' + edge('site', 'left'));
 $('shields').onclick = () => send('shields:' + edge('shields', 'right'));

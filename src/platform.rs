@@ -108,6 +108,81 @@ pub(crate) fn when_drawn(view: &WebView, done: impl FnOnce() + 'static) {
     let _ = (view, done);
 }
 
+/// Tells `changed` when the tab sets off for a page (true), which is before the site answers, and when it's done with
+/// it or gave up (false). wry only says when the answer comes in.
+/// shortcut: not on macOS, where wry has no such moment and says nothing when a site can't be reached: observe WKWebView's "loading" (KVO) if the button should change sooner there.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch_loading(view: &WebView, changed: impl Fn(bool) + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::{cell::Cell, rc::Rc};
+        use webview2_com::{NavigationCompletedEventHandler, NavigationStartingEventHandler};
+        use wry::WebViewExtWindows;
+        // Leaving for another page ends the one before, sometimes after the new one started: only the last counts.
+        let (changed, last) = (Rc::new(changed), Rc::new(Cell::new(0)));
+        let (changed2, last2) = (changed.clone(), last.clone());
+        let starting = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            let mut id = 0;
+            // SAFETY: reads a number from the event WebView2 is raising, on its thread.
+            args.map_or(Ok(()), |a| unsafe { a.NavigationId(&mut id) })?;
+            if last.replace(id) != id {
+                changed(true); // once, not again for its redirects
+            }
+            Ok(())
+        }));
+        let completed = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+            let mut id = 0;
+            // SAFETY: as above.
+            args.map_or(Ok(()), |a| unsafe { a.NavigationId(&mut id) })?;
+            if last2.get() == id {
+                changed2(false);
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // SAFETY: COM calls on a live webview, on the UI thread that owns it.
+        unsafe {
+            let _ = view.webview().add_NavigationStarting(&starting, &mut token);
+            let _ = view.webview().add_NavigationCompleted(&completed, &mut token);
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::{LoadEvent, WebViewExt};
+        use wry::WebViewExtUnix;
+        view.webview().connect_load_changed(move |_, event| match event {
+            LoadEvent::Started => changed(true),
+            LoadEvent::Finished => changed(false), // also when it failed
+            _ => {}
+        });
+    }
+}
+
+/// Stops loading, also a page the site hasn't answered for yet, which window.stop() in the page before can't.
+pub(crate) fn stop(view: &WebView) -> wry::Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use wry::WebViewExtWindows;
+        // SAFETY: a COM call on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.webview().Stop() };
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::WebViewExt;
+        use wry::WebViewExtUnix;
+        view.webview().stop_loading();
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use wry::WebViewExtMacOS;
+        // SAFETY: a plain method of a live WKWebView, on the main thread.
+        unsafe { view.webview().stopLoading() };
+        Ok(())
+    }
+}
+
 /// Calls `changed` when the page's back and forward list changes, also by a site that switches pages without loading.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn watch_history(view: &WebView, changed: impl Fn() + 'static) {

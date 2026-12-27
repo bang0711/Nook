@@ -132,13 +132,14 @@ Installers are made with [cargo-packager](https://github.com/crabnebula-dev/carg
 
 1. Bump `version` in `Cargo.toml`, add a `## <version>` section to `CHANGELOG.md` (it becomes the release's
    description; a tag without one doesn't release), and commit.
-2. Tag the commit and push the tag:
+2. Tag the commit and push both together:
    ```sh
-   git tag v0.2.0 && git push origin v0.2.0
+   git tag v0.2.0 && git push --atomic origin main v0.2.0
    ```
 
-GitHub Actions (`.github/workflows/build.yml`) tests and builds Linux, Windows and both kinds of Mac, then publishes
-a release with the installers and bare binaries. Nook's update check reads that release and swaps in the binary
+GitHub Actions (`.github/workflows/build.yml`) tests and builds Nook, then publishes a release with the installers and
+bare binaries: Linux and Windows after a few minutes, both kinds of Mac added once GitHub has a Mac free. If it gives
+up waiting for one, run the failed jobs again. Nook's update check reads that release and swaps in the binary
 named for its system.
 
 ## Project layout

@@ -39,6 +39,8 @@ pub(crate) struct Tab {
     /// The tab group it's in (a Group's id). Pinned tabs are never in one.
     pub(crate) group: Option<u32>,
     pub(crate) loading: bool,
+    /// The address you entered, shown until its page comes in, and whether the tab has set off for it.
+    pub(crate) going: Option<(String, bool)>,
     pub(crate) zoom: f64,
     pub(crate) blocked: Blocked,
     /// can_go() and the address when they last changed (Msg::History).
@@ -128,7 +130,7 @@ fn place(tabs: &mut Vec<Tab>, moving: impl Fn(&Tab) -> bool, before: Option<u32>
 
 impl Tab {
     pub(crate) fn new(id: u32, url: &str) -> Tab {
-        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, zoom: 1.0, blocked: Blocked::default(), #[cfg(not(target_os = "macos"))] history: Default::default() }
+        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, going: None, zoom: 1.0, blocked: Blocked::default(), #[cfg(not(target_os = "macos"))] history: Default::default() }
     }
 
     /// Whether there's a page to go back and forward to, for the toolbar's buttons.
@@ -637,6 +639,8 @@ impl Win {
         #[cfg(target_os = "windows")]
         {
             serve_pages(&view);
+            let p9 = s.proxy.clone();
+            watch_loading(&view, move |loading| drop(p9.send_event(Msg::Loading(id, loading))));
             view.load_url(url)?;
         }
         drop(blocked); // Windows' filter has its own handle
@@ -650,6 +654,8 @@ impl Win {
         adblock::apply(&view, s.settings.block_ads && s.settings.shields_up(url));
         #[cfg(target_os = "linux")]
         {
+            let p9 = s.proxy.clone();
+            watch_loading(&view, move |loading| drop(p9.send_event(Msg::Loading(id, loading))));
             permissions::watch(&view, id, s.proxy.clone());
             cookie_policy(&view, &s.settings.cookies);
         }
@@ -861,13 +867,14 @@ impl Win {
             .collect();
         let Some(active) = self.tabs.get(self.active) else { return Ok(()) };
         let url = active.url();
-        let secure = if internal(&url).is_some() { "internal" } else if url.starts_with("https://") { "https" } else if url.starts_with("http://") { "http" } else { "" };
+        // On its way to an address you entered: that one, with no lock until it's there.
+        let secure = if active.going.is_some() { "" } else if internal(&url).is_some() { "internal" } else if url.starts_with("https://") { "https" } else if url.starts_with("http://") { "http" } else { "" };
         let (back, forward) = active.can_go();
         let state = json!({
             "tabs": tabs,
             "active": self.active,
             // The start page leaves the address bar empty for typing, like other browsers.
-            "url": display_url(&url),
+            "url": display_url(active.going.as_ref().map_or(&url, |g| &g.0)),
             "secure": secure,
             "title": active.title,
             "loading": active.loading,
@@ -1023,8 +1030,8 @@ impl Win {
             "forward" => self.active_view().map_or(Ok(()), |v| v.go_forward())?,
             "reload" => self.active_view().map_or(Ok(()), |v| v.reload())?,
             "stop" => {
-                self.active_view().map_or(Ok(()), |v| v.evaluate_script("window.stop()"))?;
-                self.tabs[self.active].loading = false;
+                self.active_view().map_or(Ok(()), stop)?;
+                (self.tabs[self.active].loading, self.tabs[self.active].going) = (false, None);
                 self.render(s)?;
             }
             "go" => {
@@ -1039,6 +1046,8 @@ impl Win {
                 if let Some(view) = self.active_view() {
                     view.load_url(&target)?;
                     view.focus()?;
+                    // Not on macOS, where nothing says it couldn't be reached (watch_loading).
+                    self.tabs[self.active].going = cfg!(not(target_os = "macos")).then_some((target, false));
                 }
             }
             "new" => {
@@ -1492,7 +1501,7 @@ mod tests {
 /// switch to it.
 fn unload(tab: &mut Tab) -> Option<WebView> {
     tab.url = tab.url();
-    tab.loading = false;
+    (tab.loading, tab.going) = (false, None);
     (tab.playing, tab.speaker) = (false, false);
     tab.view.take()
 }

@@ -2,7 +2,7 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
-## 1.0.3
+## 1.0.4
 
 ### New
 - **Make Nook your default browser** in Settings › Get started, so links in other apps open in Nook. On Windows, Nook now also shows up in the list of browsers in Windows’ own settings.
@@ -14,6 +14,8 @@ Each version's section becomes its GitHub Release description (see the release j
 ### Fixed
 - YouTube no longer stops with “Something went wrong. Please try again later” (282054944) because ads are being blocked. Nook now asks YouTube for each video without ads instead of removing them afterwards. Putting Shields down on YouTube now also turns this off.
 - The address bar follows sites that switch pages without loading a new one.
+- Reload turns into a stop button, and the loading bar appears, the moment you click it or open a page, instead of once the site has answered. (On Windows and Linux.)
+- Stop also works while a site hasn’t answered yet, and leaves the page you were on as it was.
 
 ## 1.0.2
 

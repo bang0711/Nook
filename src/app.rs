@@ -12,8 +12,11 @@ pub(crate) enum Msg {
     Picture(u32),
     /// The page of a tab just switched to has drawn (Win::select).
     Drawn(u32),
-    /// A tab started (true) or finished (false) loading.
+    /// A tab's page came in (true: the site answered), or finished loading or failed to (false).
     Load(u32, bool),
+    /// A tab set off for a page (true), before the site answers, or is done with it (platform::watch_loading).
+    #[cfg(not(target_os = "macos"))]
+    Loading(u32, bool),
     /// A tab's back and forward list changed, or its address within the page (platform::watch_history).
     #[cfg(not(target_os = "macos"))]
     History(u32),
@@ -431,7 +434,10 @@ impl App {
                 self.offer_login(tab)?; // a page that sent a sign-in moved on
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 let win = &mut self.wins[w];
-                win.tabs[i].loading = started && win.tabs[i].view.is_some(); // not one put to sleep meanwhile
+                if started || cfg!(target_os = "macos") {
+                    win.tabs[i].loading = started && win.tabs[i].view.is_some(); // not one put to sleep meanwhile
+                    win.tabs[i].going = None;
+                }
                 if started {
                     // A new page: its own count, and on Linux and macOS the rules for its site (Shields up or down).
                     win.tabs[i].blocked.0.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -458,6 +464,18 @@ impl App {
                     }
                 }
                 win.render(&self.s)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            Msg::Loading(tab, loading) => {
+                let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
+                let t = &mut self.wins[w].tabs[i];
+                t.loading = loading && t.view.is_some();
+                match &mut t.going {
+                    Some(going) if loading => going.1 = true,
+                    Some((_, true)) => t.going = None,
+                    _ => {} // the page before it, given up for this one
+                }
+                self.wins[w].render(&self.s)?;
             }
             #[cfg(not(target_os = "macos"))]
             Msg::History(tab) => {
