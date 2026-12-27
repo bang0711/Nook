@@ -388,13 +388,17 @@ pub(crate) struct Win {
     pub(crate) bar_when: String,
     pub(crate) bar_empty: bool,
     /// Where the open menu is, and its width (menus.rs's resize_menu).
-    pub(crate) menu_at: (u32, u32, u32),
+    pub(crate) menu_at: (u32, u32, u32, u32),
+    /// A right-click menu is open over the bookmarks panel (menu_over).
+    pub(crate) over_panel: bool,
     /// Private windows: no history, no saved session, and site data that's forgotten when they close.
     pub(crate) private: bool,
     pub(crate) quitting: bool,
     /// Permission requests waiting for an answer (Linux; WebView2 and WebKit on macOS show their own): (tab, request,
     /// question, the page asking, what it wants).
     pub(crate) prompts: Vec<(u32, u32, String, String, &'static str)>,
+    /// The glass's colour at the page's corners (top left, top right, bottom left, bottom right), where it isn't plain.
+    corners: Vec<Option<[u8; 3]>>,
 }
 
 /// Settings › Appearance › Glass sidebar. macOS gives no pictures of pages to make it from (platform::snapshot).
@@ -435,7 +439,7 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
-        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0), shown: 0, leaving: None, held: false, private, quitting: false, prompts: Vec::new() })
+        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, shown: 0, leaving: None, held: false, private, quitting: false, prompts: Vec::new(), corners: Vec::new() })
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -472,7 +476,7 @@ impl Win {
     /// Moves one page to follow a sidebar that's `left` px wide, including its rounded-corner layer.
     pub(crate) fn place(&self, view: &WebView, left: u32) -> wry::Result<()> {
         self.set_page_bounds(view, self.page_rect(left))?;
-        view.evaluate_script(&format!("window.__nookLayout?.({left}, {})", self.top()))
+        view.evaluate_script(&format!("window.__nookLayout?.({left}, {}); window.__nookCorners?.({})", self.top(), json!(self.corners)))
     }
 
     fn set_page_bounds(&self, view: &WebView, bounds: Rect) -> wry::Result<()> {
@@ -1022,7 +1026,7 @@ impl Win {
         }
         // Choosing a menu item closes the menu (commands that open another menu show it again).
         // The sidebar's hover messages (previews, pictures) come while a menu is open too: they leave it alone.
-        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "menu-close" | "unsuggest" | "pick" | "snap" | "preview" | "preview-off" | "tabsearch-close") {
+        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "menu-close" | "unsuggest" | "pick" | "snap" | "corners" | "preview" | "preview-off" | "tabsearch-close") {
             self.close_menu()?;
         }
         match cmd {
@@ -1112,6 +1116,13 @@ impl Win {
             "preview-off" if self.overlay_mode == Overlay::Preview => self.hide_overlay()?,
             // The pointer came into the tab list: a fresh picture of the tab on screen, which you may be about to leave.
             "snap" => self.picture(s),
+            // The glass behind the page's corners, which the page draws (toolbar.js's pageCorners).
+            "corners" => {
+                self.corners = serde_json::from_str(arg).unwrap_or_default();
+                if let Some(view) = self.active_view() {
+                    view.evaluate_script(&format!("window.__nookCorners?.({})", json!(self.corners)))?;
+                }
+            }
             "next" => self.select(s, (self.active + 1) % self.tabs.len())?,
             "prev" => self.select(s, (self.active + self.tabs.len() - 1) % self.tabs.len())?,
             // Ctrl+1..8 pick that tab, Ctrl+9 the last one, like other browsers.

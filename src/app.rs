@@ -565,6 +565,7 @@ impl App {
                                 if let Some(menu) = win.over_peek { // the peek sidebar was here already
                                     clip(&win.overlay, &[(0, 0, SIDEBAR_W, h)], &[menu], win.host.window.scale_factor());
                                 }
+                                win.overlay.evaluate_script("cameIn()")?;
                             }
                         }
                     }
@@ -573,6 +574,12 @@ impl App {
                         if let Some(view) = win.active_view() {
                             let (proxy, menu) = (self.s.proxy.clone(), arg.to_string());
                             snapshot(view, move |picture| drop(proxy.send_event(Msg::Frost(id, menu, picture))));
+                        }
+                    }
+                    // Room for the bookmarks panel and the right-click menu over it (menus.rs's menu_over).
+                    "over-size" => {
+                        if let (true, Some((width, height))) = (win.over_panel, arg.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))) {
+                            win.overlay.set_bounds(rect(win.menu_at.0, win.menu_at.1, width, height))?;
                         }
                     }
                     // Windows: the panels on show (a submenu opened or closed), to clip the overlay to.

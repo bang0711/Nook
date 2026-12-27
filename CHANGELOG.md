@@ -2,6 +2,15 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.0.5
+
+### Changed
+- The sidebar and toolbar are no longer separate rounded boxes: the glass is one sheet behind the whole window, with no outline, and the page sits on it.
+
+### Fixed
+- Menus, dropdowns and tab previews fade and zoom in again as they open. Since 1.0.2 the animation played before the menu was on screen, so they just popped up.
+- Right-clicking something in the bookmarks list no longer closes the list: the menu opens over it. The list also stays open after you delete, sort or undo from there.
+
 ## 1.0.4
 
 ### New

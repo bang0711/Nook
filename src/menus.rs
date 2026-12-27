@@ -125,6 +125,7 @@ impl Win {
     pub(crate) fn hide_overlay(&mut self) -> wry::Result<()> {
         self.let_go()?;
         self.overlay_mode = Overlay::Hidden;
+        self.over_panel = false;
         self.bubble = false;
         self.logins = false;
         self.over_peek = None;
@@ -193,6 +194,7 @@ impl Win {
         self.bubble = false;
         self.logins = false;
         self.over_peek = None;
+        self.over_panel = false;
         let (w, h) = self.host.size();
         let menu_h = menu_height(&spec);
         let (mut x, mut width, mut height) = (x, width, menu_h);
@@ -218,7 +220,7 @@ impl Win {
         let open = (mode == Overlay::Suggest || spec["update"] == true) && self.overlay_mode == mode;
         let seq = self.place_overlay(open, x, y, width, height)?;
         self.overlay_mode = mode;
-        self.menu_at = (x, y, width);
+        self.menu_at = (x, y, width, height);
         spec["at"] = json!([x, y, width, height]); // where the overlay will sit, so the glass lines its backdrop up with the window's
         #[cfg(target_os = "windows")]
         round_corners(&self.overlay, &[panel], self.host.window.scale_factor());
@@ -229,6 +231,20 @@ impl Win {
         Ok(())
     }
 
+    /// The right-click menu of something in the open panel (the bookmarks), at (x, y) in the window: over the panel,
+    /// which stays. The overlay grows to hold both, to the right and down only, so the panel doesn't move; toolbar.js's
+    /// overMenu says when ("over-size"), and resize_menu takes it back.
+    pub(crate) fn menu_over(&mut self, items: Vec<Value>, x: u32, y: u32, width: u32) -> wry::Result<()> {
+        let (w, h) = self.host.size();
+        let (left, top, panel_w, panel_h) = self.menu_at;
+        let mut spec = json!({ "items": items });
+        let height = menu_height(&spec).min(h.saturating_sub(top + 4));
+        let at = (x.min(w.saturating_sub(width + 4)).saturating_sub(left), y.min(h.saturating_sub(height + 4)).saturating_sub(top), width, height);
+        spec["layout"] = json!([(0, 0, panel_w, panel_h), at]);
+        self.over_panel = true;
+        self.overlay.evaluate_script(&format!("overMenu({spec})"))
+    }
+
     /// The open card is `rows` px tall now, without its padding (the bookmarks panel's, as its folders open).
     /// `shown`: how much of that Windows shows, while a folder slides open or shut.
     #[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
@@ -236,8 +252,10 @@ impl Win {
         if self.overlay_mode != Overlay::Menu {
             return Ok(());
         }
-        let (x, y, width) = self.menu_at;
+        let (x, y, width, _) = self.menu_at;
         let height = (rows + 14).min(self.host.size().1.saturating_sub(y + GAP));
+        self.menu_at.3 = height;
+        self.over_panel = false;
         #[cfg(target_os = "windows")]
         round_corners(&self.overlay, &[(0, 0, width, height.min(shown + 14))], self.host.window.scale_factor());
         match &mut self.overlay_at {

@@ -277,6 +277,7 @@ impl Win {
     }
 
     /// The right-click menu of a bookmark (`{url, x, y}`), a folder (`{folder, x, y}`) or the bar itself (`{x, y}`).
+    /// `over`: it's one in the panel, which stays open under the menu.
     fn bookmarks_menu(&mut self, s: &Shared, v: &Value, undo: bool) -> wry::Result<()> {
         let at = |key: &str| v[key].as_f64().unwrap_or(0.0).max(0.0) as u32;
         let (x, y) = (at("x"), at("y"));
@@ -316,6 +317,9 @@ impl Win {
         let mut bar = item("window", if self.bar_on() { "Hide bookmarks bar" } else { "Show bookmarks bar" }, "marks-bar".into());
         bar["kbd"] = format!("{m}B").into();
         items.extend([sep, item("bookmarks", "Manage bookmarks", "bookmarks".into()), bar]);
+        if v["over"] == true && self.overlay_mode == Overlay::Menu {
+            return self.menu_over(items, x, y, 270);
+        }
         self.menu(Overlay::Menu, json!({ "items": items }), x, y, 270)?;
         match (v["url"].as_str(), v["folder"].as_str()) {
             (Some(url), _) => self.hold(&format!("u{url}")),
@@ -354,7 +358,12 @@ impl App {
             "marks-menu" => self.wins[w].bookmarks_menu(&self.s, &v(), self.bookmarks_before.is_some())?,
             "marks-edit" => self.wins[w].bookmarks_edit(v())?,
             "bookmark-edit" | "bookmark-undo" => {
-                self.wins[w].close_menu()?;
+                // From the panel's own right-click menu: only that closes, and the panel shows the change (marks()).
+                if self.wins[w].over_panel {
+                    self.wins[w].overlay.evaluate_script("closeOver()")?;
+                } else {
+                    self.wins[w].close_menu()?;
+                }
                 self.internal_message(w, 0, cmd, arg)?; // as nook://bookmarks sends them (the tab isn't used)
             }
             // Ctrl+Shift+B, and the menu: for every window, like Chrome's.

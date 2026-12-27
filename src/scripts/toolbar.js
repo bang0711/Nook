@@ -138,7 +138,7 @@ if (flyout) {
 
 // Overlay only: the peek sidebar slides out from the rail like a drawer. The overlay is a native view, so
 // its width is sent each frame ("peekw:N") and Nook resizes it; the content keeps its full width.
-const SIDE = 240, RAIL = 52; // SIDEBAR_W and RAIL_W in window.rs
+const SIDE = 240, RAIL = 52, GAP = 8; // SIDEBAR_W, RAIL_W and GAP in window.rs
 // Runs f once the overlay has painted, while Nook keeps it parked off-window. WebKitGTK doesn't paint (or run
 // animation frames) for a parked view at all, so after 60ms go anyway.
 function afterPaint(f) {
@@ -151,7 +151,7 @@ function afterPaint(f) {
 // After 250ms without it: the page may be too busy to give its picture, and macOS has none.
 let coming = null, glassTimer;
 function onGlass(f) {
-  document.body.classList.add('pending'); // entrance held at its first frame until it's on screen
+  document.body.classList.add('pending'); // entrance held at its first frame until it's on screen (cameIn())
   coming = f;
   clearTimeout(glassTimer);
   if (shot || mac) comeIn();
@@ -163,10 +163,11 @@ function comeIn() {
   if (f) afterPaint(() => {
     if (coming !== f) return; // something else is on its way in by now
     coming = null;
-    document.body.classList.remove('pending');
     f();
   });
 }
+// From Nook, once the overlay is at its place: what's in it makes its entrance now, not while nobody sees it.
+function cameIn() { document.body.classList.remove('pending'); }
 
 // Eases a number from `from` to `to` over 160ms (at once with reduced motion), calling step each frame.
 // Returns a function that stops it.
@@ -200,6 +201,7 @@ function peeked() {
   if (state.glass) { panels = [null, null, null, peekPanel()]; send('frost:' + ++frostSeq); }
   layFrost();
   (state.glass ? onGlass : afterPaint)(() => { // Nook parks it off-window until the first frame
+    cameIn();
     document.body.classList.add('in');
     setTimeout(() => document.body.classList.remove('in'), 200); // so later renders don't replay it
     drawer(SIDE);
@@ -330,10 +332,68 @@ function subLater(open) {
 }
 $('sub').addEventListener('mouseenter', () => clearTimeout(subTimer)); // on its way there over another item
 
+// A right-click menu over the open panel, which stays (menus.rs's menu_over): spec.layout is [panel, menu], each x, y,
+// w, h in the overlay. `over`: the panel's row it's for.
+let over = null;
+function overMenu(spec) {
+  const [panel, at] = spec.layout, sub = $('sub'), windows = document.body.classList.contains('windows');
+  const region = (...on) => { if (windows) send('region:' + JSON.stringify(on)); };
+  if (!document.body.classList.contains('menu') || !panels) return;
+  over?.classList.remove('held');
+  over = $('menu').contains(document.activeElement) ? document.activeElement : $('menu');
+  if (over !== $('menu')) over.classList.add('held');
+  sub.classList.remove('open');
+  region(panel); // not where another one was, before this one has drawn
+  place($('menu'), [0, 0, Math.round($('menu').getBoundingClientRect().width), panel[3]]); // as big as it was, in the bigger overlay
+  $('menu').classList.add('placed');
+  place(sub, at);
+  sub.classList.add('wait'); // as `pending`: its entrance starts once it's on screen
+  sub.replaceChildren(...menuRows(spec.items));
+  panels[1] = [at[0] + panels[0][0], at[1] + panels[0][1], at[2], at[3]];
+  sub.classList.add('open');
+  layFrost();
+  layPage();
+  sub.focus({ preventScroll: true }); // the overlay hasn't grown yet: it would scroll the panel
+  const w = Math.max(panel[2], at[0] + at[2]), h = Math.max(panel[3], at[1] + at[3]), row = over;
+  send('over-size:' + w + ',' + h);
+  sized(w, h, () => afterPaint(() => {
+    if (over === row) region(panel, at);
+    afterPaint(() => sub.classList.remove('wait'));
+  }));
+}
+// Runs f once the overlay is w by h, or after a moment if it's not going to be.
+function sized(w, h, f) {
+  const there = () => Math.abs(innerWidth - w) < 2 && Math.abs(innerHeight - h) < 2;
+  const go = () => { removeEventListener('resize', check); clearTimeout(timer); f(); };
+  const check = () => { if (there()) go(); };
+  const timer = setTimeout(go, 150);
+  addEventListener('resize', check);
+  check();
+}
+function closeOver() {
+  if (!over) return;
+  const row = over;
+  over = null;
+  row.classList.remove('held');
+  $('sub').classList.remove('open');
+  panels[1] = undefined;
+  row.focus();
+  $('menu').querySelector('.marks').fit();
+}
+// A press on the panel only closes the menu over it; a right-click may be for another row's.
+$('menu').addEventListener('mousedown', (e) => {
+  if (!over) return;
+  if (e.button === 2 && e.target.closest('.ts-list .item')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeOver();
+}, true);
+
 // seq: when non-zero, Nook drew this menu out of sight and brings it in on "shown:seq", sent once it's painted as glass.
 function showMenu(spec, seq) {
   if (previewing()) { document.body.classList.remove('previewing'); $('preview').classList.remove('on'); }
   else hidePreview();
+  over = null;
   isSuggest = !!spec.suggest;
   typedWords = isSuggest ? String(spec.query || '').toLowerCase().split(/\s+/).filter(Boolean) : [];
   $('menu').classList.toggle('suggest', isSuggest);
@@ -391,6 +451,7 @@ function showMenu(spec, seq) {
   if (spec.peeking && state.glass) panels[3] = peekPanel();
   if (spec.marks) rows[0].fit();
   layFrost();
+  layPage();
   const show = () => send('shown:' + seq);
   // Over the peek sidebar the overlay has just widened, and its new part takes a moment more to reach the screen.
   if (seq) onGlass(spec.peeking ? () => afterPaint(show) : show);
@@ -539,8 +600,10 @@ function frost(seq, src, x, y, w, h) {
       g.filter = filter;
       g.drawImage(tiny, 0, 0, c.width, c.height);
     }
-    shot = { g, src: 'url(' + c.toDataURL() + ')', w: W, h: H };
+    shot = { g, src: 'url(' + c.toDataURL() + ')', w: W, h: H, page: [img, x, y, w - GAP, h - GAP] }; // the page ends a gap before
     layFrost();
+    layPage();
+    if (glassy() && document.body.classList.contains('windows')) $('pane').replaceChildren(glowLayer(frame(img, x, y, w, h)));
     comeIn();
   };
   img.src = src;
@@ -559,6 +622,21 @@ function layFrost() {
     set('--veil', veilOver(shot.g, left, top, at(x + w, width) - left + 1, at(y + h, height) - top + 1));
   });
 }
+// Windows can't see through the overlay, so there the page's sharp picture goes under the panels: they fade and zoom in
+// over that, as they do over the page itself elsewhere.
+function layPage() {
+  if (!document.body.classList.contains('windows')) return;
+  const page = $('page'), [ox, oy] = ['--ox', '--oy'].map((v) => parseFloat(document.body.style.getPropertyValue(v)) || 0);
+  const on = (panels || []).slice(0, 3).filter(Boolean), end = (i) => Math.max(0, ...on.map((p) => p[i] + p[i + 2]));
+  const wide = shot ? Math.max(0, end(0) - ox) : 0, tall = shot ? Math.max(0, end(1) - oy) : 0;
+  page.width = wide * devicePixelRatio; // also clears it
+  page.height = tall * devicePixelRatio;
+  if (!wide || !tall) return;
+  Object.assign(page.style, { width: wide + 'px', height: tall + 'px' });
+  const [img, x, y, w, h] = shot.page, g = page.getContext('2d');
+  g.scale(devicePixelRatio, devicePixelRatio);
+  g.drawImage(img, x - ox, y - oy, w, h);
+}
 // How strong the tint over part of a blurred picture has to be: its brightest (dark theme) or darkest (light) spot
 // decides.
 function veilOver(g, ...part) {
@@ -573,42 +651,62 @@ function veilOver(g, ...part) {
   return Math.min(.86, Math.max(.5, veil)).toFixed(2);
 }
 
-// The glass sidebar's and toolbar's light: tab id -> for each pane (by its id), the blurred part of the page beside it,
-// mirrored, and the tint it needs. Made from the same pictures as the previews; a few hundred pixels each.
+// The window's glass (#pane): tab id -> its light, the blurred page mirrored outwards from where it sits, and the tint
+// it needs. Made from the same pictures as the previews; a few thousand pixels each.
 const glows = new Map();
+const glassy = () => state.barGlass || state.glass && !state.top;
 function glow(id, img) {
-  const now = {};
-  if (state.glass && !state.top) now.pane = light(img, SIDE, innerHeight - TOP, .5, 1); // the page's left half
-  if (state.barGlass) now['bar-pane'] = light(img, innerWidth, TOP, 1, .25); // its top quarter
-  glows.set(id, now);
+  const left = state.top ? GAP : state.collapsed ? RAIL : SIDE;
+  glows.set(id, frame(img, left, TOP, innerWidth - left, innerHeight - TOP));
   showGlow();
 }
-// For a pane w by h: the picture's top left part (iw, ih: how much of it), mirrored on the side where it's cut.
-function light(img, w, h, iw, ih) {
-  const small = (k) => el('canvas', { width: Math.ceil(w / k), height: Math.ceil(Math.max(1, h) / k) });
-  const tiny = small(48), c = small(8), t = tiny.getContext('2d'), g = c.getContext('2d', { willReadFrequently: true });
-  t.imageSmoothingQuality = g.imageSmoothingQuality = 'high';
-  if (iw < 1) t.setTransform(-1, 0, 0, 1, tiny.width, 0);
-  else t.setTransform(1, 0, 0, -1, 0, tiny.height);
-  t.drawImage(img, 0, 0, img.width * iw, img.height * ih, 0, 0, tiny.width, tiny.height);
-  g.filter = 'blur(4px) saturate(1.8)';
-  g.drawImage(tiny, -4, -4, c.width + 8, c.height + 8); // past the edges, which the blur would fade
+// For a window with its page, w by h, at x, y.
+function frame(img, x, y, w, h) {
+  const W = Math.max(1, x + w), H = Math.max(1, y + h), X = Math.round(x / 48), Y = Math.round(y / 48);
+  const canvas = (w, h) => el('canvas', { width: Math.max(1, Math.ceil(w)), height: Math.max(1, Math.ceil(h)) });
+  const page = canvas(w / 48, h / 48), tiny = canvas(W / 48, H / 48), c = canvas(W / 16, H / 16);
+  const p = page.getContext('2d'), t = tiny.getContext('2d'), g = c.getContext('2d', { willReadFrequently: true });
+  p.imageSmoothingQuality = g.imageSmoothingQuality = 'high';
+  p.drawImage(img, 0, 0, page.width, page.height);
+  for (const sx of [1, -1]) for (const sy of [1, -1]) { t.setTransform(sx, 0, 0, sy, X, Y); t.drawImage(page, 0, 0); }
+  g.filter = 'blur(2px) saturate(1.8)';
+  g.drawImage(tiny, -3, -3, c.width + 6, c.height + 6); // past the edges, which the blur would fade
   // Always in view, so quieter than a menu's glass.
-  const clear = Math.min(.9, Math.max(.7, +veilOver(g, 0, 0, c.width, c.height) + .08)).toFixed(2);
-  return { shot: 'url(' + c.toDataURL() + ')', clear };
+  const worst = Math.max(veilOver(g, 0, 0, Math.ceil(x / 16), c.height), veilOver(g, 0, 0, c.width, Math.ceil(y / 16)));
+  const clear = Math.min(.9, Math.max(.7, worst + .08));
+  // Its colour at the page's corners, which the page draws itself (js/corners.js).
+  const tint = getComputedStyle(document.body).getPropertyValue('--tint').trim().split(/\s+/).map(Number);
+  const at = (cx, cy) => {
+    const px = g.getImageData(Math.min(c.width - 1, Math.floor(cx / 16)), Math.min(c.height - 1, Math.floor(cy / 16)), 1, 1).data;
+    return tint.map((v, i) => Math.round(v * clear + px[i] * (1 - clear)));
+  };
+  const right = W - GAP - 4, bottom = H - GAP - 4;
+  return { shot: 'url(' + c.toDataURL() + ')', clear: clear.toFixed(2), corners: [at(x + 4, y + 4), at(right, y + 4), at(x + 4, bottom), at(right, bottom)] };
+}
+function glowLayer(now) {
+  const layer = el('div', { className: 'glow', shot: now.shot });
+  layer.style.setProperty('--shot', now.shot);
+  layer.style.setProperty('--clear', now.clear);
+  return layer;
 }
 // The active tab's, faded in over the last one, which stays until there's a picture of the new page.
 function showGlow() {
-  for (const [id, now] of Object.entries(glows.get(state.tabs?.[state.active]?.id) || {})) {
-    if ($(id).lastElementChild?.shot === now.shot) continue;
-    const layer = el('div', { className: 'glow', shot: now.shot });
-    layer.style.setProperty('--shot', now.shot);
-    layer.style.setProperty('--clear', now.clear);
-    $(id).append(layer);
-    layer.animate({ opacity: [0, 1] }, reduce.matches ? 0 : 400).onfinish = () => { while (layer.previousSibling) layer.previousSibling.remove(); };
-  }
+  const now = glows.get(state.tabs?.[state.active]?.id), pane = $('pane');
+  if (!now) return;
+  pageCorners(now.corners);
+  if (pane.lastElementChild?.shot === now.shot) return;
+  const layer = glowLayer(now);
+  pane.append(layer);
+  layer.animate({ opacity: [0, 1] }, reduce.matches ? 0 : 400).onfinish = () => { while (layer.previousSibling) layer.previousSibling.remove(); };
 }
-if (!flyout) dark.addEventListener('change', () => { if (state.glass || state.barGlass) setTimeout(() => send('snap'), 500); }); // once the page has changed too
+// null: the window's plain backdrop, as where the glass has faded out.
+function pageCorners(colours) {
+  if (flyout) return;
+  const all = state.barGlass && (state.glass || state.top), side = state.glass && !state.top;
+  const now = JSON.stringify((colours || []).map((c, i) => all || side && i === 2 ? c : null));
+  if (now !== pageCorners.sent) send('corners:' + (pageCorners.sent = now));
+}
+if (!flyout) dark.addEventListener('change', () => { if (glassy()) setTimeout(() => send('snap'), 500); }); // once the page has changed too
 
 // Bookmarks: the bar under the toolbar, and in the overlay the panel, folder lists and edit card (bookmarks.rs). Nook
 // sends both webviews the list (folders { folder } in tree order, then { url, title, folder, icon }) and { origin: icon } for those without one.
@@ -637,6 +735,7 @@ function markIcon(b) {
 function marks(list, icons) {
   [marksAll, markIcons] = [list, icons];
   if (!flyout) drawBar();
+  else if (document.body.classList.contains('menu')) { closeOver(); $('menu').querySelector('.marks')?.draw(); } // changed from its own menu, or elsewhere
 }
 
 let markDrag = null, markOver = null;
@@ -750,7 +849,12 @@ function marksCard(c) {
       else return;
       e.preventDefault();
     };
-    node.oncontextmenu = (e) => { e.preventDefault(); sendJson('marks-menu', { ...keyOf(b), x: Math.round(e.clientX + panels[0][0]), y: Math.round(e.clientY + panels[0][1]) }); };
+    node.oncontextmenu = (e) => {
+      e.preventDefault();
+      if (moving) fit(); // the panel at its full size, not halfway there
+      node.focus();
+      sendJson('marks-menu', { ...keyOf(b), over: true, x: Math.round(e.clientX + panels[0][0]), y: Math.round(e.clientY + panels[0][1]) });
+    };
     return node;
   };
   const tree = (items, depth) => items.flatMap((b) => b.url || !open.has(b.folder) ? [row(b, depth)]
@@ -774,14 +878,20 @@ function marksCard(c) {
     moving = null;
     const h = Math.min(520, rows.length * 36 + (all ? 46 + 45 : 0)); // rows, the search field, and the last row with its line
     panels[0][3] = h + 14; // its glass
-    if (!slide || reduce.matches || from === h) return send('marks-h:' + h);
+    if (!slide || reduce.matches || from === h) {
+      send('marks-h:' + h);
+      // After a menu over it: as tall as the overlay again, once that has shrunk back.
+      const menu = $('menu');
+      if (menu.classList.contains('placed')) sized(panels[0][2], h + 14, () => { if (!over) { place(menu); menu.classList.remove('placed'); } });
+      return;
+    }
     // The overlay is as tall as the taller of the two while the card moves in it. Windows can't see through the rest
     // of it, so there the glass stays that tall and Nook cuts it off at the card's end, frame by frame.
     const windows = document.body.classList.contains('windows'), most = Math.max(from, h), pad = windows ? 0 : 14;
     const cut = (now) => send('marks-h:' + most + ',' + now);
     cut(from);
     const move = moving = (windows ? card : $('menu')).animate({ maxHeight: [from + pad + 'px', h + pad + 'px'] }, FOLD);
-    move.onfinish = () => { if (card.isConnected) send('marks-h:' + h); };
+    move.onfinish = () => { moving = null; if (card.isConnected) send('marks-h:' + h); };
     requestAnimationFrame(function frame() {
       if (!card.isConnected) return move.cancel(); // another menu took its place
       if (moving !== move || move.playState !== 'running') return;
@@ -804,6 +914,7 @@ function marksCard(c) {
     card.append(...menuRows([{ sep: true }, { icon: 'bookmarks', label: 'Manage bookmarks', cmd: 'bookmarks' }]));
   }
   card.fit = fit;
+  card.draw = () => draw(document.activeElement.dataset.key);
   draw();
   return card;
 }
@@ -924,8 +1035,9 @@ if (flyout) {
   addEventListener('keydown', (e) => {
     if (!document.body.classList.contains('menu')) return;
     const owner = $('menu').querySelector('[data-submenu]'), inSub = $('sub').contains(document.activeElement);
+    if (over && (e.key === 'Escape' || e.key === 'ArrowLeft')) return closeOver();
     // Escape or an arrow back toward the menu leaves the submenu; either arrow on its item opens it.
-    if (inSub && (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { setSub(false); return owner?.focus(); }
+    if (inSub && subSpec && (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { setSub(false); return owner?.focus(); }
     if (e.key === 'Escape') send('menu-close');
     if (document.activeElement === owner && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return setSub(true, true);
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.target.matches('input')) {
@@ -1307,7 +1419,7 @@ const thumbs = new Map();
 function thumb(id, src) {
   const img = new Image();
   img.onload = () => {
-    if (!flyout && (state.barGlass || state.glass && !state.top)) glow(id, img);
+    if (!flyout && glassy()) glow(id, img);
     if (!state.pictures && bm?.tab !== id) return; // the bookmark card asks for its own
     const c = el('canvas', { width: 448, height: 280 }), k = Math.max(448 / img.width, 280 / img.height);
     c.getContext('2d').drawImage(img, (448 - img.width * k) / 2, 0, img.width * k, img.height * k); // the page's top
@@ -1372,6 +1484,7 @@ function previewCard(id, x, y, seq, w, h) {
   const t = state.tabs?.find((t) => t.id === id);
   if (!t) return send('preview-off');
   document.body.classList.remove('menu', 'peeking');
+  if (seq) { document.body.classList.remove('previewing'); void $('preview').offsetWidth; } // replay the entrance
   document.body.classList.add('previewing');
   document.body.style.setProperty('--ox', x);
   document.body.style.setProperty('--oy', y);
@@ -1381,6 +1494,7 @@ function previewCard(id, x, y, seq, w, h) {
   if (seq) { shot = null; send('frost:' + ++frostSeq); } // moving on to the next tab: the same page is behind it
   panels = [null, null, [x, y, w, h]];
   layFrost();
+  layPage();
   if (seq) onGlass(() => send('shown:' + seq));
 }
 $('tabs').addEventListener('scroll', hidePreview, { passive: true });
@@ -1444,10 +1558,8 @@ function render(s) {
   if (!s.pictures) thumbs.clear(); // Settings › Appearance: cards without pictures, so none are kept
   document.body.classList.toggle('glass', s.glass);
   document.body.classList.toggle('bar-glass', s.barGlass);
-  if (!s.glass) $('pane').replaceChildren();
-  if (!s.barGlass) $('bar-pane').replaceChildren();
-  if (!s.glass && !s.barGlass) glows.clear();
-  else if (changed) showGlow();
+  if (!glassy()) { $('pane').replaceChildren(); glows.clear(); pageCorners(); }
+  else showGlow();
   animateTabs(s.tabs.map((t) => t.id), now); // before rowById is reset: it copies closing rows from it
   rowById = new Map();
   const rows = [];

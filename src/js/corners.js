@@ -18,13 +18,19 @@
     .bg { position: absolute; inset: 0;
       background: var(--bg) calc(-1 * var(--left)) calc(-1 * var(--top)) / calc(var(--left) + 100vw + 8px) calc(var(--top) + 100vh + 8px) no-repeat; }
     .corners { -webkit-mask: ${mask}; mask: ${mask}; }
+    .corners i { position: absolute; width: 12px; height: 12px; }
     .veil { opacity: 0; transition: opacity 0s ease; }
     .card { position: absolute; inset: 0; border-radius: 12px; box-shadow: var(--shadow); }
   `);
   root.adoptedStyleSheets = [sheet];
   const div = (className) => Object.assign(document.createElement('div'), { className });
   const veil = div('bg veil'), corners = div('bg corners');
-  corners.append(div('card'));
+  const spots = ['left:0;top:0', 'right:0;top:0', 'left:0;bottom:0', 'right:0;bottom:0'].map((at) => {
+    const spot = document.createElement('i');
+    spot.style.cssText = at;
+    return spot;
+  });
+  corners.append(...spots, div('card'));
   root.append(veil, corners);
   window.__nookVeil = (opacity, ms) => {
     veil.style.transitionDuration = ms + 'ms';
@@ -34,6 +40,8 @@
     host.style.setProperty('--left', left + 'px');
     host.style.setProperty('--top', top + 'px');
   };
+  // The window's glass right behind each corner (toolbar.js's frame()), or null for its plain backdrop.
+  window.__nookCorners = (colours) => spots.forEach((spot, i) => { spot.style.backgroundColor = colours[i] ? `rgb(${colours[i]})` : ''; });
   if (window.__nookPrivate) host.classList.add('private');
   const attach = () => document.documentElement && document.documentElement.appendChild(host);
   attach() || addEventListener('DOMContentLoaded', attach);

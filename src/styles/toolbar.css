@@ -130,18 +130,19 @@ body.rail #progress { left: var(--rail); }
 
 #sidebar { position: fixed; top: var(--top); left: 0; bottom: 0; width: var(--sidebar); padding-bottom: var(--gap); overflow: hidden; transition: width .18s ease, opacity .15s ease, transform .15s ease; }
 #tabs { isolation: isolate; height: 100%; padding: 0 var(--gap); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
-/* Settings › Appearance › Glass sidebar: a pane behind the tabs, lit by the page beside it (glow()): its blurred
-   colours, mirrored, as if they went on under the glass. Set in from the page's edge, so its corners match. */
-.pane { display: none; position: absolute; z-index: -1; inset: 0 4px var(--gap); border-radius: 12px; overflow: hidden; background: var(--glass); }
-.pane::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-hi); }
+/* Settings › Appearance › Glass sidebar and Glass toolbar: one sheet of glass behind the whole window, with no edges of
+   its own, lit by the page (frame()): its blurred colours, mirrored outwards, as if they went on under the glass. With
+   only one of the two on, it fades out where the other begins. */
+#pane { display: none; position: fixed; z-index: -1; inset: 0; background: var(--glass); }
 .glow { position: absolute; inset: 0; background: var(--grain), linear-gradient(rgb(var(--tint) / var(--clear)), rgb(var(--tint) / var(--clear))), var(--shot) 0 0 / 100% 100%; }
-body.glass:not(.flyout) #pane, body.bar-glass:not(.flyout) #bar-pane { display: block; }
-/* Settings › Appearance › Glass toolbar: the same behind the title row, address row and bookmarks bar, lit by the
-   page's top. Out to the window's edges, where the window buttons are. */
-#bar-pane { inset: 0 0 auto; height: calc(var(--top) - 4px); border-radius: 0 0 12px 12px; }
-body.top.bar-glass #field { height: 28px; } /* that row is lower: some glass under it */
+body:is(.glass:not(.top), .bar-glass):not(.flyout) #pane { display: block; }
+body.glass:not(.bar-glass) #pane { --side: var(--sidebar);
+  -webkit-mask: linear-gradient(transparent var(--top), #000 calc(var(--top) + 40px)), linear-gradient(90deg, #000 var(--side), transparent calc(var(--side) + 80px));
+  -webkit-mask-composite: source-in; mask-composite: intersect; }
+body.glass.rail:not(.bar-glass) #pane { --side: var(--rail); }
+body.bar-glass:not(.glass, .top) #pane { -webkit-mask: linear-gradient(#000 calc(var(--top) - 28px), transparent var(--top)); mask: linear-gradient(#000 calc(var(--top) - 28px), transparent var(--top)); }
 body.bar-glass :is(#titlebar, #toolbar, #marks) { --muted: var(--muted-glass); }
-body.glass:not(.top) #tabs { --muted: var(--muted-glass); padding-block: 4px; }
+body.glass:not(.top) #tabs { --muted: var(--muted-glass); }
 .tab { display: flex; align-items: center; flex: none; height: 36px; border-radius: 8px; }
 /* Opening grows the row in from the left; closing slides a copy of it out while the rows below close up.
    render() keeps both going across the frequent re-renders (see entering/leaving). */
@@ -235,8 +236,7 @@ body:not(.flyout) #preview { width: var(--preview-w); }
 /* The overlay as a preview card (menus.rs's preview): the card fills it, glass lined up with where it sits. */
 body.previewing :is(#sidebar, #menu, #sub) { display: none; }
 html:has(body.previewing), body.flyout.previewing { background: transparent; }
-body.windows.flyout.previewing { background: var(--panel); } /* under the clip's hard edge */
-body.previewing #preview { left: 0; top: 0; width: 100%; height: 100%; border-radius: 10px; /* MENU_RADIUS */
+body.previewing #preview { left: 0; top: 0; width: 100%; height: 100%; transform-origin: left top; animation: menu-in .18s cubic-bezier(.16, 1, .3, 1); border-radius: 10px; /* MENU_RADIUS */
   background-position: 0 0, 0 0, calc(-1px * var(--ox, 0)) calc(-1px * var(--oy, 0)); box-shadow: inset 0 1px 0 var(--glass-hi); }
 #preview.on { opacity: 1; visibility: visible; transform: none; transition: opacity .12s ease, transform .12s ease; }
 #preview img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; border-radius: 8px; background: var(--hover); }
@@ -359,22 +359,23 @@ body.pending :is(#menu, #sub, #preview, #sidebar) { transition: none !important;
 /* The peek sidebar's card floats over the tabs, in this same webview: CSS can blur those itself. */
 body.flyout:not(.previewing) #preview { --muted: var(--muted-glass); background: rgb(var(--tint) / .62);
   -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
-body.menu #menu { height: 100%; animation: menu-in .15s cubic-bezier(.16, 1, .3, 1); }
+body.menu #menu { height: 100%; animation: menu-in .18s cubic-bezier(.16, 1, .3, 1); }
 /* The ⋯ menu's History submenu, left of the menu; menus.rs places both (spec.layout). */
 #menu.placed, #sub { position: absolute; }
-#sub { overflow-y: auto; animation: sub-in .15s cubic-bezier(.16, 1, .3, 1); }
+#sub { overflow-y: auto; animation: sub-in .18s cubic-bezier(.16, 1, .3, 1); }
 #sub:focus { outline: none; }
 @keyframes sub-in { from { opacity: 0; transform: translateX(8px) scale(.98); } }
 .item.open { background: var(--pick); }
 /* Like shadcn/Radix menus: fade in while zooming from 95% and dropping 6px, from the corner it's anchored to. */
 @keyframes menu-in { from { opacity: 0; transform: translateY(-6px) scale(.95); } }
-/* Windows can't see through the overlay, so scaling the panel would show a flat edge around it: fade the
-   contents only, and let the clipped panel appear in place. */
-body.windows.menu :is(#menu, #sub) { animation: none; }
-body.windows.flyout.menu:not(.peeking) { background: var(--panel); } /* under the clip's hard edge, not WebView2's white */
-body.windows.menu :is(#menu, #sub) > * { animation: menu-in-content .15s cubic-bezier(.16, 1, .3, 1); }
-body.pending :is(#menu, #menu > *) { animation-play-state: paused; }
-@keyframes menu-in-content { from { opacity: 0; transform: translateY(-4px); } }
+body.pending :is(#menu, #preview), #sub.wait { animation-play-state: paused; }
+/* Windows can't see through the overlay (Nook clips it to the panels' shape), so what's around a panel on its way in
+   is drawn: the page's picture (layPage()), and the window's own backdrop and glass where that isn't. */
+body.windows.flyout:is(.menu, .previewing) { border: 0; background: var(--bg); background-size: var(--w, 100vw) var(--h, 100vh);
+  background-position: calc(-1px * var(--ox, 0)) calc(-1px * var(--oy, 0)); }
+#page { display: none; position: fixed; left: 0; top: 0; z-index: -1; }
+body.windows:is(.menu, .previewing) #page { display: block; }
+body.windows.flyout:is(.glass:not(.top), .bar-glass):is(.menu, .previewing) #pane { display: block; inset: calc(-1px * var(--oy, 0)) auto auto calc(-1px * var(--ox, 0)); width: var(--w); height: var(--h); }
 .item { flex: none; height: 36px; padding: 0 10px; gap: 10px; text-align: left; }
 .item svg { color: var(--muted); }
 #menu:focus { outline: none; }
@@ -503,13 +504,13 @@ input.switch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px
 
 /* Closing animation: controls fade and sink slightly while the page dissolves into
    the background (Nook veils it). Only the background is left when the window goes. */
-#titlebar, #toolbar, #marks, #bar-pane { transition: opacity .15s ease, transform .15s ease; }
-body.out :is(#titlebar, #toolbar, #marks, #bar-pane, #sidebar) { opacity: 0; transform: scale(.98); }
-body.out :is(#card, #progress) { opacity: 0; }
+#titlebar, #toolbar, #marks, #pane { transition: opacity .15s ease, transform .15s ease; }
+body.out :is(#titlebar, #toolbar, #marks, #sidebar) { opacity: 0; transform: scale(.98); }
+body.out :is(#pane, #card, #progress) { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(#titlebar, #toolbar, #marks, #bar-pane, #sidebar, #card, #progress) { transition: none; }
-  body.flyout.in :is(.label, kbd), body.menu :is(#menu, #sub), body.windows.menu :is(#menu, #sub) > *, body.menu .qr svg, .bm-list { animation: none; }
+  :is(#titlebar, #toolbar, #marks, #pane, #sidebar, #card, #progress) { transition: none; }
+  body.flyout.in :is(.label, kbd), body.menu :is(#menu, #sub), body.previewing #preview, body.menu .qr svg, .bm-list { animation: none; }
   #progress::before { animation: none; left: 0; width: 100%; opacity: .5; }
   #preview, #preview.on { transition: none; transform: none; }
   body.menu :is(#menu, #sub).frost, body.previewing #preview.frost, body.flyout #sidebar.frost { transition: none; }

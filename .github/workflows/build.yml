@@ -106,7 +106,12 @@ jobs:
         run: |
           cargo install cargo-packager --locked
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo packager --profile dist --target $target --formats app,dmg
+            # macOS sometimes says "Resource busy" when one disk image is made right after another.
+            for try in 1 2 3; do
+              cargo packager --profile dist --target $target --formats app,dmg && continue 2
+              sleep 10
+            done
+            exit 1
           done
 
       - uses: actions/upload-artifact@v4
