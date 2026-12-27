@@ -1,4 +1,21 @@
-const send = (m) => window.ipc.postMessage(m);
+// A toolbar button whose menu is open closes it. Pressing the button already did (the menu lost the focus), so what
+// counts is what was open at the press: the message that opened it, without the button's place, which can shift.
+const OPENS = /^(site|shields|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch)(:|$)/;
+let asked = ['', 0], openMenu = '', pressed = '';
+function send(m) {
+  if (!OPENS.test(m)) return window.ipc.postMessage(m);
+  const button = m.replace(/:\d+/g, ''), again = button === pressed;
+  pressed = '';
+  if (!again) asked = [button, Date.now()];
+  window.ipc.postMessage(again ? 'menu-close' : m);
+}
+// From Nook: a menu opened (which may be another one, like the page's right-click menu) or closed.
+function menuIs(open) {
+  openMenu = open && Date.now() - asked[1] < 1000 ? asked[0] : '';
+  if (open) asked = ['', 0];
+}
+addEventListener('pointerdown', () => { pressed = openMenu; }, true);
+addEventListener('pointerup', () => setTimeout(() => { pressed = ''; }), true);
 const flyout = window.__nookFlyout === true; // set by Nook for the overlay copy of this page
 let TOP = 72; // --top: TOP_H in window.rs, and the bookmarks bar's BAR_H (bookmarks.rs) while it shows
 // Nook's alcove (assets/icon.svg), for its own pages in the address bar.

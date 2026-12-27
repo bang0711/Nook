@@ -135,6 +135,9 @@ impl Win {
         if self.overlay_mode == Overlay::Peek || self.over_peek.is_some() {
             self.overlay.evaluate_script("document.body.classList.remove('open')")?; // see peeked()
         }
+        if self.overlay_mode == Overlay::Menu {
+            self.bar.evaluate_script("menuIs(false)")?;
+        }
         self.overlay_mode = Overlay::Hidden;
         self.over_panel = false;
         self.dialog = None;
@@ -234,6 +237,9 @@ impl Win {
         let open = (mode == Overlay::Suggest || spec["update"] == true) && self.overlay_mode == mode;
         let seq = self.place_overlay(open, x, y, width, height)?;
         self.overlay_mode = mode;
+        if !open {
+            self.bar.evaluate_script(&format!("menuIs({})", mode == Overlay::Menu))?;
+        }
         self.menu_at = (x, y, width, height);
         spec["at"] = json!([x, y, width, height]); // where the overlay will sit, so the glass lines its backdrop up with the window's
         #[cfg(target_os = "windows")]

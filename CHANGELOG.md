@@ -15,6 +15,7 @@ Each version's section becomes its GitHub Release description (see the release j
 ### Fixed
 - Right-clicking a page no longer pauses its videos (Facebook’s feed did this): opening Nook’s menu looked to the page as if you had left it.
 - Resting on the collapsed sidebar no longer makes it flicker before it opens: the tab names flashed, the glass changed colour, and a white or black strip could show along its edge.
+- Clicking a toolbar button again closes its menu. The lock, Shields, Translate, bookmark, bookmarks, downloads, tab search and ⋯ buttons, and folders in the bookmarks bar, closed it and opened it straight away again.
 
 ## 1.0.5
 
