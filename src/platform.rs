@@ -108,6 +108,35 @@ pub(crate) fn when_drawn(view: &WebView, done: impl FnOnce() + 'static) {
     let _ = (view, done);
 }
 
+/// Calls `changed` when the page's back and forward list changes, also by a site that switches pages without loading.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch_history(view: &WebView, changed: impl Fn() + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::HistoryChangedEventHandler;
+        use wry::WebViewExtWindows;
+        let handler = HistoryChangedEventHandler::create(Box::new(move |_, _| {
+            changed();
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // SAFETY: COM calls on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.webview().add_HistoryChanged(&handler, &mut token) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::{WebViewExt, glib::object::ObjectExt};
+        use wry::WebViewExtUnix;
+        if let Some(list) = view.webview().back_forward_list() {
+            // By name: the bindings leave this signal out.
+            list.connect_local("changed", false, move |_| {
+                changed();
+                None
+            });
+        }
+    }
+}
+
 /// Puts `view` just under `top` among the window's webviews, leaving `top` where it is. Windows only.
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn stack_under(_view: &WebView, _top: &WebView) {}
@@ -408,23 +437,103 @@ pub(crate) mod permissions {
     }
 }
 
-/// Linux and macOS: a socket in the config folder that a running Nook listens on. Only the user can reach it
-/// (the folder isn't writable by others), and links still go through open_links' scheme check.
-// shortcut: Windows has no handoff yet (std has no named pipes); a second launch there opens a second Nook.
-#[cfg(unix)]
+/// A link or file Nook was started with, as an address: Windows gives pages opened from a folder as a plain path.
+pub(crate) fn link(arg: String) -> String {
+    let path = std::path::Path::new(&arg);
+    if !cfg!(target_os = "windows") || !path.is_absolute() {
+        return arg;
+    }
+    let path = arg.replace('\\', "/").replace('%', "%25").replace('#', "%23").replace('?', "%3F").replace(' ', "%20");
+    format!("file:{}{path}", if path.starts_with("//") { "" } else { "///" }) // "//server/share" already has its slashes
+}
+
+/// Where a running Nook takes links from later launches: a socket in the config folder, or on Windows a named pipe
+/// called after that folder. Only the user can write to it (the folder isn't writable by others, and neither is a pipe by
+/// default), and links still go through open_links' scheme check.
 pub(crate) mod single {
     use super::Msg;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
+    #[cfg(unix)]
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
 
     /// Sends the links (one per line) to a running Nook. False when none is running.
-    pub fn hand_off(path: &Path, links: impl Iterator<Item = String>) -> bool {
-        let Ok(mut stream) = UnixStream::connect(path) else { return false };
-        links.for_each(|l| drop(writeln!(stream, "{l}")));
-        true
+    pub fn hand_off(path: &Path, links: &[String]) -> bool {
+        #[cfg(unix)]
+        let stream = UnixStream::connect(path);
+        #[cfg(windows)]
+        let stream = connect(path);
+        let Ok(mut stream) = stream else { return false };
+        // In one piece: a Nook that's just closing takes it whole or not at all.
+        stream.write_all(links.iter().map(|l| format!("{l}\n")).collect::<String>().as_bytes()).is_ok()
     }
 
+    fn read(stream: impl Read) -> Msg {
+        Msg::Links(BufReader::new(stream).lines().map_while(Result::ok).take(100).collect())
+    }
+
+    #[cfg(windows)]
+    fn pipe(path: &Path) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        path.to_string_lossy().to_lowercase().hash(&mut hash);
+        format!(r"\\.\pipe\nook-{:016x}", hash.finish())
+    }
+
+    #[cfg(windows)]
+    fn connect(path: &Path) -> std::io::Result<std::fs::File> {
+        use windows::Win32::{Foundation::ERROR_PIPE_BUSY, UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow}};
+        let name = pipe(path);
+        for _ in 0..100 {
+            match std::fs::OpenOptions::new().write(true).open(&name) {
+                // Another link is being handed over.
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                Err(e) => return Err(e),
+                Ok(pipe) => {
+                    // The click gave this launch the right to come to the front: pass it on.
+                    // SAFETY: a plain call.
+                    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+                    return Ok(pipe);
+                }
+            }
+        }
+        Err(std::io::ErrorKind::TimedOut.into())
+    }
+
+    #[cfg(windows)]
+    pub fn listen(path: PathBuf, proxy: tao::event_loop::EventLoopProxy<Msg>) {
+        use std::os::windows::io::FromRawHandle;
+        use windows::{Win32::{Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND}, System::Pipes::*}, core::HSTRING};
+        let name = HSTRING::from(pipe(&path));
+        std::thread::spawn(move || {
+            // The Nook this one replaces after an update may still have it: until it's gone.
+            let handle = loop {
+                // SAFETY: a plain call with a 0-terminated name.
+                let handle = unsafe { CreateNamedPipeW(&name, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 1 << 16, 0, None) };
+                if !handle.is_invalid() {
+                    break handle;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            };
+            // SAFETY: the handle is Nook's own; from here the file owns it.
+            let pipe = unsafe { std::fs::File::from_raw_handle(handle.0) };
+            loop {
+                // An error means someone connected just before, which is as good, or left again, which reads as nothing.
+                // SAFETY: waits for the next launch on a live handle, then lets go of it.
+                let msg = unsafe {
+                    let _ = ConnectNamedPipe(handle, None);
+                    let msg = read(&pipe);
+                    let _ = DisconnectNamedPipe(handle);
+                    msg
+                };
+                if proxy.send_event(msg).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    #[cfg(unix)]
     pub fn listen(path: PathBuf, proxy: tao::event_loop::EventLoopProxy<Msg>) {
         let _ = std::fs::remove_file(&path); // left over from a Nook that crashed
         let listener = match path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| UnixListener::bind(&path)) {
@@ -433,8 +542,7 @@ pub(crate) mod single {
         };
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let links = BufReader::new(stream).lines().map_while(Result::ok).take(100).collect();
-                if proxy.send_event(Msg::Links(links)).is_err() {
+                if proxy.send_event(read(stream)).is_err() {
                     break;
                 }
             }

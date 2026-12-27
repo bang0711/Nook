@@ -1578,6 +1578,8 @@ function render(s) {
   zoom.title = zoom.ariaLabel = 'Zoom ' + zoom.textContent + ' — reset to ' + Math.round(s.zoomDefault * 100) + '%';
   const off = (id) => s.hiddenButtons.includes(id); // from the toolbar's right-click menu
   for (const id of ['collapse', 'back', 'forward', 'reload', 'star', 'all-marks']) $(id).hidden = off(id);
+  $('back').disabled = !s.back;
+  $('forward').disabled = !s.forward;
   $('home').hidden = !s.home;
   const ts = $('tabsearch');
   ts.hidden = !s.tabSearch;

@@ -41,6 +41,9 @@ pub(crate) struct Tab {
     pub(crate) loading: bool,
     pub(crate) zoom: f64,
     pub(crate) blocked: Blocked,
+    /// can_go() and the address when they last changed (Msg::History).
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) history: ((bool, bool), String),
 }
 
 /// Requests Shields blocked on a tab's page (Windows only: the other engines don't say), and whether Nook was told
@@ -125,7 +128,14 @@ fn place(tabs: &mut Vec<Tab>, moving: impl Fn(&Tab) -> bool, before: Option<u32>
 
 impl Tab {
     pub(crate) fn new(id: u32, url: &str) -> Tab {
-        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, zoom: 1.0, blocked: Blocked::default() }
+        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, zoom: 1.0, blocked: Blocked::default(), #[cfg(not(target_os = "macos"))] history: Default::default() }
+    }
+
+    /// Whether there's a page to go back and forward to, for the toolbar's buttons.
+    /// shortcut: always on macOS, where nothing tells Nook when that changes within a page; WKWebView's canGoBack can be observed (KVO) if someone needs it.
+    pub(crate) fn can_go(&self) -> (bool, bool) {
+        let can = |ask: fn(&WebView) -> wry::Result<bool>| cfg!(target_os = "macos") || self.view.as_ref().is_some_and(|v| ask(v).unwrap_or(true));
+        (can(WebView::can_go_back), can(WebView::can_go_forward))
     }
 
     pub(crate) fn url(&self) -> String {
@@ -552,7 +562,7 @@ impl Win {
             builder = builder.with_initialization_script_for_main_only(shields::fingerprint_js(&s.settings.shields_down), false);
         }
         if s.settings.block_ads {
-            builder = builder.with_initialization_script_for_main_only(YOUTUBE_JS, false);
+            builder = builder.with_initialization_script_for_main_only(shields::youtube_js(&s.settings.shields_down), false);
         }
         if s.settings.amp {
             builder = builder.with_initialization_script(AMP_JS);
@@ -634,6 +644,8 @@ impl Win {
         {
             let p7 = s.proxy.clone();
             site::watch_sound(&view, move |playing| drop(p7.send_event(Msg::Sound(id, playing))));
+            let p8 = s.proxy.clone();
+            watch_history(&view, move || drop(p8.send_event(Msg::History(id))));
         }
         adblock::apply(&view, s.settings.block_ads && s.settings.shields_up(url));
         #[cfg(target_os = "linux")]
@@ -850,6 +862,7 @@ impl Win {
         let Some(active) = self.tabs.get(self.active) else { return Ok(()) };
         let url = active.url();
         let secure = if internal(&url).is_some() { "internal" } else if url.starts_with("https://") { "https" } else if url.starts_with("http://") { "http" } else { "" };
+        let (back, forward) = active.can_go();
         let state = json!({
             "tabs": tabs,
             "active": self.active,
@@ -858,6 +871,8 @@ impl Win {
             "secure": secure,
             "title": active.title,
             "loading": active.loading,
+            "back": back,
+            "forward": forward,
             "zoom": active.zoom,
             "zoomDefault": s.settings.zoom(),
             "home": s.settings.home_button,

@@ -12,6 +12,7 @@ macro_rules! asset {
 mod adblock;
 mod app;
 mod bookmarks;
+mod default;
 mod downloads;
 mod import;
 mod menus;
@@ -63,16 +64,16 @@ fn main() -> wry::Result<()> {
 
     // After an update: let the old Nook (and its web engine) finish closing before taking over its profile.
     // shortcut: a fixed wait, not waiting on its process; enough for WebView2's shutdown in practice.
-    if std::env::args().nth(1).as_deref() == Some(update::RELAUNCHED) {
+    let relaunched = std::env::args().nth(1).as_deref() == Some(update::RELAUNCHED);
+    if relaunched {
         std::thread::sleep(Duration::from_secs(2));
     }
     update::cleanup();
 
     // One Nook at a time per profile: a second launch (say, a link clicked in another app) hands its links over.
-    #[cfg(unix)]
+    let links: Vec<String> = std::env::args().skip(1).map(link).collect();
     let socket = store::file("nook.sock");
-    #[cfg(unix)]
-    if socket.as_deref().is_some_and(|path| single::hand_off(path, std::env::args().skip(1))) {
+    if !relaunched && socket.as_deref().is_some_and(|path| single::hand_off(path, &links)) {
         return Ok(());
     }
 
@@ -132,8 +133,7 @@ fn main() -> wry::Result<()> {
             view.load_url(&page("welcome"))?;
         }
     }
-    app.open_links(std::env::args().skip(1))?;
-    #[cfg(unix)]
+    app.open_links(links)?;
     if let Some(path) = socket {
         single::listen(path, proxy.clone());
     }
@@ -161,7 +161,7 @@ fn main() -> wry::Result<()> {
                 Ok(())
             }
             // macOS hands links to the running app as an event rather than as arguments.
-            Event::Opened { urls } => app.open_links(urls.into_iter().map(|u| u.to_string())),
+            Event::Opened { urls } => app.handle(Msg::Links(urls.into_iter().map(|u| u.to_string()).collect()), target),
             Event::UserEvent(msg) => app.handle(msg, target),
             _ => return,
         };

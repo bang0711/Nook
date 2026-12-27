@@ -2,6 +2,19 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.0.3
+
+### New
+- **Make Nook your default browser** in Settings › Get started, so links in other apps open in Nook. On Windows, Nook now also shows up in the list of browsers in Windows’ own settings.
+
+### Changed
+- Opening a link from another app, or starting Nook again, on Windows uses the Nook that’s already running instead of starting a second one.
+- Back and Forward are greyed out when there’s no page to go to. (Not on macOS yet.)
+
+### Fixed
+- YouTube no longer stops with “Something went wrong. Please try again later” (282054944) because ads are being blocked. Nook now asks YouTube for each video without ads instead of removing them afterwards. Putting Shields down on YouTube now also turns this off.
+- The address bar follows sites that switch pages without loading a new one.
+
 ## 1.0.2
 
 ### New

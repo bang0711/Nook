@@ -178,6 +178,30 @@ $('download-change').addEventListener('click', () => send('download-dir'));
 window.__nookDownloadDir = (dir) => { $('download-place').textContent = dir; };
 notes();
 
+// Default browser (default.rs): Nook answers with "yes", "no" or "missing". Windows and macOS ask you in a window of their
+// own, so it's asked again when you come back here, and for two minutes after the click.
+let defaultTimer, defaultAsked = false;
+const DEFAULT = {
+  yes: 'Links you click in other apps open in Nook.',
+  no: 'Links you click in other apps open in another browser.',
+  missing: 'Your system doesn’t know this copy of Nook. Install it from the .deb file first.',
+};
+window.__nookDefault = (now) => {
+  $('default-row').hidden = false;
+  $('default-note').textContent = now === 'no' && defaultAsked && STATE.windows ? 'In the Windows settings that opened, pick Nook and choose “Set default”. Windows lets only you do this step.' : DEFAULT[now];
+  $('default-btn').hidden = now !== 'no';
+  if (now === 'yes') clearInterval(defaultTimer);
+};
+$('default-btn').addEventListener('click', () => {
+  defaultAsked = true;
+  send('make-default');
+  clearInterval(defaultTimer);
+  let left = 60;
+  defaultTimer = setInterval(() => { if (left--) send('default-browser'); else clearInterval(defaultTimer); }, 2000);
+});
+addEventListener('focus', () => send('default-browser'));
+send('default-browser');
+
 $('folder').textContent = STATE.folder || '';
 $('import-link').href = location.href.replace(/settings\/?.*$/, 'welcome/#import');
 $('version').textContent = 'Version ' + (STATE.version || '');

@@ -40,6 +40,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - Find in page, zoom (and a default zoom for new tabs), a QR code for the page, view source, save and print
 - Tab search (Ctrl+Shift+A) through your open and recently closed tabs
 - Light, dark or your computer's theme, and a toolbar with only the buttons you want (right-click it)
+- Can be your default browser (Settings › Get started); links from other apps open in the Nook that's running
 - Updates itself from GitHub Releases (Settings › About)
 
 ## Install
@@ -156,6 +157,7 @@ named for its system.
 | `src/passwords.rs` | Saved passwords and the system keystores that keep them |
 | `src/import.rs`, `src/sqlite.rs` | Importing from other browsers, and a tiny read-only SQLite reader for it |
 | `src/update.rs` | Updates from GitHub Releases |
+| `src/default.rs` | Being the default browser |
 | `src/platform.rs` | Windows, Linux and macOS specifics |
 | `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
 | `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome, the insecure-site warning |

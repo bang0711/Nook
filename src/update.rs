@@ -177,14 +177,17 @@ pub fn cleanup() {
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(sibling(&exe, "old"));
         #[cfg(target_os = "windows")]
-        set_installed(windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nook"), &exe, env!("CARGO_PKG_VERSION"));
+        if set_installed(windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nook"), &exe, env!("CARGO_PKG_VERSION")) {
+            let _ = crate::default::register(&exe); // each time: installing again starts by uninstalling, which removes it
+        }
     }
 }
 
 /// Windows' list of installed apps shows the version and size the installer wrote, which updates don't go through. Only for
 /// the installed Nook: `key` (the installer's, in HKEY_CURRENT_USER) has to name the folder `exe` runs from.
+/// Returns whether it does.
 #[cfg(target_os = "windows")]
-fn set_installed(key: windows::core::PCWSTR, exe: &Path, version: &str) {
+fn set_installed(key: windows::core::PCWSTR, exe: &Path, version: &str) -> bool {
     use windows::{Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW}, core::{PCWSTR, w}};
     let read = |name: PCWSTR| {
         let mut text = [0u16; 1024];
@@ -193,10 +196,10 @@ fn set_installed(key: windows::core::PCWSTR, exe: &Path, version: &str) {
         let found = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size)) };
         found.is_ok().then(|| String::from_utf16_lossy(&text[..(size as usize / 2).saturating_sub(1)]))
     };
-    let Some(folder) = read(w!("InstallLocation")) else { return };
+    let Some(folder) = read(w!("InstallLocation")) else { return false };
     let here = exe.parent().unwrap_or(exe);
     if !folder.trim_matches('"').trim_end_matches('\\').eq_ignore_ascii_case(&here.to_string_lossy()) {
-        return;
+        return false;
     }
     let text: Vec<u16> = version.encode_utf16().chain([0]).collect();
     // SAFETY: `text` is a 0-terminated string of the given size in bytes. A failure only leaves the old version there.
@@ -208,6 +211,7 @@ fn set_installed(key: windows::core::PCWSTR, exe: &Path, version: &str) {
         // SAFETY: a DWORD, of its own size. A failure only leaves the old size there.
         let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, key, w!("EstimatedSize"), REG_DWORD.0, Some((&raw const kb).cast()), size_of_val(&kb) as u32) };
     }
+    true
 }
 
 #[cfg(test)]

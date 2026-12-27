@@ -27,6 +27,11 @@ pub(crate) fn scripts_js(down: &[String]) -> String {
     )
 }
 
+/// YouTube without video ads (js/youtube.js), except where Shields are down.
+pub(crate) fn youtube_js(down: &[String]) -> String {
+    format!("(() => {{ {} {YOUTUBE_JS} }})()", guard(down))
+}
+
 /// This run's secret, so the noise differs per session as well as per site (Brave's "farbling").
 fn seed() -> u32 {
     static SEED: OnceLock<u32> = OnceLock::new();

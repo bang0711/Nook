@@ -14,6 +14,9 @@ pub(crate) enum Msg {
     Drawn(u32),
     /// A tab started (true) or finished (false) loading.
     Load(u32, bool),
+    /// A tab's back and forward list changed, or its address within the page (platform::watch_history).
+    #[cfg(not(target_os = "macos"))]
+    History(u32),
     /// Shields blocked more requests on a tab's page (Windows), for its button's count.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Blocked(u32),
@@ -39,7 +42,6 @@ pub(crate) enum Msg {
     /// The saved passwords, read from the system keystore (passwords::load), or why they couldn't be.
     Vault(Result<Value, String>),
     /// Another `nook` was started: open its links here (or a new window if it had none).
-    #[cfg(unix)]
     Links(Vec<String>),
     /// A tab started (true) or stopped playing sound (site.rs), and went quiet a moment ago (its Tab::sounds then).
     #[cfg(not(target_os = "macos"))]
@@ -405,10 +407,12 @@ impl App {
                     self.wins[w].show_prompt()?;
                 }
             }
-            #[cfg(unix)]
-            Msg::Links(links) if links.is_empty() => self.new_window(target, false, Saved::default())?,
-            #[cfg(unix)]
-            Msg::Links(links) => self.open_links(links)?,
+            Msg::Links(links) => {
+                if links.is_empty() || !self.wins.iter().any(|w| !w.private && !w.quitting) {
+                    self.new_window(target, false, Saved::default())?; // never in a private one
+                }
+                self.open_links(links)?;
+            }
             Msg::Popup(tab, url) => {
                 if let Some((w, _)) = self.find_tab(tab) {
                     self.wins[w].open(&mut self.s, &url)?;
@@ -454,6 +458,17 @@ impl App {
                     }
                 }
                 win.render(&self.s)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            Msg::History(tab) => {
+                let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
+                let win = &mut self.wins[w];
+                let now = (win.tabs[i].can_go(), win.tabs[i].url());
+                // Some pages rewrite their history all the time without going anywhere.
+                if win.tabs[i].history != now {
+                    win.tabs[i].history = now;
+                    win.render(&self.s)?;
+                }
             }
             Msg::Picture(tab) => {
                 if let Some((w, _)) = self.find_tab(tab).filter(|&(w, i)| i == self.wins[w].active) {
@@ -815,6 +830,13 @@ impl App {
                     self.bookmarks_changed(None)?;
                 }
             }
+            // Settings › Get started › Default browser, which asks again when you come back to it.
+            "default-browser" | "make-default" => {
+                if cmd == "make-default" {
+                    default::make();
+                }
+                self.tell_pages("settings", &format!("window.__nookDefault?.({})", json!(default::status())))?;
+            }
             // Updates: the toolbar's answer (checkUpdate), and Settings › About's and the menu's buttons.
             "update-info" => {
                 update::checked(arg);
@@ -983,7 +1005,14 @@ impl App {
     pub(crate) fn open_links(&mut self, urls: impl IntoIterator<Item = String>) -> wry::Result<()> {
         let Some(w) = self.wins.iter().rposition(|w| !w.private && !w.quitting) else { return Ok(()) };
         for url in urls.into_iter().filter(|u| u.starts_with("https://") || u.starts_with("http://") || u.starts_with("file://")) {
-            self.wins[w].open(&mut self.s, &url)?;
+            if is_web(&url) {
+                self.wins[w].command(&mut self.s, "visit", &url)?;
+            } else {
+                self.wins[w].open(&mut self.s, &url)?;
+            }
+            // In front, wherever the link was clicked.
+            self.wins[w].host.window.set_minimized(false);
+            self.wins[w].host.window.set_focus();
         }
         Ok(())
     }

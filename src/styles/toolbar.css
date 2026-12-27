@@ -102,7 +102,7 @@ body.bar #marks { display: flex; }
 /* The bookmark button, right beside the address field like Brave's (the other buttons keep to the window's edge).
    Greyed out on Nook's own pages, not hidden, so the field doesn't move. */
 #toolbar #star { margin-left: auto; }
-#star:disabled { opacity: .35; pointer-events: none; }
+:is(#back, #forward, #star):disabled { opacity: .35; pointer-events: none; }
 #toolbar #star.on { color: var(--ring); }
 #star.on svg { fill: currentColor; }
 /* Shields, at the field's right end like Brave's: the count of what it blocked on this page (Windows). */
