@@ -48,7 +48,7 @@ $('engines').querySelector('form').addEventListener('submit', (e) => {
   send('set:' + pickingFor + '=' + picked.value);
   showEngines();
 });
-for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass']) {
+for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass', 'translate_offer']) {
   $(key).checked = STATE.settings[key];
   $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
 }
@@ -64,7 +64,9 @@ for (const option of STATE.dns) {
   o.dataset.logo = option.logo || '';
   $('dns').append(o);
 }
-for (const key of ['history_days', 'webrtc', 'dns', 'sleep_minutes', 'cookies', 'theme', 'tab_layout', 'bookmarks_bar', 'page_zoom']) {
+for (const [value, textContent] of STATE.languages) $('translate_to').append(el('option', { value, textContent }));
+for (const [value, textContent] of STATE.services) $('translate_with').append(el('option', { value, textContent }));
+for (const key of ['history_days', 'webrtc', 'dns', 'sleep_minutes', 'cookies', 'theme', 'tab_layout', 'bookmarks_bar', 'page_zoom', 'translate_to', 'translate_with']) {
   $(key).value = String(STATE.settings[key]);
   $(key).addEventListener('change', () => { send('set:' + key + '=' + $(key).value); notes(); });
 }
@@ -97,6 +99,91 @@ $('dns-custom').addEventListener('change', () => {
   notes();
 });
 $('dns').addEventListener('change', () => { if ($('dns').value === 'custom') $('dns-custom').focus(); });
+
+// Translation: what each service gets and needs. Your key goes to the system's keystore; Nook only says there is one.
+let savedKeys = [], keysKept = true;
+function drawService() {
+  const id = $('translate_with').value, has = savedKeys.includes(id);
+  $('translate-note').textContent = {
+    google: 'Free, with no account. A page’s text is sent to Google when you translate it, but not its address or who you are signed in as.',
+    deepl: 'A page’s text is sent to DeepL when you translate it. Needs your own key, which DeepL gives out free for 500,000 letters a month.',
+    libre: 'Open source. A page’s text is sent to the server you choose, which can be your own computer. Some servers need a key.',
+    local: 'Nothing is sent anywhere: Firefox’s translator runs in Nook. Each language is downloaded once, from Mozilla. Slower than the others, and it uses about 400 MB of memory while it works.',
+  }[id];
+  $('translate-server-box').hidden = id !== 'libre';
+  $('translate-key-box').hidden = id === 'google' || id === 'local';
+  drawPacks();
+  $('translate-key').placeholder = has ? (keysKept ? 'Key saved. Type a new one to replace it' : 'Key kept until Nook closes: no keyring to save it in') : id === 'deepl' ? 'Your DeepL API key' : 'Key, if the server needs one';
+  $('translate-key').ariaLabel = id === 'deepl' ? 'DeepL API key' : 'LibreTranslate key';
+  $('translate-key-remove').hidden = !has;
+}
+$('translate_with').addEventListener('change', () => { $('translate-key').value = ''; drawService(); send('packs'); });
+$('translate-server').value = STATE.settings.translate_server || '';
+$('translate-server').addEventListener('change', () => {
+  const url = $('translate-server').value.trim();
+  const ok = !url || (/^(https:\/\/[^\/\s]|http:\/\/(localhost|127\.0\.0\.1)([:\/]|$))/.test(url) && url.length <= 500 && !/\s/.test(url));
+  $('translate-server-bad').hidden = ok;
+  $('translate-server').setAttribute('aria-invalid', String(!ok));
+  if (ok) send('set:translate_server=' + url);
+});
+$('translate-key').addEventListener('change', () => {
+  const key = $('translate-key').value.trim();
+  if (key) send('translate-keys:' + $('translate_with').value + '=' + key);
+});
+$('translate-key-remove').addEventListener('click', () => { send('translate-keys:' + $('translate_with').value + '='); $('translate-key').focus(); });
+window.__nookKeys = (ids, kept) => {
+  if (ids.join() !== savedKeys.join() || kept !== keysKept) $('translate-key').value = '';
+  savedKeys = ids;
+  keysKept = kept;
+  drawService();
+};
+// Languages for translating on this computer (packs.rs): { have: [[pack, name, size]], total, more: [[code, name, size]],
+// ready, without: the language you translate to, if it can't be done here, busy: [names, percent] or null, error }.
+let packs = null;
+function drawPacks() {
+  const local = $('translate_with').value === 'local';
+  $('packs-row').hidden = !packs || !(local || packs.have.length || packs.busy);
+  if (!packs) return;
+  const { have, more, busy, error, ready, without } = packs;
+  $('packs-note').textContent = (have.length ? packs.total + ' used. ' : '') + (without ? 'Pages can’t be translated to ' + without + ' on your computer yet. Pick another service for that.' : 'Every language is translated through English, so other pairs, like French to Vietnamese, take two downloads.');
+  $('packs-box').hidden = !have.length && !busy && !error;
+  $('packs-bad').hidden = !error;
+  $('packs-bad').textContent = error;
+  $('pack-busy').hidden = !busy;
+  if (busy) {
+    $('pack-busy-text').textContent = 'Downloading ' + busy[0] + ': ' + busy[1] + '%';
+    $('pack-bar').ariaValueNow = busy[1];
+    $('pack-bar').firstElementChild.style.width = busy[1] + '%';
+  }
+  // Only when they changed: progress comes often, and would take the focus away or change an open list.
+  const add = $('pack-add'), options = JSON.stringify(more), rows = JSON.stringify(have);
+  $('pack-add-pick')?.toggleAttribute('hidden', !local || !ready || !more.length);
+  if (add.dataset.shown !== options) {
+    add.dataset.shown = options;
+    add.replaceChildren(add.options[0], ...more.map(([value, name, size]) => el('option', { value, textContent: name + ' (' + size + ')' })));
+    add.value = '';
+    add.dispatchEvent(new Event('change'));
+  }
+  if ($('packs').dataset.shown === rows) return;
+  $('packs').dataset.shown = rows;
+  $('packs').replaceChildren(...have.map(([pack, name, size]) => {
+    const remove = el('button', { type: 'button', className: 'change', textContent: 'Remove', ariaLabel: 'Remove ' + name });
+    remove.addEventListener('click', () => { send('pack-remove:' + pack); ($('pack-add-pick') || remove).focus(); });
+    return el('li', {}, el('span', { textContent: name }), el('span', { className: 'size', textContent: size }), remove);
+  }));
+}
+$('pack-add').addEventListener('change', (e) => {
+  if (!e.target.value) return;
+  send('pack-add:' + e.target.value);
+  e.target.value = '';
+  e.target.dispatchEvent(new Event('change'));
+});
+$('pack-cancel').addEventListener('click', () => send('pack-cancel'));
+$('translate_to').addEventListener('change', () => send('packs'));
+window.__nookPacks = (state) => { packs = state; drawPacks(); };
+drawService();
+send('translate-keys');
+send('packs');
 
 // Memory saver: its choices only matter while it's on. The sites list is checked here as Nook checks it
 // (store::valid_site) and saved whole.

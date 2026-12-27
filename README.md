@@ -37,6 +37,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - Saved passwords: Nook offers to save them when you sign in and fills them when you pick one; a Passwords page to see, edit, import and export them (CSV)
 - Address bar suggestions from your bookmarks and history, which stay on your computer, and a choice of seven search engines (their search suggestions are off unless you turn them on)
 - History, a downloads page and a Brave-style downloads bubble; choose where downloads go, or be asked each time
+- Translate pages on your computer (Firefox’s translator, with languages you download and remove in Settings), or with Google, DeepL (your key) or a LibreTranslate server; nothing is sent until you ask
 - Find in page, zoom (and a default zoom for new tabs), a QR code for the page, view source, save and print
 - Tab search (Ctrl+Shift+A) through your open and recently closed tabs
 - Light, dark or your computer's theme, and a toolbar with only the buttons you want (right-click it)
@@ -72,6 +73,9 @@ keyring (GNOME Keyring, KWallet, anything with the Secret Service). With no keyr
 
 Nook only goes online by itself for three things: the ad blocking lists (easylist.to, weekly), the update check
 (api.github.com, daily) and, if you turn on secure DNS, your chosen DNS provider.
+
+Translating on your computer uses [Firefox’s translator](https://github.com/mozilla/translations) (MPL-2.0). Nook
+downloads it from Mozilla and GitHub, with the languages you ask for, into the `translate` folder there.
 
 ## Keyboard shortcuts
 
@@ -156,6 +160,8 @@ named for its system.
 | `src/shields.rs` | Shields' page protections: script blocking and fingerprint randomizing |
 | `src/secure.rs` | "Always use secure connections": https:// first, a warning before http:// |
 | `src/passwords.rs` | Saved passwords and the system keystores that keep them |
+| `src/translate.rs` | Page translation and the services it can use |
+| `src/packs.rs` | Translating on your computer: downloading, checking and removing languages |
 | `src/import.rs`, `src/sqlite.rs` | Importing from other browsers, and a tiny read-only SQLite reader for it |
 | `src/update.rs` | Updates from GitHub Releases |
 | `src/default.rs` | Being the default browser |

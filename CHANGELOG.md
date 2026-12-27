@@ -2,6 +2,20 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.0.6
+
+### New
+- **Translate a page**: right-click it, or use the new button in the address bar when a page is in another language. Links and layout stay as they are, more text is translated as you scroll, and pages you open on the same site stay translated until you pick “Show original”. It uses Google with no account; Settings › Languages has other services too, and the language to translate to: On your computer (below), DeepL (your own free key) and LibreTranslate (open source, your own server). Nothing is sent until you ask.
+- **Translate on your computer**: pick “On your computer” in Settings › Languages and no page’s text leaves it. It’s Firefox’s translator, with English and 46 more languages from Mozilla. Nook downloads a language the first time you need it (20 to 70 MB each), and Settings lists the ones you have, to add more or remove them. It’s slower than the online services, and uses about 400 MB of memory while it works, given back a minute later.
+- Pop-ups from websites (“This page says… OK / Cancel”, and “Leave this page?”) are frosted glass cards that fade and zoom in, like Nook’s menus, instead of plain grey boxes. If a page keeps showing them, you can tell it to stop. They no longer block the rest of Nook: other tabs and the toolbar keep working. (Windows and Linux)
+
+### Changed
+- The side menu in Settings, History, Bookmarks and Passwords is a sheet of glass, and so is the bar at the top of those pages.
+
+### Fixed
+- Right-clicking a page no longer pauses its videos (Facebook’s feed did this): opening Nook’s menu looked to the page as if you had left it.
+- Resting on the collapsed sidebar no longer makes it flicker before it opens: the tab names flashed, the glass changed colour, and a white or black strip could show along its edge.
+
 ## 1.0.5
 
 ### Changed

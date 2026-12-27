@@ -137,7 +137,7 @@ if (flyout) {
 }
 
 // Overlay only: the peek sidebar slides out from the rail like a drawer. The overlay is a native view, so
-// its width is sent each frame ("peekw:N") and Nook resizes it; the content keeps its full width.
+// its width is sent each frame ("peekw:N") and Nook shows that much of it; the content keeps its full width.
 const SIDE = 240, RAIL = 52, GAP = 8; // SIDEBAR_W, RAIL_W and GAP in window.rs
 // Runs f once the overlay has painted, while Nook keeps it parked off-window. WebKitGTK doesn't paint (or run
 // animation frames) for a parked view at all, so after 60ms go anyway.
@@ -188,22 +188,23 @@ function tween(from, to, step, done) {
 let drawerW = RAIL, stopDrawer;
 function drawer(to, done) {
   stopDrawer?.();
+  document.body.classList.toggle('open', to === SIDE);
   stopDrawer = tween(drawerW, to, (w) => { drawerW = w; send('peekw:' + w); }, done);
 }
 
-const peekPanel = () => [0, TOP, SIDE, innerHeight]; // where it is in the window, for its glass
-// Overlay only, called from Nook each time the peek sidebar is shown: slides it out, replays the labels' reveal.
+// Overlay only, called from Nook each time the peek sidebar is shown: slides it out. It comes in looking
+// just like the rail under it (the same glass, no labels), so nobody sees them swap. It waits like that too: a parked
+// view's last change can reach the screen a frame late.
 function peeked() {
   drawerW = RAIL;
-  document.body.classList.remove('menu', 'in', 'previewing');
+  document.body.classList.remove('menu', 'previewing', 'open');
+  document.body.classList.add('pending');
   $('preview').classList.remove('on');
-  shot = panels = null;
-  if (state.glass) { panels = [null, null, null, peekPanel()]; send('frost:' + ++frostSeq); }
+  shot = panels = coming = null;
+  frostSeq++; // a picture still on its way was for a menu now gone
   layFrost();
-  (state.glass ? onGlass : afterPaint)(() => { // Nook parks it off-window until the first frame
+  afterPaint(() => { // Nook parks it off-window until the first frame
     cameIn();
-    document.body.classList.add('in');
-    setTimeout(() => document.body.classList.remove('in'), 200); // so later renders don't replay it
     drawer(SIDE);
   });
 }
@@ -422,8 +423,9 @@ function showMenu(spec, seq) {
     rows.push(code);
   }
   document.querySelector('.bm-list')?.remove();
-  bm = null;
-  if (spec.bookmark) { const [pic, form] = bookmarkCard(spec.bookmark); rows.unshift(pic); rows.push(form); } // picture above the title
+  bm = asking = null;
+  if (spec.dialog) rows.push(dialogCard(spec.dialog));
+  else if (spec.bookmark) { const [pic, form] = bookmarkCard(spec.bookmark); rows.unshift(pic); rows.push(form); } // picture above the title
   else if (spec.login) rows.push(loginCard(spec.login));
   else if (spec.shields) rows.push(shieldsCard(spec.shields));
   else if (spec.site) rows.push(siteCard(spec.site));
@@ -437,6 +439,7 @@ function showMenu(spec, seq) {
   place(menu, spec.layout?.[0]);
   menu.classList.toggle('placed', !!spec.layout);
   document.body.classList.toggle('peeking', !!spec.peeking);
+  if (!spec.peeking) document.body.classList.remove('open');
   clearTimeout(subTimer);
   $('sub').classList.remove('open');
   place($('sub'), spec.layout?.[1]);
@@ -445,11 +448,9 @@ function showMenu(spec, seq) {
   const at = spec.update ? [...menu.querySelectorAll('[role=menuitemcheckbox]')].indexOf(document.activeElement) : -1;
   $('menu').replaceChildren(...rows);
   // A menu coming in gets a new picture of the page behind it; one changing in place keeps its own.
-  // Over the glass peek sidebar too: its picture is a moment old, and it's still behind it.
-  if (spec.peeking ? !(shot && state.glass) : seq) { shot = null; send('frost:' + ++frostSeq); }
+  if (seq) { shot = null; send('frost:' + ++frostSeq); }
   panels = spec.at && [spec.layout?.[0] || [0, 0, spec.at[2], spec.at[3]], spec.layout?.[1]].map((r) => r && [r[0] + spec.at[0], r[1] + spec.at[1], r[2], r[3]]);
-  if (spec.peeking && state.glass) panels[3] = peekPanel();
-  if (spec.marks) rows[0].fit();
+  if (spec.marks || spec.dialog) rows[0].fit();
   layFrost();
   layPage();
   const show = () => send('shown:' + seq);
@@ -457,7 +458,8 @@ function showMenu(spec, seq) {
   if (seq) onGlass(spec.peeking ? () => afterPaint(show) : show);
   pick(isSuggest ? 0 : -1);
   // The list, so no item shows a focus ring until arrows/Tab; the bookmark card's name, selected for retyping.
-  if (spec.bookmark || spec.markedit) requestAnimationFrame(() => $('bm-name').select());
+  if (spec.dialog) requestAnimationFrame(rows[0].start);
+  else if (spec.bookmark || spec.markedit) requestAnimationFrame(() => $('bm-name').select());
   else if (spec.login) requestAnimationFrame(() => $('pw-save').focus());
   else if (spec.tabsearch || spec.marks?.right !== undefined) requestAnimationFrame(() => $('ts-q').focus());
   else if (!isSuggest) requestAnimationFrame(() => (menu.querySelectorAll('[role=menuitemcheckbox]')[at] || menu).focus());
@@ -557,6 +559,39 @@ function bookmarkCard(b) {
   ];
 }
 
+// A page's alert(), confirm(), prompt() or "Leave this page?" (dialogs.rs): d is {id, kind, site, text, value, again}.
+// The page stands still until it's answered, so only its buttons and the keys close it (asking).
+let asking = null;
+function dialogCard(d) {
+  const leave = d.kind === 'leave';
+  const text = el('p', { className: 'dlg-text', id: 'dlg-text', textContent: leave ? 'Changes you made may not be saved.' : d.text });
+  const field = d.kind === 'prompt' && el('input', { type: 'text', value: d.value, spellcheck: false, autocomplete: 'off' });
+  field && field.setAttribute('aria-labelledby', 'dlg-text');
+  const stop = d.again && el('input', { type: 'checkbox' });
+  const reply = (ok) => { if (asking === reply) { asking = null; send('dialog:' + JSON.stringify({ id: d.id, ok, text: field ? field.value : '', stop: !!stop && stop.checked })); } };
+  const button = (label, ok) => el('button', { type: 'button', className: ok ? 'primary' : '', textContent: label, onclick: () => reply(ok) });
+  asking = reply;
+  if (field) field.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) reply(true); });
+  const card = el('div', { className: 'dlg' }, ...[
+    el('b', { id: 'dlg-title', textContent: leave ? 'Leave this page?' : (d.site || 'This page') + ' says' }), text, field,
+    stop && el('label', { className: 'dlg-stop' }, stop, 'Don’t let this page show more of these'),
+    el('div', { className: 'bm-act' }, ...[d.kind !== 'alert' && button(leave ? 'Stay' : 'Cancel', false), button(leave ? 'Leave' : 'OK', true)].filter(Boolean)),
+  ].filter(Boolean));
+  card.setAttribute('role', 'alertdialog');
+  card.setAttribute('aria-labelledby', 'dlg-title');
+  card.setAttribute('aria-describedby', 'dlg-text');
+  // As tall as what it says, up to a point (then that scrolls). Like the bookmarks panel, it tells Nook.
+  card.fit = () => {
+    card.style.flex = 'none';
+    const h = card.offsetHeight;
+    card.style.flex = '';
+    panels[0][3] = h + 14;
+    send('marks-h:' + h);
+  };
+  card.start = () => { const at = field || card.querySelector('.primary'); at.focus(); field && field.select(); };
+  return card;
+}
+
 // "Save password?" after a sign-in (menus.rs's login_card): l is {site, username, password, update}. The
 // username and password can be corrected first; Nook knows which site it's for.
 function loginCard(l) {
@@ -580,7 +615,7 @@ function loginCard(l) {
 
 // Frosted glass for menus. CSS can't blur another webview, so Nook sends a picture of the page (frost()), which is
 // blurred once, very small, and laid behind the panel. It's a still: a video won't move in it.
-let frostSeq = 0, shot = null, panels = null; // panels: the menu's, submenu's, preview card's and peek sidebar's x, y, w, h in the window
+let frostSeq = 0, shot = null, panels = null; // panels: the menu's, submenu's and preview card's x, y, w, h in the window
 const dark = matchMedia('(prefers-color-scheme: dark)');
 function frost(seq, src, x, y, w, h) {
   if (seq !== String(frostSeq)) return; // for a menu already gone
@@ -609,7 +644,7 @@ function frost(seq, src, x, y, w, h) {
   img.src = src;
 }
 function layFrost() {
-  [$('menu'), $('sub'), $('preview'), $('sidebar')].forEach((node, i) => {
+  [$('menu'), $('sub'), $('preview')].forEach((node, i) => {
     const on = shot && panels?.[i], fresh = !node.classList.contains('frost');
     node.classList.toggle('frost', !!on);
     if (!on) return node.style.removeProperty('--veil');
@@ -627,7 +662,7 @@ function layFrost() {
 function layPage() {
   if (!document.body.classList.contains('windows')) return;
   const page = $('page'), [ox, oy] = ['--ox', '--oy'].map((v) => parseFloat(document.body.style.getPropertyValue(v)) || 0);
-  const on = (panels || []).slice(0, 3).filter(Boolean), end = (i) => Math.max(0, ...on.map((p) => p[i] + p[i + 2]));
+  const on = (panels || []).filter(Boolean), end = (i) => Math.max(0, ...on.map((p) => p[i] + p[i + 2]));
   const wide = shot ? Math.max(0, end(0) - ox) : 0, tall = shot ? Math.max(0, end(1) - oy) : 0;
   page.width = wide * devicePixelRatio; // also clears it
   page.height = tall * devicePixelRatio;
@@ -657,7 +692,8 @@ const glows = new Map();
 const glassy = () => state.barGlass || state.glass && !state.top;
 function glow(id, img) {
   const left = state.top ? GAP : state.collapsed ? RAIL : SIDE;
-  glows.set(id, frame(img, left, TOP, innerWidth - left, innerHeight - TOP));
+  const [w, h] = flyout ? ['--w', '--h'].map((v) => parseFloat(document.body.style.getPropertyValue(v))) : [innerWidth, innerHeight];
+  glows.set(id, frame(img, left, TOP, w - left, h - TOP));
   showGlow();
 }
 // For a window with its page, w by h, at x, y.
@@ -671,8 +707,8 @@ function frame(img, x, y, w, h) {
   for (const sx of [1, -1]) for (const sy of [1, -1]) { t.setTransform(sx, 0, 0, sy, X, Y); t.drawImage(page, 0, 0); }
   g.filter = 'blur(2px) saturate(1.8)';
   g.drawImage(tiny, -3, -3, c.width + 6, c.height + 6); // past the edges, which the blur would fade
-  // Always in view, so quieter than a menu's glass.
-  const worst = Math.max(veilOver(g, 0, 0, Math.ceil(x / 16), c.height), veilOver(g, 0, 0, c.width, Math.ceil(y / 16)));
+  // Always in view, so quieter than a menu's glass. Under the rail, as much as the peek sidebar over it needs.
+  const worst = Math.max(veilOver(g, 0, 0, Math.ceil((state.top ? x : SIDE) / 16), c.height), veilOver(g, 0, 0, c.width, Math.ceil(y / 16)));
   const clear = Math.min(.9, Math.max(.7, worst + .08));
   // Its colour at the page's corners, which the page draws itself (js/corners.js).
   const tint = getComputedStyle(document.body).getPropertyValue('--tint').trim().split(/\s+/).map(Number);
@@ -691,11 +727,12 @@ function glowLayer(now) {
 }
 // The active tab's, faded in over the last one, which stays until there's a picture of the new page.
 function showGlow() {
-  const now = glows.get(state.tabs?.[state.active]?.id), pane = $('pane');
+  const now = glows.get(state.tabs?.[state.active]?.id), pane = $(flyout ? 'glass' : 'pane');
   if (!now) return;
   pageCorners(now.corners);
   if (pane.lastElementChild?.shot === now.shot) return;
   const layer = glowLayer(now);
+  if (flyout) return pane.replaceChildren(layer); // mostly parked, where a fade might not run until it's on screen
   pane.append(layer);
   layer.animate({ opacity: [0, 1] }, reduce.matches ? 0 : 400).onfinish = () => { while (layer.previousSibling) layer.previousSibling.remove(); };
 }
@@ -1034,11 +1071,12 @@ function pick(i) {
 if (flyout) {
   addEventListener('keydown', (e) => {
     if (!document.body.classList.contains('menu')) return;
+    if (asking) { if (e.key === 'Escape') asking(false); return; }
     const owner = $('menu').querySelector('[data-submenu]'), inSub = $('sub').contains(document.activeElement);
     if (over && (e.key === 'Escape' || e.key === 'ArrowLeft')) return closeOver();
     // Escape or an arrow back toward the menu leaves the submenu; either arrow on its item opens it.
     if (inSub && subSpec && (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { setSub(false); return owner?.focus(); }
-    if (e.key === 'Escape') send('menu-close');
+    if (e.key === 'Escape') send('menu-close:here');
     if (document.activeElement === owner && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return setSub(true, true);
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.target.matches('input')) {
       e.preventDefault();
@@ -1050,11 +1088,11 @@ if (flyout) {
   });
   // The overlay's see-through room around the panels (the submenu's, while closed) isn't the menu either.
   addEventListener('mousedown', (e) => {
-    if (document.body.classList.contains('menu') && !isSuggest && (e.target === document.body || e.target === document.documentElement)) send('menu-close');
+    if (document.body.classList.contains('menu') && !isSuggest && !asking && (e.target === document.body || e.target === document.documentElement)) send('menu-close');
   });
   // Clicking anywhere else closes a menu. Checked a moment later: Nook may have just shown another one.
   addEventListener('blur', () => setTimeout(() => {
-    if (!isSuggest && document.body.classList.contains('menu') && !document.hasFocus()) send('menu-close');
+    if (!isSuggest && !asking && document.body.classList.contains('menu') && !document.hasFocus()) send('menu-close');
   }, 50));
 }
 
@@ -1419,7 +1457,7 @@ const thumbs = new Map();
 function thumb(id, src) {
   const img = new Image();
   img.onload = () => {
-    if (!flyout && glassy()) glow(id, img);
+    if (glassy()) glow(id, img);
     if (!state.pictures && bm?.tab !== id) return; // the bookmark card asks for its own
     const c = el('canvas', { width: 448, height: 280 }), k = Math.max(448 / img.width, 280 / img.height);
     c.getContext('2d').drawImage(img, (448 - img.width * k) / 2, 0, img.width * k, img.height * k); // the page's top
@@ -1558,7 +1596,7 @@ function render(s) {
   if (!s.pictures) thumbs.clear(); // Settings › Appearance: cards without pictures, so none are kept
   document.body.classList.toggle('glass', s.glass);
   document.body.classList.toggle('bar-glass', s.barGlass);
-  if (!glassy()) { $('pane').replaceChildren(); glows.clear(); pageCorners(); }
+  if (!glassy()) { $('pane').replaceChildren(); $('glass').replaceChildren(); glows.clear(); pageCorners(); }
   else showGlow();
   animateTabs(s.tabs.map((t) => t.id), now); // before rowById is reset: it copies closing rows from it
   rowById = new Map();
@@ -1702,6 +1740,14 @@ function render(s) {
   star.classList.toggle('on', s.bookmarked);
   star.ariaPressed = String(!!s.bookmarked);
   star.title = star.ariaLabel = s.bookmarked ? 'Edit bookmark' : 'Bookmark this tab (' + (/Mac/.test(navigator.platform) ? '⌘D' : 'Ctrl+D') + ')';
+  const tr = $('translate'), to = s.translate;
+  tr.hidden = !to;
+  if (to) {
+    tr.classList.toggle('on', to.on && !to.failed);
+    tr.classList.toggle('failed', to.failed);
+    tr.classList.toggle('busy', !!to.waits);
+    tr.title = tr.ariaLabel = to.waits ? 'Downloading ' + to.waits : to.failed ? 'Couldn’t translate this page' : to.on ? 'Translated to ' + to.to : 'Translate to ' + to.to;
+  }
   // Shields, on websites: down shows grey; the count of blocked items when there's one to show.
   const shields = $('shields'), info = s.shields, n = info && info.up && info.count ? info.blocked : 0;
   shields.hidden = !info || off('shields');
@@ -1727,9 +1773,11 @@ $('reload').onclick = (e) => { if (!state.loading) send('reload'); else if (e.de
 $('star').onclick = () => send('bookmark:' + edge('star', 'left'));
 $('site').onclick = () => send('site:' + edge('site', 'left'));
 $('shields').onclick = () => send('shields:' + edge('shields', 'right'));
+$('translate').onclick = () => send('translate-menu:' + edge('translate', 'right'));
 $('all-marks').onclick = () => sendJson('marks-card', { right: edge('all-marks', 'right') });
 $('find-prev').onclick = () => findStep(true);
 $('find-next').onclick = () => findStep(false);
 $('find-close').onclick = closeFind;
 
+if (!flyout) send('locale:' + navigator.language);
 send('ready:' + (reduce.matches ? 'reduce' : 'motion'));

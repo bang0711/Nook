@@ -26,6 +26,7 @@
     <button id="site"></button>
     <input id="url" aria-label="Address" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
     <button id="zoom" hidden data-send="zoom:reset"></button>
+    <button id="translate" aria-haspopup="menu" hidden><svg viewBox="0 0 16 16"><path d="M2 4h7.5M5.8 2.5V4m2 0c-.6 2.6-2.6 4.8-5.3 6M4 6.3c.9 1.6 2.3 2.8 4 3.5M8.2 13.8 11 7.3l2.8 6.5M9.2 11.7h3.6"/></svg></button>
     <button id="shields" hidden><svg viewBox="0 0 16 16"><path d="M8 1.8 3.2 3.8v3.4c0 3 2 5.6 4.8 6.8 2.8-1.2 4.8-3.8 4.8-6.8V3.8z"/></svg><span class="badge" hidden></span></button>
   </label>
   <div class="tools end">
@@ -44,12 +45,13 @@
 <div id="marks" role="toolbar" aria-label="Bookmarks bar"></div>
 <div id="pane"></div>
 <div id="progress" hidden></div>
-<aside id="sidebar"><div id="tabs" role="list" aria-label="Tabs"></div></aside>
+<aside id="sidebar"><div id="glass"></div><div id="tabs" role="list" aria-label="Tabs"></div></aside>
 <div id="card"></div>
 <div id="preview" aria-hidden="true"><img alt=""><p class="t"></p><p class="u"></p></div>
 <canvas id="page" width="0" height="0" aria-hidden="true"></canvas>
 <div id="menu" role="menu" tabindex="-1"></div>
 <div id="sub" role="menu" tabindex="-1"></div>
+<script src="../scripts/local.js"></script>
 <script src="../scripts/toolbar.js"></script>
 </body>
 </html>

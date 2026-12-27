@@ -104,7 +104,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
             let start = STARTUP.get().cloned().unwrap_or_default();
             let dns: Vec<_> = store::DNS.iter().map(|d| json!({ "id": d.0, "name": d.1, "policy": d.3, "logo": dns_logo(d.0) })).collect();
             let state = json!({
-                "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom, "safe_browsing": start.safe_browsing, "js_optimize": start.js_optimize, "cookies": start.cookies },
+                "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "languages": translate::LANGUAGES, "services": translate::SERVICES, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom, "safe_browsing": start.safe_browsing, "js_optimize": start.js_optimize, "cookies": start.cookies },
                 "windows": cfg!(target_os = "windows"), "os": std::env::consts::OS,
                 // The first three lists are annoyances, the rest regional (store::FILTERS' order).
                 "filters": store::FILTERS.iter().enumerate().map(|(i, f)| json!({ "id": f.0, "name": f.1, "about": f.2, "regional": i >= 3 })).collect::<Vec<_>>(), "folder": store::config_dir(), "download_place": downloads::place(&settings), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),

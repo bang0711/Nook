@@ -2,6 +2,7 @@
 .top { grid-template-columns: 260px minmax(0, 1fr); }
 .page { grid-template-columns: 260px minmax(0, 1fr); }
 .search, main { max-width: 860px; }
+:root { --side: 296px; }
 .side { max-height: calc(100vh - 104px); }
 #tree { min-height: 34px; overflow: auto; }
 /* --depth: how deep the folder is. Names keep some room however deep it gets; the tree then scrolls sideways. */
@@ -52,4 +53,4 @@ dialog .pick { width: 100%; max-width: none; height: 38px; }
   .page { grid-template-columns: minmax(0, 1fr); }
 }
 /* base.css drops the side menu sooner than this page needs to. */
-@media (min-width: 761px) { .side { display: flex; } }
+@media (min-width: 761px) { .side { display: flex; } body::before, body::after { display: block; } }

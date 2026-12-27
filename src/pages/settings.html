@@ -19,6 +19,7 @@
     <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3-3 3h-2a2 2 0 0 0-1.5 3.3A1.6 1.6 0 0 1 12 21z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>Appearance</a>
     <a href="#shields"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg>Shields</a>
     <a href="#search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search engine</a>
+    <a href="#languages"><svg viewBox="0 0 24 24"><path d="M3 6h11M8.5 3.5V6m3 0c-1 4-4 7.5-8 9M6 9.5c1.4 2.4 3.5 4.2 6 5.2M12.5 20.5 16.7 11l4.200 9.500M14 17.500h5.400"/></svg>Languages</a>
     <a href="#autofill"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-4 4 3 3m-5-1 2 2"/></svg>Autofill and passwords</a>
     <a href="#performance"><svg viewBox="0 0 24 24"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13" r="1"/></svg>Performance</a>
     <a href="#downloads"><svg viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/></svg>Downloads</a>
@@ -185,6 +186,49 @@
           <div>Show search suggestions
             <p>Your search engine suggests searches as you type in the address bar, so what you type is sent to it. Never addresses, and never in private windows. Suggestions from your history and bookmarks stay on your computer either way.</p></div>
           <input type="checkbox" class="switch" role="switch" id="search_suggest">
+        </label>
+      </div>
+    </section>
+
+    <section id="languages">
+      <h2>Languages</h2>
+      <div class="card">
+        <div class="row">
+          <div><label for="translate_to">Translate pages to</label>
+            <p>Right-click a page to translate it.</p></div>
+          <select id="translate_to"><option value="auto">Same as device</option></select>
+        </div>
+        <div class="row service">
+          <div><label for="translate_with">Translate with</label>
+            <p id="translate-note" aria-live="polite"></p></div>
+          <select id="translate_with"></select>
+          <div class="service-box" id="translate-server-box" hidden>
+            <input id="translate-server" type="url" placeholder="https://example.com" aria-label="LibreTranslate server" spellcheck="false" autocomplete="off">
+            <p class="bad" id="translate-server-bad" role="alert" hidden>Enter an address that starts with https:// (or http://localhost)</p>
+          </div>
+          <div class="service-box" id="translate-key-box" hidden>
+            <input id="translate-key" type="password" spellcheck="false" autocomplete="off">
+            <button type="button" class="change" id="translate-key-remove" hidden>Remove key</button>
+          </div>
+        </div>
+        <div class="row service" id="packs-row" hidden>
+          <div><label for="pack-add">Languages on your computer</label>
+            <p id="packs-note"></p></div>
+          <select id="pack-add"><option value="">Add a language</option></select>
+          <div class="service-box" id="packs-box">
+            <div class="pack-busy" id="pack-busy" hidden>
+              <span id="pack-busy-text"></span>
+              <button type="button" class="change" id="pack-cancel">Cancel</button>
+              <div class="pack-bar" id="pack-bar" role="progressbar" aria-labelledby="pack-busy-text" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+            </div>
+            <p class="bad" id="packs-bad" role="alert" hidden></p>
+            <ul class="keep-list" id="packs" aria-label="Downloaded languages"></ul>
+          </div>
+        </div>
+        <label class="row">
+          <div>Offer to translate
+            <p>Pages in another language show a translate button in the address bar. Nothing is sent until you use it.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="translate_offer">
         </label>
       </div>
     </section>

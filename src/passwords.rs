@@ -25,6 +25,8 @@ pub(crate) struct Vault {
     pub(crate) status: Status,
     pub(crate) logins: Vec<Value>,
     pub(crate) never: Vec<String>,
+    /// Your keys for translation services (translate.rs), by service. Settings only hears which ones there are.
+    pub(crate) keys: std::collections::BTreeMap<String, String>,
 }
 
 /// What the card offers after a sign-in.
@@ -36,7 +38,7 @@ pub(crate) enum Offer {
 
 impl Vault {
     pub(crate) fn new() -> Vault {
-        Vault { status: Status::Loading, logins: Vec::new(), never: Vec::new() }
+        Vault { status: Status::Loading, logins: Vec::new(), never: Vec::new(), keys: Default::default() }
     }
 
     pub(crate) fn ready(&self) -> bool {
@@ -49,6 +51,7 @@ impl Vault {
             Ok(v) => {
                 self.logins = v["logins"].as_array().cloned().unwrap_or_default();
                 self.never = v["never"].as_array().into_iter().flatten().filter_map(|o| o.as_str().map(str::to_string)).collect();
+                self.keys = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
                 self.status = Status::Ready;
             }
             Err(e) => self.status = Status::Unavailable(e),
@@ -113,7 +116,7 @@ impl Vault {
             });
             tx
         });
-        let _ = writer.send(json!({ "logins": self.logins, "never": self.never }).to_string());
+        let _ = writer.send(json!({ "logins": self.logins, "never": self.never, "keys": self.keys }).to_string());
     }
 
     /// Logins from a CSV file (Chrome, Brave, Edge, Firefox, Bitwarden exports). Returns how many were new or changed.

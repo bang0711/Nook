@@ -374,22 +374,86 @@ pub(crate) fn snapshot(view: &WebView, done: impl FnOnce(String) + 'static) {
         use wry::WebViewExtUnix;
         view.webview().snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, None::<&gio::Cancellable>, move |result| {
             let Some(image) = result.ok().and_then(|s| cairo::ImageSurface::try_from(s).ok()).filter(|i| i.width() > 0) else { return };
-            // 448px wide: the preview is 224 CSS px, at up to 2x.
-            let k = (448.0 / image.width() as f64).min(1.0);
-            let Ok(small) = cairo::ImageSurface::create(cairo::Format::Rgb24, (image.width() as f64 * k) as i32, (image.height() as f64 * k) as i32) else { return };
-            let mut png = Vec::new();
-            let painted = cairo::Context::new(&small).and_then(|cr| {
-                cr.scale(k, k);
+            if let Some(png) = small_png(image.width(), image.height(), |cr| {
                 cr.set_source_surface(&image, 0.0, 0.0)?;
                 cr.paint()
-            });
-            if painted.is_ok() && small.write_to_png(&mut png).is_ok() {
-                done(format!("data:image/png;base64,{}", store::base64(&png)));
+            }) {
+                done(png);
             }
         });
     }
     #[cfg(target_os = "macos")]
     let _ = (view, done);
+}
+
+/// What `draw` draws, w by h, at 448px wide (the tab preview is 224 CSS px, at up to 2x), as a data: URL.
+#[cfg(target_os = "linux")]
+fn small_png(w: i32, h: i32, draw: impl FnOnce(&cairo::Context) -> Result<(), cairo::Error>) -> Option<String> {
+    let k = (448.0 / w as f64).min(1.0);
+    let small = cairo::ImageSurface::create(cairo::Format::Rgb24, (w as f64 * k) as i32, (h as f64 * k) as i32).ok()?;
+    let cr = cairo::Context::new(&small).ok()?;
+    cr.scale(k, k);
+    draw(&cr).ok()?;
+    drop(cr);
+    let mut png = Vec::new();
+    small.write_to_png(&mut png).ok()?;
+    Some(format!("data:image/png;base64,{}", store::base64(&png)))
+}
+
+/// `snapshot` for a page that stands still behind its pop-up (dialogs.rs), so it can't be asked: what it last drew.
+#[cfg(target_os = "linux")]
+pub(crate) fn still(view: &WebView) -> Option<String> {
+    use gtk::prelude::WidgetExt;
+    use wry::WebViewExtUnix;
+    let page = view.webview();
+    small_png(page.allocated_width().max(1), page.allocated_height().max(1), |cr| {
+        page.draw(cr);
+        Ok(())
+    })
+}
+
+/// The same on Windows, of a part of the whole window (logical x, y, width, height), as Windows has it on screen.
+#[cfg(target_os = "windows")]
+pub(crate) fn still(window: &Window, (x, y, w, h): (u32, u32, u32, u32)) -> Option<String> {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::{Foundation::HWND, Graphics::Gdi::*, Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow}};
+    let (hwnd, all, scale) = (HWND(window.hwnd() as _), window.inner_size(), window.scale_factor());
+    let px = |v: u32| (v as f64 * scale).round() as i32;
+    let (w, h) = (px(w), px(h));
+    if w <= 0 || h <= 0 || all.width == 0 || all.height == 0 {
+        return None;
+    }
+    let row = (w as usize * 3).next_multiple_of(4);
+    let mut pixels = vec![0u8; row * h as usize];
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: h, biPlanes: 1, biBitCount: 24, biSizeImage: pixels.len() as u32, ..Default::default() };
+    // SAFETY: GDI calls on Nook's own window and on objects made and freed here; `pixels` holds h rows of w pixels.
+    let lines = unsafe {
+        let screen = GetDC(None);
+        let (whole_dc, part_dc) = (CreateCompatibleDC(Some(screen)), CreateCompatibleDC(Some(screen)));
+        let (whole, part) = (CreateCompatibleBitmap(screen, all.width as i32, all.height as i32), CreateCompatibleBitmap(screen, w, h));
+        let (old_whole, old_part) = (SelectObject(whole_dc, whole.into()), SelectObject(part_dc, part.into()));
+        // 3: without the frame, and with what the graphics card draws (the pages).
+        let drawn = PrintWindow(hwnd, whole_dc, PRINT_WINDOW_FLAGS(3)).as_bool() && BitBlt(part_dc, 0, 0, w, h, Some(whole_dc), px(x), px(y), SRCCOPY).is_ok();
+        SelectObject(whole_dc, old_whole);
+        SelectObject(part_dc, old_part);
+        let lines = if drawn { GetDIBits(screen, part, 0, h as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS) } else { 0 };
+        let _ = (DeleteObject(whole.into()), DeleteObject(part.into()), DeleteDC(whole_dc), DeleteDC(part_dc));
+        ReleaseDC(None, screen);
+        lines
+    };
+    (lines == h).then(|| format!("data:image/bmp;base64,{}", store::base64(&bmp(w, h, &pixels))))
+}
+
+/// A .bmp file of 24-bit pixels, as GetDIBits gives them.
+#[cfg(target_os = "windows")]
+fn bmp(w: i32, h: i32, pixels: &[u8]) -> Vec<u8> {
+    let mut file = b"BM".to_vec();
+    for v in [54 + pixels.len() as u32, 0, 54, 40, w as u32, h as u32, 1 | 24 << 16, 0, pixels.len() as u32, 0, 0, 0, 0] {
+        file.extend(v.to_le_bytes());
+    }
+    file.extend_from_slice(pixels);
+    file
 }
 
 /// Opens DevTools docked inside the tab, where the engine can: WebKitGTK and WKWebView dock it, while

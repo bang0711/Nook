@@ -44,6 +44,10 @@ pub(crate) enum Msg {
     UpdateDone,
     /// The saved passwords, read from the system keystore (passwords::load), or why they couldn't be.
     Vault(Result<Value, String>),
+    /// The service's answer (or why there's none) for a tab's page: the tab, its run, the ask's number (translate.rs).
+    Translated(u32, u32, u32, Result<Vec<translate::Placed>, String>),
+    /// Languages being downloaded for translating on this computer got further, or finished (packs.rs).
+    Packs,
     /// Another `nook` was started: open its links here (or a new window if it had none).
     Links(Vec<String>),
     /// A tab started (true) or stopped playing sound (site.rs), and went quiet a moment ago (its Tab::sounds then).
@@ -55,6 +59,9 @@ pub(crate) enum Msg {
     Site(u32, std::collections::BTreeMap<String, bool>),
     /// A picture of the page for the glass of the menu over it: the window, the menu's number, a data: URL.
     Frost(WindowId, String, String),
+    /// A page's alert(), confirm()... (dialogs.rs).
+    #[cfg(not(target_os = "macos"))]
+    Dialog(dialogs::Dialog),
     /// Linux: a page asks for the camera, microphone, location... (tab, request, what).
     #[cfg(target_os = "linux")]
     Permission(u32, u32, &'static str),
@@ -126,7 +133,7 @@ impl App {
     }
 
     pub(crate) fn run(&mut self, w: usize, cmd: &str, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
-        if self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? {
+        if self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? {
             return Ok(());
         }
         match cmd {
@@ -301,7 +308,7 @@ impl App {
     }
 
     /// Runs `script` in every open tab showing Nook's page `name`.
-    fn tell_pages(&self, name: &str, script: &str) -> wry::Result<()> {
+    pub(crate) fn tell_pages(&self, name: &str, script: &str) -> wry::Result<()> {
         for view in self.wins.iter().flat_map(|w| &w.tabs).filter(|t| internal(&t.url()) == Some(name)).filter_map(|t| t.view.as_ref()) {
             view.evaluate_script(script)?;
         }
@@ -330,6 +337,8 @@ impl App {
                 }
             }
             Msg::UpdateDone => self.update_changed()?,
+            Msg::Packs => self.packs_changed()?,
+            Msg::Translated(tab, run, id, result) => self.translated(tab, run, id, result)?,
             Msg::Hints(id, query, hints) => {
                 if let Some(w) = self.win_index(id) {
                     self.wins[w].hints(&self.s, query, hints)?;
@@ -410,6 +419,8 @@ impl App {
                     self.wins[w].show_prompt()?;
                 }
             }
+            #[cfg(not(target_os = "macos"))]
+            Msg::Dialog(dialog) => self.dialog(dialog),
             Msg::Links(links) => {
                 if links.is_empty() || !self.wins.iter().any(|w| !w.private && !w.quitting) {
                     self.new_window(target, false, Saved::default())?; // never in a private one
@@ -439,6 +450,8 @@ impl App {
                     win.tabs[i].going = None;
                 }
                 if started {
+                    win.new_page_dialogs(tab);
+                    win.translate_page(i);
                     // A new page: its own count, and on Linux and macOS the rules for its site (Shields up or down).
                     win.tabs[i].blocked.0.store(0, std::sync::atomic::Ordering::Relaxed);
                     if let Some(view) = &win.tabs[i].view {
@@ -571,6 +584,9 @@ impl App {
                     }
                     // A menu over the page is opening: a picture of the page, to blur behind it (toolbar.js's frost()).
                     "frost" => {
+                        if win.waits() {
+                            return win.frost_still(arg);
+                        }
                         if let Some(view) = win.active_view() {
                             let (proxy, menu) = (self.s.proxy.clone(), arg.to_string());
                             snapshot(view, move |picture| drop(proxy.send_event(Msg::Frost(id, menu, picture))));
@@ -591,7 +607,7 @@ impl App {
                     }
                     "peekw" => {
                         if win.overlay_mode == Overlay::Peek {
-                            win.overlay.set_bounds(win.flyout_rect(arg.parse().unwrap_or(SIDEBAR_W)))?;
+                            win.place_peek(arg.parse().unwrap_or(SIDEBAR_W))?;
                         }
                     }
                     "drag" => drop(win.host.window.drag_window()),
@@ -663,6 +679,10 @@ impl App {
             let mut n = arg.split(',').map(str::parse::<u32>);
             if let (true, Some(Ok(at)), Some(Ok(total))) = (i == win.active, n.next(), n.next()) {
                 win.bar.evaluate_script(&format!("found({at}, {total})"))?;
+            }
+        } else if cmd.starts_with("tr-") {
+            if is_web(&url) && internal(&url).is_none() {
+                self.translate_message(w, i, cmd, arg)?;
             }
         } else if cmd.starts_with("pw-") && is_web(&url) {
             self.login_message(w, i, cmd, arg)?;
@@ -856,6 +876,8 @@ impl App {
                 }
             }
             // Settings › Get started › Default browser, which asks again when you come back to it.
+            "translate-keys" => self.translate_keys(arg)?,
+            "packs" | "pack-add" | "pack-remove" | "pack-cancel" => self.packs_message(cmd, arg)?,
             "default-browser" | "make-default" => {
                 if cmd == "make-default" {
                     default::make();
@@ -948,7 +970,11 @@ impl App {
                             "tab_layout" => w.set_tab_layout(&self.s)?,
                             "bookmarks_bar" => w.set_bar(&self.s)?,
                             "page_zoom" => w.rezoom(&self.s, old_zoom)?,
-                            "home_button" | "tab_search_button" | "hidden_buttons" | "tab_slide" => w.render(&self.s)?,
+                            "home_button" | "tab_search_button" | "hidden_buttons" | "tab_slide" | "translate_offer" => w.render(&self.s)?,
+                            "translate_to" | "translate_with" => {
+                                w.translate_again(&self.s)?;
+                                w.render(&self.s)?;
+                            }
                             "tab_pictures" | "sidebar_glass" | "toolbar_glass" => {
                                 w.render(&self.s)?;
                                 w.picture(&self.s);

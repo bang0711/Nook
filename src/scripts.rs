@@ -33,6 +33,9 @@ pub(crate) const CONTEXT_JS: &str = asset!("js/context.js");
 /// (see passwords.rs). Main frame only, on web pages only.
 pub(crate) const PASSWORDS_JS: &str = asset!("js/passwords.js");
 
+/// Page translation (translate.rs): the page's language, then its text once you ask. Main frame only.
+pub(crate) const TRANSLATE_JS: &str = asset!("js/translate.js");
+
 /// macOS: tells Nook whether the page is playing sound, for the tab's speaker and so it isn't put to sleep (the other
 /// engines say so themselves: site.rs's watch_sound). Muted or paused media doesn't count. Starts at "not playing"
 /// on every new page. shortcut: sees only the page's own <video> and <audio>, not Web Audio or frames.

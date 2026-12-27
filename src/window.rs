@@ -43,6 +43,7 @@ pub(crate) struct Tab {
     pub(crate) going: Option<(String, bool)>,
     pub(crate) zoom: f64,
     pub(crate) blocked: Blocked,
+    pub(crate) translation: translate::Translation,
     /// can_go() and the address when they last changed (Msg::History).
     #[cfg(not(target_os = "macos"))]
     pub(crate) history: ((bool, bool), String),
@@ -130,7 +131,7 @@ fn place(tabs: &mut Vec<Tab>, moving: impl Fn(&Tab) -> bool, before: Option<u32>
 
 impl Tab {
     pub(crate) fn new(id: u32, url: &str) -> Tab {
-        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, going: None, zoom: 1.0, blocked: Blocked::default(), #[cfg(not(target_os = "macos"))] history: Default::default() }
+        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, loading: false, going: None, zoom: 1.0, blocked: Blocked::default(), translation: Default::default(), #[cfg(not(target_os = "macos"))] history: Default::default() }
     }
 
     /// Whether there's a page to go back and forward to, for the toolbar's buttons.
@@ -321,6 +322,8 @@ pub(crate) struct Shared {
     pub(crate) bookmarks: Vec<Value>,
     /// Saved passwords (passwords.rs), read from the system keystore at startup.
     pub(crate) vault: passwords::Vault,
+    /// The computer's language (toolbar.js says it), what pages are translated to unless you pick another.
+    pub(crate) locale: String,
     /// Recently closed tabs' URLs, for Ctrl+Shift+T. Not kept for private windows.
     pub(crate) closed: Vec<Closed>,
     /// Private windows' version of Settings::permissions: only in memory, gone when the last one closes.
@@ -384,6 +387,8 @@ pub(crate) struct Win {
     pub(crate) leaving: Option<WebView>,
     /// Something is marked as what the open menu is for (menus.rs's hold).
     pub(crate) held: bool,
+    /// The page's right-click menu is up: its number there (js/context.js), to tell the page when it closes.
+    pub(crate) page_menu: Option<u64>,
     /// Settings › Appearance › Bookmarks bar, and whether there's nothing on it (see has_bar()).
     pub(crate) bar_when: String,
     pub(crate) bar_empty: bool,
@@ -397,6 +402,9 @@ pub(crate) struct Win {
     /// Permission requests waiting for an answer (Linux; WebView2 and WebKit on macOS show their own): (tab, request,
     /// question, the page asking, what it wants).
     pub(crate) prompts: Vec<(u32, u32, String, String, &'static str)>,
+    /// Pages' pop-ups (dialogs.rs), and the one whose card is up.
+    pub(crate) dialogs: dialogs::Dialogs,
+    pub(crate) dialog: Option<u32>,
     /// The glass's colour at the page's corners (top left, top right, bottom left, bottom right), where it isn't plain.
     corners: Vec<Option<[u8; 3]>>,
 }
@@ -418,8 +426,14 @@ impl Win {
         let (w, h) = host.size();
         let flags = format!("window.__nookPrivate = {private};");
         let ui = s.proxy.clone();
+        // WebKitGTK registers a scheme once, for every webview: packs::serve looks at which one asks.
+        let packs = cfg!(not(target_os = "linux")) || !s.context.is_custom_protocol_registered(packs::SCHEME);
+        let mut builder = WebViewBuilder::new_with_web_context(&mut s.context).with_id(packs::BAR);
+        if packs {
+            builder = builder.with_custom_protocol(packs::SCHEME.into(), |view, req| packs::serve(view, &req.uri().to_string()));
+        }
         let bar = host.build(
-            downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy)
+            downloads(builder, &s.proxy)
                 .with_bounds(rect(0, 0, w, h))
                 .with_html(asset!("ui/toolbar.html"))
                 .with_initialization_script(&flags)
@@ -439,7 +453,7 @@ impl Win {
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
-        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, shown: 0, leaving: None, held: false, private, quitting: false, prompts: Vec::new(), corners: Vec::new() })
+        Ok(Win { host, bar, overlay, overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top: s.settings.tab_layout == "horizontal", bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new() })
     }
 
     pub(crate) fn id(&self) -> WindowId {
@@ -605,6 +619,7 @@ impl Win {
                 .with_initialization_script(FIND_JS)
                 .with_initialization_script(CONTEXT_JS)
                 .with_initialization_script(PASSWORDS_JS)
+                .with_initialization_script(TRANSLATE_JS)
                 .with_ipc_handler(move |req| drop(p4.send_event(Msg::Page(id, req.into_body()))))
                 // "Auto-redirect tracking URLs" and Google's AMP viewer: go straight to where the link leads.
                 // Then "Always use secure connections" (secure.rs).
@@ -643,6 +658,7 @@ impl Win {
         #[cfg(target_os = "windows")]
         {
             serve_pages(&view);
+            dialogs::watch(&view, id, s.proxy.clone());
             let p9 = s.proxy.clone();
             watch_loading(&view, move |loading| drop(p9.send_event(Msg::Loading(id, loading))));
             view.load_url(url)?;
@@ -661,6 +677,7 @@ impl Win {
             let p9 = s.proxy.clone();
             watch_loading(&view, move |loading| drop(p9.send_event(Msg::Loading(id, loading))));
             permissions::watch(&view, id, s.proxy.clone());
+            dialogs::watch(&view, id, s.proxy.clone());
             cookie_policy(&view, &s.settings.cookies);
         }
         if zoom != 1.0 {
@@ -902,6 +919,7 @@ impl Win {
             "downloads": s.downloads.len(),
             "downloading": s.downloads.iter().any(|d| d.done.is_none()),
             "bookmarked": s.bookmarks.iter().any(|b| b["url"] == url.as_str()),
+            "translate": self.translate_state(s, active),
             // The Shields button, for websites only.
             "shields": (is_web(&url) && internal(&url).is_none()).then(|| json!({
                 "site": store::host(&url).unwrap_or(""),
@@ -921,11 +939,13 @@ impl Win {
         let (w, h) = self.host.size();
         self.bar.set_bounds(rect(0, 0, w, h))?;
         // Menus and suggestions are placed for the old size: close them; the peek sidebar just follows.
-        if matches!(self.overlay_mode, Overlay::Menu | Overlay::Suggest | Overlay::Preview) {
+        if self.dialog.is_some() {
+            self.place_dialog()?;
+        } else if matches!(self.overlay_mode, Overlay::Menu | Overlay::Suggest | Overlay::Preview) {
             self.close_menu()?;
         }
         if self.overlay_mode == Overlay::Peek {
-            self.overlay.set_bounds(self.flyout_rect(SIDEBAR_W))?;
+            self.place_peek(SIDEBAR_W)?;
         }
         // Lets the overlay line its background up with the window's gradient.
         self.overlay.evaluate_script(&format!("fit({w}, {h})"))?;
@@ -1026,10 +1046,18 @@ impl Win {
         }
         // Choosing a menu item closes the menu (commands that open another menu show it again).
         // The sidebar's hover messages (previews, pictures) come while a menu is open too: they leave it alone.
-        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "menu-close" | "unsuggest" | "pick" | "snap" | "corners" | "preview" | "preview-off" | "tabsearch-close") {
+        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "dialog" | "menu-close" | "unsuggest" | "pick" | "snap" | "corners" | "preview" | "preview-off" | "tabsearch-close") {
+            let page = self.page_menu.is_some();
             self.close_menu()?;
+            if page {
+                self.active_view().map_or(Ok(()), |v| v.focus())?; // the keyboard goes back to the page, as from any browser's menu
+            }
+        }
+        if matches!(cmd, "back" | "forward" | "reload" | "stop" | "go" | "visit") {
+            self.drop_dialogs(self.tabs[self.active].id);
         }
         match cmd {
+            "dialog" => self.dialog_answered(&serde_json::from_str(arg).unwrap_or_default())?,
             "back" => self.active_view().map_or(Ok(()), |v| v.go_back())?,
             "forward" => self.active_view().map_or(Ok(()), |v| v.go_forward())?,
             "reload" => self.active_view().map_or(Ok(()), |v| v.reload())?,
@@ -1179,9 +1207,11 @@ impl Win {
             "menu" => self.main_menu(s)?,
             "menu-close" => {
                 if self.overlay_mode == Overlay::Menu {
-                    let logins = self.logins; // reached with the keys from a login field: back to it
+                    // Reached with the keys from a login field: back to it. Or the page's own menu, closed with the
+                    // keyboard still in it ("here"), not by a click elsewhere.
+                    let back = self.logins || (arg == "here" && self.page_menu.is_some());
                     self.close_menu()?;
-                    if logins {
+                    if back {
                         self.active_view().map_or(Ok(()), |v| v.focus())?;
                     }
                     // Dismissing a permission prompt blocks the request, like closing the bubble in other browsers.

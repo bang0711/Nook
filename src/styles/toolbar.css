@@ -106,6 +106,12 @@ body.bar #marks { display: flex; }
 #toolbar #star.on { color: var(--ring); }
 #star.on svg { fill: currentColor; }
 /* Shields, at the field's right end like Brave's: the count of what it blocked on this page (Windows). */
+#translate { width: 26px; height: 26px; flex: none; justify-content: center; border-radius: 13px; color: var(--muted); }
+#translate svg { width: 16px; height: 16px; }
+#translate.on { color: var(--ring); }
+#translate.busy { color: var(--ring); animation: waiting 1.2s ease-in-out infinite alternate; }
+@keyframes waiting { to { opacity: .35; } }
+#translate.failed { color: var(--warn, #d9534f); }
 #shields { position: relative; width: 26px; height: 26px; flex: none; justify-content: center; border-radius: 13px; color: var(--ring); }
 #shields svg { width: 16px; height: 16px; }
 #shields.down { color: var(--muted); }
@@ -134,9 +140,12 @@ body.rail #progress { left: var(--rail); }
    its own, lit by the page (frame()): its blurred colours, mirrored outwards, as if they went on under the glass. With
    only one of the two on, it fades out where the other begins. */
 #pane { display: none; position: fixed; z-index: -1; inset: 0; background: var(--glass); }
+/* The same sheet in the peek sidebar, lined up with the window: over the rail, nothing changes. */
+#glass { display: none; position: absolute; z-index: -1; left: 0; top: calc(-1 * var(--top)); width: var(--w); height: var(--h); background: var(--glass); }
+body.flyout.glass #glass { display: block; }
 .glow { position: absolute; inset: 0; background: var(--grain), linear-gradient(rgb(var(--tint) / var(--clear)), rgb(var(--tint) / var(--clear))), var(--shot) 0 0 / 100% 100%; }
 body:is(.glass:not(.top), .bar-glass):not(.flyout) #pane { display: block; }
-body.glass:not(.bar-glass) #pane { --side: var(--sidebar);
+body.glass:not(.bar-glass) :is(#pane, #glass) { --side: var(--sidebar);
   -webkit-mask: linear-gradient(transparent var(--top), #000 calc(var(--top) + 40px)), linear-gradient(90deg, #000 var(--side), transparent calc(var(--side) + 80px));
   -webkit-mask-composite: source-in; mask-composite: intersect; }
 body.glass.rail:not(.bar-glass) #pane { --side: var(--rail); }
@@ -264,7 +273,6 @@ body.rail .tab .speaker { position: absolute; top: 3px; right: 1px; width: 14px;
 body.rail .tab .speaker svg { width: 10px; height: 10px; }
 body.rail .chip { width: 10px; height: 10px; margin: 0 3px; padding: 0; border-radius: 50%; } /* the chip, as a dot */
 body.rail .group .fold { padding-left: 8px; }
-body.rail .divider { margin: 4px 6px; }
 
 /* Settings › Appearance › Tab layout › Horizontal: render() moves #tabs into the title row. The two rows share
    --top differently (34 + 38), so nothing below them moves. Tabs shrink to their icon, then the row scrolls. */
@@ -321,8 +329,13 @@ body.top .tab.on.enter:has(.slide) { animation-name: tab-grow-x; }
 body.flyout :is(#titlebar, #toolbar, #marks, #card, #progress) { display: none; }
 body.flyout { background-size: var(--w, 100vw) var(--h, 100vh); background-position: 0 calc(-1 * var(--top)); border-right: 1px solid var(--edge); }
 body.flyout #sidebar { top: 0; width: var(--sidebar); } /* fixed: the drawer's growing edge clips it, no reflow */
-body.flyout.in :is(.label, kbd) { animation: reveal .14s ease-out; }
-@keyframes reveal { from { opacity: 0; transform: translateX(-6px); } }
+/* As wide as the rail it looks like the rail: no labels, and a group's chip is a dot. They come in as it opens (.open).
+   By colour, not opacity: that makes a layer of each, and on a busy computer rows blinked as those went. */
+body.flyout #sidebar :is(.label, kbd) { transition: color .14s ease-out; }
+body.flyout #sidebar .chip { clip-path: inset(0 round 6px); transition: clip-path .16s ease-out; }
+body.flyout:not(.open) #sidebar :is(.label, kbd) { color: transparent; }
+body.flyout:not(.open) #sidebar .chip { clip-path: inset(5px calc(100% - 15px) 5px 5px round 5px); }
+body.pending #sidebar :is(.label, kbd, .chip) { transition: none !important; }
 #menu, #sub { display: none; }
 /* The overlay is see-through (except on Windows, where Nook clips it to the same rounded shape), so the
    menu draws its own rounded panel and the page shows around its corners. */
@@ -350,12 +363,12 @@ body.menu :is(#menu, #sub.open) { display: flex; flex-direction: column; box-siz
 /* Frosted glass over the page (layFrost()): its blurred picture, under a tint of --veil, which is as clear as
    keeps the text readable on what's behind. If the picture comes once the panel is on screen, it fades from solid. */
 @property --veil { syntax: '<number>'; inherits: false; initial-value: 1; }
-body.menu :is(#menu, #sub).frost, body.previewing #preview.frost, body.flyout #sidebar.frost, body.flyout.menu.peeking #sidebar.frost { --muted: var(--muted-glass);
+body.menu :is(#menu, #sub).frost, body.previewing #preview.frost { --muted: var(--muted-glass);
   background: var(--grain), linear-gradient(rgb(var(--tint) / var(--veil)), rgb(var(--tint) / var(--veil))), var(--shot) no-repeat, var(--bg);
   background-size: auto, auto, var(--sw) var(--sh), var(--w, 100vw) var(--h, 100vh);
   background-position: 0 0, 0 0, var(--sx) var(--sy), calc(-1px * var(--ox, 0)) calc(-1px * var(--oy, 0));
   background-attachment: scroll, scroll, scroll, fixed; transition: --veil .2s ease-out; }
-body.pending :is(#menu, #sub, #preview, #sidebar) { transition: none !important; }
+body.pending :is(#menu, #sub, #preview) { transition: none !important; }
 /* The peek sidebar's card floats over the tabs, in this same webview: CSS can blur those itself. */
 body.flyout:not(.previewing) #preview { --muted: var(--muted-glass); background: rgb(var(--tint) / .62);
   -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
@@ -437,6 +450,16 @@ body.menu .qr svg { animation: qr-in .28s cubic-bezier(.16, 1, .3, 1) .04s backw
 .bm .pick span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .bm .pick svg { flex: none; color: var(--muted); transition: transform .2s cubic-bezier(.16, 1, .3, 1); }
 .bm .pick[aria-expanded=true] svg { transform: rotate(180deg); }
+/* A page's pop-up (dialogCard()). */
+.dlg { flex: 1; min-height: 0; padding: 10px 12px 6px; display: flex; flex-direction: column; font-size: 14px; }
+.dlg b { flex: none; font-size: 15px; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dlg-text { flex: 0 1 auto; min-height: 0; max-height: 260px; margin: 8px 0 0; overflow-y: auto; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.dlg-text:empty { display: none; }
+.dlg input[type=text] { flex: none; height: 36px; margin-top: 12px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--field); color: var(--text); font: inherit; }
+.dlg input[type=text]:focus { outline: 0; border-color: var(--ring); box-shadow: 0 0 0 3px var(--pick); }
+.dlg-stop { flex: none; display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.dlg-stop input { width: 15px; height: 15px; margin: 0; accent-color: var(--ring); cursor: pointer; }
+.dlg .bm-act { flex: none; margin-top: 16px; }
 /* Tab search (menus.rs's tab_search): its height comes from there; the list scrolls under the search field. */
 .ts { display: flex; flex-direction: column; }
 .ts-q { flex: none; height: 40px; display: flex; align-items: center; gap: 10px; margin: 0 0 6px; padding: 0 12px; border-radius: 8px; background: var(--field); color: var(--muted); }
@@ -510,10 +533,11 @@ body.out :is(#pane, #card, #progress) { opacity: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   :is(#titlebar, #toolbar, #marks, #pane, #sidebar, #card, #progress) { transition: none; }
-  body.flyout.in :is(.label, kbd), body.menu :is(#menu, #sub), body.previewing #preview, body.menu .qr svg, .bm-list { animation: none; }
+  body.flyout #sidebar :is(.label, kbd, .chip) { transition: none; }
+  body.menu :is(#menu, #sub), body.previewing #preview, body.menu .qr svg, .bm-list { animation: none; }
   #progress::before { animation: none; left: 0; width: 100%; opacity: .5; }
   #preview, #preview.on { transition: none; transform: none; }
-  body.menu :is(#menu, #sub).frost, body.previewing #preview.frost, body.flyout #sidebar.frost { transition: none; }
+  body.menu :is(#menu, #sub).frost, body.previewing #preview.frost { transition: none; }
   .tab.fold-in, .tab.fold-out, .section .chev.turn, .lift { animation: none; }
-  .spinner { animation: none; }
+  .spinner, #translate.busy { animation: none; }
 }

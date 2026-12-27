@@ -13,9 +13,11 @@ mod adblock;
 mod app;
 mod bookmarks;
 mod default;
+mod dialogs;
 mod downloads;
 mod import;
 mod menus;
+mod packs;
 mod pages;
 mod passwords;
 mod platform;
@@ -26,6 +28,7 @@ mod site;
 mod sqlite;
 mod store;
 mod suggest;
+mod translate;
 mod update;
 mod window;
 
@@ -104,6 +107,7 @@ fn main() -> wry::Result<()> {
         downloads: Download::load(),
         bookmarks: marks,
         vault: passwords::Vault::new(),
+        locale: String::new(),
         closed: Vec::new(),
         private_permissions: store::Permissions::new(),
         next_tab: 0,
@@ -165,7 +169,7 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(msg) => app.handle(msg, target),
             _ => return,
         };
-        if let Err(e) = result {
+        if let Err(e) = result.and_then(|_| app.wins.iter_mut().try_for_each(Win::show_dialogs)) {
             eprintln!("nook: {e}");
         }
         app.save_session();

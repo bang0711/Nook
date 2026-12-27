@@ -1,4 +1,5 @@
 //! Everything Nook remembers between runs, as small JSON files next to each other in the config folder.
+use crate::translate;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -153,6 +154,12 @@ pub struct Settings {
     pub dns: String,
     /// A DNS over HTTPS address of your own (valid_doh), for dns "custom".
     pub dns_custom: String,
+    /// Page translation (translate.rs): one of its SERVICES, a code from its LANGUAGES or "auto" (the computer's), your
+    /// LibreTranslate server (valid_server), and whether pages in another language show the button.
+    pub translate_with: String,
+    pub translate_to: String,
+    pub translate_server: String,
+    pub translate_offer: bool,
 }
 
 /// Secure DNS (DNS over HTTPS) providers, in Brave's order (plus Quad9): (id, name, DoH template, privacy policy).
@@ -168,6 +175,10 @@ pub const DNS: &[(&str, &str, &str, &str)] = &[
 /// A DNS over HTTPS address someone typed: https, a host, no spaces or control characters, not absurdly long.
 pub fn valid_doh(url: &str) -> bool {
     url.len() <= 500 && url.strip_prefix("https://").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/')) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn translate_to_ok(code: &str) -> bool {
+    code == "auto" || translate::LANGUAGES.iter().any(|l| l.0 == code)
 }
 
 /// Chromium's switches for secure DNS with provider `id` ("custom" uses `custom`); None for "off", an unknown id
@@ -412,6 +423,10 @@ impl Default for Settings {
             dnt: false,
             dns: "off".into(),
             dns_custom: String::new(),
+            translate_with: "google".into(),
+            translate_to: "auto".into(),
+            translate_server: String::new(),
+            translate_offer: true,
         }
     }
 }
@@ -466,6 +481,10 @@ impl Settings {
             dnt: v["dnt"].as_bool().unwrap_or(d.dnt),
             dns: v["dns"].as_str().filter(|s| *s == "custom" || DNS.iter().any(|e| e.0 == *s)).map_or(d.dns, String::from),
             dns_custom: v["dns_custom"].as_str().filter(|s| valid_doh(s)).map_or(d.dns_custom, String::from),
+            translate_with: v["translate_with"].as_str().filter(|s| translate::SERVICES.iter().any(|e| e.0 == *s)).map_or(d.translate_with, String::from),
+            translate_to: v["translate_to"].as_str().filter(|s| translate_to_ok(s)).map_or(d.translate_to, String::from),
+            translate_server: v["translate_server"].as_str().filter(|s| translate::valid_server(s)).map_or(d.translate_server, String::from),
+            translate_offer: v["translate_offer"].as_bool().unwrap_or(d.translate_offer),
         }
     }
 
@@ -507,6 +526,7 @@ impl Settings {
             "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down, "permissions": self.permissions,
             "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
             "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
+            "translate_with": self.translate_with, "translate_to": self.translate_to, "translate_server": self.translate_server, "translate_offer": self.translate_offer,
             "theme": self.theme, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "toolbar_glass": self.toolbar_glass, "page_zoom": self.page_zoom,
         })
     }
@@ -565,6 +585,10 @@ impl Settings {
             "webrtc" if WEBRTC.iter().any(|e| e.0 == value) => self.webrtc = value.into(),
             "dns" if value == "off" || value == "custom" || DNS.iter().any(|e| e.0 == value) => self.dns = value.into(),
             "dns_custom" if valid_doh(value) => self.dns_custom = value.into(),
+            "translate_with" if translate::SERVICES.iter().any(|e| e.0 == value) => self.translate_with = value.into(),
+            "translate_to" if translate_to_ok(value) => self.translate_to = value.into(),
+            "translate_server" if value.is_empty() || translate::valid_server(value) => self.translate_server = value.into(),
+            "translate_offer" => self.translate_offer = value == "1",
             "history_days" => match value.parse() {
                 Ok(n) if HISTORY_DAYS.contains(&n) => self.history_days = n,
                 _ => return false,
@@ -1009,6 +1033,8 @@ mod tests {
         assert!(!s.set("history_days", "5") && !s.set("webrtc", "evil") && !s.set("dns", "evil"), "only offered choices");
         assert!(s.set("dns", "quad9") && s.set("dns", "custom") && s.set("dns_custom", "https://doh.example/dns-query"));
         assert!(!s.set("dns_custom", "http://plain.example/"), "https only");
+        assert!(s.set("translate_with", "libre") && s.set("translate_to", "vi") && s.set("translate_server", "http://localhost:5000") && s.set("translate_offer", "0"));
+        assert!(!s.set("translate_with", "brave") && !s.set("translate_to", "xx") && !s.set("translate_server", "ftp://x"));
         write(&path, &s.to_json());
         assert_eq!(Settings::load(&path), s);
         assert_eq!(s.search_url(false), "https://search.brave.com/search?q=");

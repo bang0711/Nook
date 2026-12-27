@@ -65,10 +65,17 @@ pub(crate) enum Overlay {
 
 impl Win {
     /// Where the peek sidebar goes: the full sidebar's spot, over the rail and the left of the page.
-    /// `width` is less while it slides out or back.
-    pub(crate) fn flyout_rect(&self, width: u32) -> Rect {
-        let (_, h) = self.host.size();
-        rect(0, self.top(), width.clamp(RAIL_W, SIDEBAR_W), h.saturating_sub(self.top()))
+    /// `width` is less while it slides out or back. On Windows it's uncovered rather than widened: a webview made wider
+    /// shows a blank strip (white or black) until it has painted the new part.
+    pub(crate) fn place_peek(&self, width: u32) -> wry::Result<()> {
+        let (width, h) = (width.clamp(RAIL_W, SIDEBAR_W), self.host.size().1.saturating_sub(self.top()));
+        #[cfg(target_os = "windows")]
+        let width = {
+            let part = [(0, 0, width, h)];
+            clip(&self.overlay, if width < SIDEBAR_W { &part } else { &[] }, &[], self.host.window.scale_factor());
+            SIDEBAR_W
+        };
+        self.overlay.set_bounds(rect(0, self.top(), width, h))
     }
 
     pub(crate) fn peek(&mut self, show: bool) -> wry::Result<()> {
@@ -76,7 +83,8 @@ impl Win {
             self.overlay_mode = Overlay::Peek;
             self.overlay_at = None;
             // Drawn parked; drawer()'s first "peekw" frame brings it in.
-            self.overlay.set_bounds(parked(RAIL_W, self.host.size().1.saturating_sub(self.top())))?;
+            let width = if cfg!(target_os = "windows") { SIDEBAR_W } else { RAIL_W }; // see place_peek
+            self.overlay.set_bounds(parked(width, self.host.size().1.saturating_sub(self.top())))?;
             #[cfg(target_os = "windows")]
             round_corners(&self.overlay, &[], 1.0);
             self.overlay.evaluate_script("peeked()")
@@ -124,8 +132,12 @@ impl Win {
 
     pub(crate) fn hide_overlay(&mut self) -> wry::Result<()> {
         self.let_go()?;
+        if self.overlay_mode == Overlay::Peek || self.over_peek.is_some() {
+            self.overlay.evaluate_script("document.body.classList.remove('open')")?; // see peeked()
+        }
         self.overlay_mode = Overlay::Hidden;
         self.over_panel = false;
+        self.dialog = None;
         self.bubble = false;
         self.logins = false;
         self.over_peek = None;
@@ -143,6 +155,9 @@ impl Win {
     }
 
     fn let_go(&mut self) -> wry::Result<()> {
+        if let (Some(n), Some(view)) = (self.page_menu.take(), self.active_view()) {
+            view.evaluate_script(&format!("window.__nookMenuClosed?.({n})"))?;
+        }
         if self.held { self.hold("") } else { Ok(()) }
     }
 
@@ -156,9 +171,7 @@ impl Win {
         self.over_peek = None;
         self.overlay_at = None;
         self.overlay_mode = Overlay::Peek;
-        self.overlay.set_bounds(self.flyout_rect(SIDEBAR_W))?; // back from peek_menu's width
-        #[cfg(target_os = "windows")]
-        round_corners(&self.overlay, &[], 1.0);
+        self.place_peek(SIDEBAR_W)?; // back from peek_menu's width
         self.overlay.evaluate_script("unmenu()")?;
         // Keys go back to the page, which had them before the right-click.
         self.active_view().map_or(Ok(()), |v| v.focus())
@@ -195,6 +208,7 @@ impl Win {
         self.logins = false;
         self.over_peek = None;
         self.over_panel = false;
+        self.dialog = spec["dialog"]["id"].as_u64().map(|id| id as u32);
         let (w, h) = self.host.size();
         let menu_h = menu_height(&spec);
         let (mut x, mut width, mut height) = (x, width, menu_h);
@@ -225,7 +239,8 @@ impl Win {
         #[cfg(target_os = "windows")]
         round_corners(&self.overlay, &[panel], self.host.window.scale_factor());
         self.overlay.evaluate_script(&format!("showMenu({spec}, {seq})"))?;
-        if mode == Overlay::Menu {
+        // A page can put up a dialog while you're in another program: that doesn't take the keyboard.
+        if mode == Overlay::Menu && (self.dialog.is_none() || in_use(&self.host.window)) {
             self.overlay.focus()?;
         }
         Ok(())
@@ -275,7 +290,7 @@ impl Win {
         let text: String = c["text"].as_str().unwrap_or("").chars().take(2000).collect();
         let item = |icon: &str, label: &str, cmd: String| json!({ "icon": icon, "label": label, "cmd": cmd });
         // Copying happens in the overlay (toolbar.js's copyText), on the click itself.
-        let copy = |label: &str, value: &str| json!({ "icon": "copy", "label": label, "cmd": "menu-close", "copy": value });
+        let copy = |label: &str, value: &str| json!({ "icon": "copy", "label": label, "cmd": "menu-close:here", "copy": value });
         let sep = json!({ "sep": true });
         let mut items = Vec::new();
         if let Some(link) = web("link") {
@@ -307,6 +322,9 @@ impl Win {
             with_kbd(item("download", "Save page", "save".into()), format!("{m}S")),
             with_kbd(item("print", "Print…", "print".into()), format!("{m}P")),
             item("qr", "Create QR code for this page", "qr".into()),
+        ]);
+        items.extend(self.translate_item(s));
+        items.extend([
             sep,
             with_kbd(item("source", "View page source", "source".into()), format!("{m}U")),
             with_kbd(item("devtools", "Inspect", "devtools".into()), "F12".into()),
@@ -315,7 +333,9 @@ impl Win {
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
         let (x, y) = (at("x", self.sidebar_w()), at("y", self.top()));
-        self.menu(Overlay::Menu, json!({ "items": items }), x, y, 280)
+        self.menu(Overlay::Menu, json!({ "items": items }), x, y, 280)?;
+        self.page_menu = c["n"].as_u64();
+        Ok(())
     }
 
     /// "Create QR code for this page": the code, the address and a copy button, where the ⋯ menu opens.
