@@ -1123,7 +1123,10 @@ impl Win {
                 }
             }
             "focus" => self.focus_url()?,
-            "tabsearch" => self.tab_search(s, false)?,
+            "tabsearch" => {
+                self.bar.evaluate_script("asked = ['tabsearch', Date.now()]")?; // from the keyboard too, it's this button's
+                self.tab_search(s, false)?;
+            }
             // Its ✕ (or Delete): the panel stays, without that tab.
             "tabsearch-close" if index.is_some() => {
                 if !self.close(s, index.unwrap_or(0))? {

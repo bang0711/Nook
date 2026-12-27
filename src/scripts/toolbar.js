@@ -1,6 +1,7 @@
 // A toolbar button whose menu is open closes it. Pressing the button already did (the menu lost the focus), so what
 // counts is what was open at the press: the message that opened it, without the button's place, which can shift.
 const OPENS = /^(site|shields|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch)(:|$)/;
+const BUTTONS = { site: 'site', shields: 'shields', 'translate-menu': 'translate', bookmark: 'star', 'downloads-menu': 'dl', menu: 'more', tabsearch: 'tabsearch' };
 let asked = ['', 0], openMenu = '', pressed = '';
 function send(m) {
   if (!OPENS.test(m)) return window.ipc.postMessage(m);
@@ -13,6 +14,9 @@ function send(m) {
 function menuIs(open) {
   openMenu = open && Date.now() - asked[1] < 1000 ? asked[0] : '';
   if (open) asked = ['', 0];
+  const [cmd] = openMenu.split(':'), id = cmd === 'marks-card' ? (openMenu.includes('"right"') ? 'all-marks' : 'marks-more') : BUTTONS[cmd];
+  for (const b of document.querySelectorAll(':is(#toolbar, #marks) button[aria-expanded=true]')) b.ariaExpanded = 'false';
+  if (id && $(id)) $(id).ariaExpanded = 'true'; // lit (toolbar.css) while its menu is open; the bar's folders are by hold()
 }
 addEventListener('pointerdown', () => { pressed = openMenu; }, true);
 addEventListener('pointerup', () => setTimeout(() => { pressed = ''; }), true);

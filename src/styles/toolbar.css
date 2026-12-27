@@ -99,6 +99,9 @@ body.bar #marks { display: flex; }
 #url::placeholder { color: var(--muted); }
 /* The sidebar button, while the sidebar is at full width. */
 #toolbar #collapse.on { background: var(--pick); color: var(--ring); }
+/* A button whose menu is open. The ones in the address field keep their own colour, which says something. */
+:is(#toolbar, #marks) button[aria-expanded=true] { background: var(--pick); }
+:is(#toolbar, #marks) .icon[aria-expanded=true] { color: var(--ring); }
 /* The bookmark button, right beside the address field like Brave's (the other buttons keep to the window's edge).
    Greyed out on Nook's own pages, not hidden, so the field doesn't move. */
 #toolbar #star { margin-left: auto; }

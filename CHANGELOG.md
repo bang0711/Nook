@@ -11,6 +11,7 @@ Each version's section becomes its GitHub Release description (see the release j
 
 ### Changed
 - The side menu in Settings, History, Bookmarks and Passwords is a sheet of glass, and so is the bar at the top of those pages.
+- A toolbar button stays lit while its menu is open, so you can see which one it belongs to.
 
 ### Fixed
 - Right-clicking a page no longer pauses its videos (Facebook’s feed did this): opening Nook’s menu looked to the page as if you had left it.
