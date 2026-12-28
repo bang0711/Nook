@@ -7,7 +7,7 @@ addEventListener('keydown', (e) => {
     s: 'save', p: 'print', u: 'source', d: 'bookmark',
     '=': 'zoom:in', '+': 'zoom:in', '-': 'zoom:out', '0': 'zoom:reset', tab: 'next' }[k] ?? (/^[1-9]$/.test(k) ? 'tab:' + k : null);
   else if (e.altKey && !mod && !e.shiftKey) cmd = { arrowleft: 'back', arrowright: 'forward' }[k];
-  else if (!mod && !e.altKey) cmd = { f5: 'reload', f12: 'devtools' }[k];
+  else if (!mod && !e.altKey) cmd = { f5: 'reload', f9: 'reader', f12: 'devtools' }[k];
   if (!cmd) return;
   e.preventDefault();
   e.stopImmediatePropagation();

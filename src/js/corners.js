@@ -8,7 +8,7 @@
   // Made without innerHTML and <style>, which sites can forbid (YouTube does: Trusted Types).
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(`
-    :host { --left: 240px; --top: 76px;
+    :host { --left: 240px; --top: 76px; --right: 8px;
       --bg: linear-gradient(160deg, #ece7f6, #f4ece6);
       --shadow: 0 1px 2px rgb(40 20 60 / .08), 0 4px 16px rgb(40 20 60 / .10); }
     @media (prefers-color-scheme: dark) { :host {
@@ -16,7 +16,7 @@
       --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 6px 20px rgb(0 0 0 / .35); } }
     :host(.private) { --bg: linear-gradient(160deg, #2a2140, #33223a); }
     .bg { position: absolute; inset: 0;
-      background: var(--bg) calc(-1 * var(--left)) calc(-1 * var(--top)) / calc(var(--left) + 100vw + 8px) calc(var(--top) + 100vh + 8px) no-repeat; }
+      background: var(--bg) calc(-1 * var(--left)) calc(-1 * var(--top)) / calc(var(--left) + 100vw + var(--right)) calc(var(--top) + 100vh + 8px) no-repeat; }
     .corners { -webkit-mask: ${mask}; mask: ${mask}; }
     .corners i { position: absolute; width: 12px; height: 12px; }
     .veil { opacity: 0; transition: opacity 0s ease; }
@@ -36,8 +36,9 @@
     veil.style.transitionDuration = ms + 'ms';
     veil.style.opacity = opacity;
   };
-  window.__nookLayout = (left, top) => {
+  window.__nookLayout = (left, top, right = 8) => {
     host.style.setProperty('--left', left + 'px');
+    host.style.setProperty('--right', right + 'px');
     host.style.setProperty('--top', top + 'px');
   };
   // The window's glass right behind each corner (toolbar.js's frame()), or null for its plain backdrop.

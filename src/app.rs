@@ -20,6 +20,15 @@ pub(crate) enum Msg {
     /// A tab's back and forward list changed, or its address within the page (platform::watch_history).
     #[cfg(not(target_os = "macos"))]
     History(u32),
+    /// A tab's page went into full screen, or left it (platform::watch_fullscreen).
+    #[cfg(not(target_os = "macos"))]
+    Full(u32, bool),
+    /// A tab's page got the keyboard (platform::watch_focus).
+    #[cfg(not(target_os = "macos"))]
+    Front(u32),
+    /// What the engine's processes use (heavy.rs).
+    #[cfg(target_os = "windows")]
+    Processes(Vec<heavy::Process>),
     /// Shields blocked more requests on a tab's page (Windows), for its button's count.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Blocked(u32),
@@ -33,6 +42,10 @@ pub(crate) enum Msg {
     Exit(WindowId),
     /// Once a minute: memory saver puts tabs unused for a while to sleep (Win::sleep_idle_tabs).
     Tick,
+    /// render_soon()'s moment has come, for this window.
+    Draw(WindowId),
+    /// save_soon()'s has.
+    Save,
     DownloadStarted(String, PathBuf),
     DownloadDone(String, Option<PathBuf>, bool),
     AdblockReady,
@@ -72,6 +85,10 @@ pub(crate) struct App {
     pub(crate) s: Shared,
     /// The last session written, to skip rewriting an unchanged file.
     pub(crate) saved: String,
+    /// A save_soon() is on its way, and the page titles for the history: (tab, address, title, whether it can wait
+    /// for the next Tick).
+    pub(crate) saving: bool,
+    pub(crate) titles: Vec<(u32, String, String, bool)>,
     /// A sign-in a page sent, until the page moves on and Nook offers to save it (offer_login).
     pub(crate) pw_sent: Option<Sent>,
     /// The username from a two-step sign-in's first page: (tab, site, username).
@@ -82,6 +99,8 @@ pub(crate) struct App {
     pub(crate) open_sites: Vec<(String, Vec<String>)>,
     /// The bookmarks before the last change made on nook://bookmarks, for its Undo; None once anything else changes them.
     pub(crate) bookmarks_before: Option<Vec<Value>>,
+    /// The window that follows the pointer: a tab being dragged out of another one (tear.rs).
+    pub(crate) tearing: Option<tear::Tearing>,
 }
 
 pub(crate) struct Sent {
@@ -104,13 +123,15 @@ impl App {
 
     /// Opens a window with saved tabs (asleep, except the active one) or a start page.
     pub(crate) fn new_window(&mut self, target: &EventLoopWindowTarget<Msg>, private: bool, saved: Saved) -> wry::Result<()> {
-        let mut win = Win::new(target, &mut self.s, private)?;
+        let mut win = Win::new(target, &mut self.s, private, None)?;
         if saved.tabs.is_empty() {
             win.open(&mut self.s, &page("newtab"))?;
         } else {
             (win.tabs, win.groups, win.pins_collapsed) = (saved.tabs, saved.groups, saved.pins_collapsed);
+            (win.space, win.pairs) = (saved.space, saved.pairs);
             win.select(&mut self.s, saved.active.min(win.tabs.len() - 1))?;
         }
+        win.finish(&mut self.s)?;
         self.wins.push(win);
         Ok(())
     }
@@ -133,7 +154,7 @@ impl App {
     }
 
     pub(crate) fn run(&mut self, w: usize, cmd: &str, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
-        if self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? {
+        if self.tear_command(w, cmd, arg, target)? || self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? || self.space_command(w, cmd, arg)? || self.heavy_command(w, cmd, arg)? {
             return Ok(());
         }
         match cmd {
@@ -243,9 +264,35 @@ impl App {
     }
 
     pub(crate) fn close_window(&mut self, w: usize) {
+        self.save(true);
+        let id = self.wins[w].id();
+        self.let_go().unwrap_or_else(|e| eprintln!("nook: {e}"));
+        let Some(w) = self.win_index(id) else { return }; // it went into another one
         if !self.wins[w].start_close(&self.s) {
             self.wins.remove(w);
         }
+    }
+
+    /// save() in a second, however much happens until then: a page can change its title many times a second.
+    pub(crate) fn save_soon(&mut self) {
+        if !std::mem::replace(&mut self.saving, true) {
+            let proxy = self.s.proxy.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(1));
+                let _ = proxy.send_event(Msg::Save);
+            });
+        }
+    }
+
+    /// `all`: the titles that can wait too.
+    fn save(&mut self, all: bool) {
+        self.saving = false;
+        let (now, later) = std::mem::take(&mut self.titles).into_iter().partition(|t| all || !t.3);
+        self.titles = later;
+        for (_, url, title, _) in now {
+            record_history(&url, &title, self.s.settings.history_days);
+        }
+        self.save_session();
     }
 
     /// Writes session.json when the open tabs changed. Skipped while no normal window is open, so closing the
@@ -327,15 +374,25 @@ impl App {
                     self.wins.remove(w);
                 }
             }
+            Msg::Draw(id) => {
+                if let Some(w) = self.win_index(id) {
+                    self.wins[w].draw(&self.s)?;
+                }
+            }
+            Msg::Save => self.save(false),
             Msg::Tick => {
+                self.save(true);
                 for w in &mut self.wins {
                     w.sleep_idle_tabs(&self.s)?;
                 }
+                self.measure();
                 if let Some(w) = self.wins.iter().position(|w| !w.private) {
                     self.fetch_lists(w)?;
                     self.check_update(w, false)?;
                 }
             }
+            #[cfg(target_os = "windows")]
+            Msg::Processes(now) => self.measured(&now)?,
             Msg::UpdateDone => self.update_changed()?,
             Msg::Packs => self.packs_changed()?,
             Msg::Translated(tab, run, id, result) => self.translated(tab, run, id, result)?,
@@ -367,7 +424,7 @@ impl App {
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 self.wins[w].tabs[i].blocked.1.store(false, std::sync::atomic::Ordering::Relaxed);
                 if i == self.wins[w].active && self.s.settings.blocked_count {
-                    self.wins[w].render(&self.s)?;
+                    self.wins[w].render_soon(&self.s);
                 }
             }
             Msg::DownloadStarted(url, path) => {
@@ -396,9 +453,9 @@ impl App {
             Msg::Frost(id, menu, picture) => {
                 if let Some(w) = self.win_index(id) {
                     let win = &self.wins[w];
-                    let (left, (w, h)) = (win.sidebar_w(), win.host.size());
+                    let ((left, w), h) = (win.page_span(), win.host.size().1);
                     // The page's place, stretched over the thin gap right of and below it, so the glass has no seam there.
-                    let (w, h) = (w.saturating_sub(left), h.saturating_sub(win.top()));
+                    let (w, h) = (w + GAP, h.saturating_sub(win.top()));
                     win.overlay.evaluate_script(&format!("frost({}, {}, {left}, {}, {w}, {h})", json!(menu), json!(picture), win.top()))?;
                 }
             }
@@ -429,7 +486,7 @@ impl App {
             }
             Msg::Popup(tab, url) => {
                 if let Some((w, _)) = self.find_tab(tab) {
-                    self.wins[w].open(&mut self.s, &url)?;
+                    self.wins[w].open_from(&mut self.s, Some(tab), &url)?;
                 }
             }
             Msg::Redirect(tab, url) => {
@@ -451,16 +508,19 @@ impl App {
                 }
                 if started {
                     win.new_page_dialogs(tab);
+                    win.tabs[i].reader = 0;
+                    self.s.heavy.forget(tab);
                     win.translate_page(i);
                     // A new page: its own count, and on Linux and macOS the rules for its site (Shields up or down).
                     win.tabs[i].blocked.0.store(0, std::sync::atomic::Ordering::Relaxed);
                     if let Some(view) = &win.tabs[i].view {
+                        view.set_background_color(win.backdrop(&win.tabs[i].url()))?;
                         adblock::apply(view, self.s.settings.block_ads && self.s.settings.shields_up(&win.tabs[i].url()));
                     }
                     win.apply_site(&self.s, i); // it may have come from another site
                     // The bookmarks bar comes or goes with the start page.
-                    if let (true, "newtab", Some(view)) = (i == win.active, win.bar_when.as_str(), win.active_view()) {
-                        win.place(view, win.sidebar_w())?;
+                    if i == win.active && win.bar_when == "newtab" {
+                        win.place_pages(win.sidebar_w(), false)?;
                     }
                 }
                 if i == win.active {
@@ -470,13 +530,15 @@ impl App {
                     if i == win.active {
                         win.layout()?;
                         win.picture_soon(&self.s);
+                    } else if win.on_screen(i) {
+                        win.place_tab(i, win.sidebar_w(), false)?;
                     }
                     let t = &win.tabs[i];
                     if !win.private {
                         record_history(&t.url(), &t.title, self.s.settings.history_days);
                     }
                 }
-                win.render(&self.s)?;
+                win.render_soon(&self.s);
             }
             #[cfg(not(target_os = "macos"))]
             Msg::Loading(tab, loading) => {
@@ -488,7 +550,20 @@ impl App {
                     Some((_, true)) => t.going = None,
                     _ => {} // the page before it, given up for this one
                 }
-                self.wins[w].render(&self.s)?;
+                self.wins[w].render_soon(&self.s);
+            }
+            #[cfg(not(target_os = "macos"))]
+            Msg::Full(tab, full) => {
+                let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
+                self.wins[w].tabs[i].full = full;
+                self.wins[w].fit_full()?;
+            }
+            // Of two side by side, the page you clicked in is the one the toolbar is for.
+            #[cfg(not(target_os = "macos"))]
+            Msg::Front(tab) => {
+                if let Some((w, i)) = self.find_tab(tab).filter(|&(w, i)| self.wins[w].partner() == Some(i)) {
+                    self.wins[w].select(&mut self.s, i)?;
+                }
             }
             #[cfg(not(target_os = "macos"))]
             Msg::History(tab) => {
@@ -498,7 +573,7 @@ impl App {
                 // Some pages rewrite their history all the time without going anywhere.
                 if win.tabs[i].history != now {
                     win.tabs[i].history = now;
-                    win.render(&self.s)?;
+                    win.render_soon(&self.s);
                 }
             }
             Msg::Picture(tab) => {
@@ -521,9 +596,13 @@ impl App {
                 let win = &mut self.wins[w];
                 win.tabs[i].title = title;
                 if !win.private {
-                    record_history(&win.tabs[i].url(), &win.tabs[i].title, self.s.settings.history_days);
+                    let t = &mut win.tabs[i];
+                    let url = t.url();
+                    t.titled = (url.clone(), if t.titled.0 == url { t.titled.1.saturating_add(1) } else { 1 });
+                    self.titles.retain(|t| (t.0, &t.1) != (tab, &url));
+                    self.titles.push((tab, url, t.title.clone(), t.titled.1 > 5));
                 }
-                win.render(&self.s)?;
+                win.render_soon(&self.s);
             }
             Msg::Page(tab, msg) => self.page_message(tab, &msg, target)?,
             Msg::Ui(id, msg) => {
@@ -535,6 +614,7 @@ impl App {
                         self.s.reduce_motion = arg == "reduce";
                         win.render(&self.s)?;
                         win.show_bookmarks(&self.s)?;
+                        win.fit()?;
                         if !win.private {
                             self.fetch_lists(w)?;
                         }
@@ -559,9 +639,7 @@ impl App {
                     }
                     "width" => match arg.parse::<u32>() {
                         Ok(px) => {
-                            if let Some(view) = win.active_view() {
-                                win.slide(view, px.clamp(RAIL_W, SIDEBAR_W))?;
-                            }
+                            win.place_pages(px.clamp(RAIL_W, SIDEBAR_W), true)?;
                         }
                         Err(_) => win.layout()?,
                     },
@@ -576,7 +654,7 @@ impl App {
                                 win.overlay.set_bounds(rect(x, y, w, h))?;
                                 #[cfg(target_os = "windows")]
                                 if let Some(menu) = win.over_peek { // the peek sidebar was here already
-                                    clip(&win.overlay, &[(0, 0, SIDEBAR_W, h)], &[menu], win.host.window.scale_factor());
+                                    clip(win.overlay.get(), &[(0, 0, SIDEBAR_W, h)], &[menu], win.host.window.scale_factor());
                                 }
                                 win.overlay.evaluate_script("cameIn()")?;
                             }
@@ -584,7 +662,8 @@ impl App {
                     }
                     // A menu over the page is opening: a picture of the page, to blur behind it (toolbar.js's frost()).
                     "frost" => {
-                        if win.waits() {
+                        // Two pages side by side: the window as it is has both.
+                        if win.waits() || (cfg!(target_os = "windows") && win.partner().is_some()) {
                             return win.frost_still(arg);
                         }
                         if let Some(view) = win.active_view() {
@@ -602,7 +681,7 @@ impl App {
                     #[cfg(target_os = "windows")]
                     "region" => {
                         if let (Overlay::Menu, Ok(panels)) = (win.overlay_mode, serde_json::from_str::<Vec<(u32, u32, u32, u32)>>(arg)) {
-                            round_corners(&win.overlay, &panels, win.host.window.scale_factor());
+                            round_corners(win.overlay.get(), &panels, win.host.window.scale_factor());
                         }
                     }
                     "peekw" => {
@@ -654,7 +733,7 @@ impl App {
                     self.save_bookmarks()?;
                 }
             }
-            self.wins[w].render(&self.s)?;
+            self.wins[w].render_soon(&self.s);
         } else if cmd == "ctx" {
             // CONTEXT_JS: a right-click. Like shortcuts, only from the tab you're looking at in the window you're using.
             let win = &mut self.wins[w];
@@ -680,6 +759,9 @@ impl App {
             if let (true, Some(Ok(at)), Some(Ok(total))) = (i == win.active, n.next(), n.next()) {
                 win.bar.evaluate_script(&format!("found({at}, {total})"))?;
             }
+        } else if cmd == "reader" && is_web(&url) {
+            self.wins[w].tabs[i].reader = arg.parse().unwrap_or(0).min(2); // READER_JS
+            self.wins[w].render_soon(&self.s);
         } else if cmd.starts_with("tr-") {
             if is_web(&url) && internal(&url).is_none() {
                 self.translate_message(w, i, cmd, arg)?;
@@ -901,7 +983,7 @@ impl App {
             }
             "relaunch" => {
                 if matches!(update::state(), update::State::Ready { .. }) && update::relaunch() {
-                    self.save_session();
+                    self.save(true);
                     self.wins.clear(); // the event loop exits once no window is left
                 }
             }
@@ -922,6 +1004,7 @@ impl App {
                 }
             }
             "forget-history" => {
+                self.titles.retain(|t| t.1 != arg);
                 if let Some(path) = store::file("history.json") {
                     store::forget(&path, arg);
                 }
@@ -933,6 +1016,7 @@ impl App {
                 let secs: u64 = secs.parse().unwrap_or(0);
                 let since = if secs == 0 { 0 } else { store::now_secs().saturating_sub(secs) };
                 if what.contains('h') {
+                    self.titles.clear();
                     if secs == 0 {
                         for name in ["history.json", "sites.json"] {
                             if let Some(path) = store::file(name) {
@@ -1082,7 +1166,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
     let session = store::file("session.json").map(|p| store::read(&p)).unwrap_or(Value::Null);
     let mut windows = Vec::new();
     for w in session["windows"].as_array().into_iter().flatten() {
-        let mut tabs = Vec::new();
+        let (mut tabs, mut ids) = (Vec::new(), Vec::new());
         let mut active = w["active"].as_u64().unwrap_or(0) as usize;
         for (i, t) in w["tabs"].as_array().into_iter().flatten().enumerate() {
             let pinned = t["pinned"].as_bool().unwrap_or(false);
@@ -1100,6 +1184,8 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
             tab.pinned = pinned;
             tab.muted = t["muted"] == true;
             tab.group = t["group"].as_u64().map(|g| g as u32);
+            tab.space = s.settings.space(t["space"].as_u64().unwrap_or(0) as u32);
+            ids.push((i, tab.id));
             tabs.push(tab);
         }
         if !tabs.is_empty() {
@@ -1110,19 +1196,25 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
                     Some(Group { id: g["id"].as_u64()? as u32, name: group_name(g["name"].as_str().unwrap_or("")), color, collapsed: g["collapsed"] == true })
                 })
                 .collect();
-            tidy(&mut tabs, &mut groups); // also drops groups whose tabs weren't restored
+            let space = s.settings.space(w["space"].as_u64().unwrap_or(0) as u32);
+            tidy(&mut tabs, &mut groups, space); // also drops groups whose tabs weren't restored
+            let id = |i: &Value| ids.iter().find(|x| Some(x.0 as u64) == i.as_u64()).map(|x| x.1);
+            let pairs = w["pairs"].as_array().into_iter().flatten().filter_map(|p| Some((id(&p[0])?, id(&p[1])?))).filter(|(l, r)| l != r).collect();
             let active = tabs.iter().position(|t| Some(t.id) == active_id).unwrap_or(0);
-            windows.push(Saved { tabs, active, groups, pins_collapsed: w["pinsCollapsed"] == true });
+            windows.push(Saved { tabs, active, groups, pins_collapsed: w["pinsCollapsed"] == true, space, pairs });
         }
     }
     if !s.settings.restore && !windows.is_empty() {
         // Pinned tabs only: gather them into one window, with a start page to begin on.
         let pins_collapsed = windows.iter().any(|w| w.pins_collapsed);
         let mut tabs: Vec<Tab> = windows.into_iter().flat_map(|w| w.tabs).collect();
-        tabs.push(Tab { zoom: s.settings.zoom(), ..Tab::new(s.next_tab, &page("newtab")) });
+        let space = s.settings.space(0);
+        tabs.push(Tab { zoom: s.settings.zoom(), space, ..Tab::new(s.next_tab, &page("newtab")) });
         s.next_tab += 1;
-        let active = tabs.len() - 1;
-        windows = vec![Saved { tabs, active, pins_collapsed, ..Saved::default() }];
+        let new = s.next_tab - 1;
+        tidy(&mut tabs, &mut Vec::new(), space);
+        let active = tabs.iter().position(|t| t.id == new).unwrap_or(0);
+        windows = vec![Saved { tabs, active, pins_collapsed, space, ..Saved::default() }];
     }
     windows
 }

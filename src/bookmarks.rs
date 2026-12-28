@@ -234,9 +234,9 @@ impl Win {
         }
     }
 
-    /// Where the sidebar and the pages start: under the title row, the address row and the bookmarks bar.
+    /// Where the sidebar and the pages start: under the toolbar (rows()) and the bookmarks bar.
     pub(crate) fn top(&self) -> u32 {
-        TOP_H + if self.has_bar() { BAR_H } else { 0 }
+        if self.full { 0 } else { self.rows() + if self.has_bar() { BAR_H } else { 0 } }
     }
 
     pub(crate) fn set_bar(&mut self, s: &Shared) -> wry::Result<()> {
@@ -259,7 +259,7 @@ impl Win {
 
     /// Where cards from the bar go: under it, or under the address row without it.
     fn under_bar(&self) -> u32 {
-        if self.has_bar() { self.top() - 4 } else { TOP_H - 6 }
+        if self.has_bar() { self.top() - 4 } else { self.rows() - 6 }
     }
 
     /// The bookmarks, as toolbar.js's marksCard draws them: all of them with a search field (`{right}`: its button's
@@ -267,7 +267,7 @@ impl Win {
     fn bookmarks_card(&mut self, v: Value) -> wry::Result<()> {
         let at = |key: &str| v[key].as_u64().unwrap_or(0) as u32;
         let (x, y, origin) = match v["right"].as_u64() {
-            Some(_) => ((at("right") + 8).saturating_sub(PANEL_W), TOP_H - 6, "top right"),
+            Some(_) => ((at("right") + 8).saturating_sub(PANEL_W), self.rows() - 6, "top right"),
             None => (at("x").saturating_sub(4), self.under_bar(), "top left"),
         };
         // It says how tall it is once it's drawn ("marks-h").

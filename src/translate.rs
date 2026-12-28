@@ -422,7 +422,7 @@ impl Win {
         }
         items.extend([json!({ "sep": true }), json!({ "icon": "settings", "label": "Translation settings", "cmd": "translate-settings" })]);
         let right = if right > 0 { right + 8 } else { self.host.size().0.saturating_sub(GAP) };
-        self.menu(Overlay::Menu, json!({ "items": items, "origin": "top right" }), right.saturating_sub(340), TOP_H - 6, 340)
+        self.menu(Overlay::Menu, json!({ "items": items, "origin": "top right" }), right.saturating_sub(340), self.rows() - 6, 340)
     }
 
     fn translate_on(&mut self, s: &Shared, i: usize) -> wry::Result<()> {
@@ -513,7 +513,8 @@ impl App {
             if t.on.is_some() {
                 if base(&t.lang) == base(to) { t.on = None } else { win.translate_on(&self.s, i)? }
             }
-            return win.render(&self.s);
+            win.render_soon(&self.s);
+            return Ok(());
         }
         let Some((run, id, runs)) = parse(arg) else { return Ok(()) };
         let tab = win.tabs[i].id;

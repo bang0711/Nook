@@ -72,7 +72,7 @@ impl Win {
         #[cfg(target_os = "windows")]
         let width = {
             let part = [(0, 0, width, h)];
-            clip(&self.overlay, if width < SIDEBAR_W { &part } else { &[] }, &[], self.host.window.scale_factor());
+            clip(self.overlay.get(), if width < SIDEBAR_W { &part } else { &[] }, &[], self.host.window.scale_factor());
             SIDEBAR_W
         };
         self.overlay.set_bounds(rect(0, self.top(), width, h))
@@ -86,7 +86,7 @@ impl Win {
             let width = if cfg!(target_os = "windows") { SIDEBAR_W } else { RAIL_W }; // see place_peek
             self.overlay.set_bounds(parked(width, self.host.size().1.saturating_sub(self.top())))?;
             #[cfg(target_os = "windows")]
-            round_corners(&self.overlay, &[], 1.0);
+            round_corners(self.overlay.get(), &[], 1.0);
             self.overlay.evaluate_script("peeked()")
         } else if !show && self.overlay_mode == Overlay::Peek {
             self.hide_overlay()
@@ -112,7 +112,7 @@ impl Win {
         let seq = self.place_overlay(self.overlay_mode == Overlay::Preview, x, y, PREVIEW_W, height)?;
         self.overlay_mode = Overlay::Preview;
         #[cfg(target_os = "windows")]
-        round_corners(&self.overlay, &[(0, 0, PREVIEW_W, height)], self.host.window.scale_factor());
+        round_corners(self.overlay.get(), &[(0, 0, PREVIEW_W, height)], self.host.window.scale_factor());
         self.overlay.evaluate_script(&format!("previewCard({id}, {x}, {y}, {seq}, {PREVIEW_W}, {height})"))
     }
 
@@ -196,7 +196,7 @@ impl Win {
         // Windows can't see through the overlay: clipped to the sidebar, and to the menu too once that's ready
         // ("shown"), the page shows around them. Elsewhere the menu is see-through until then.
         #[cfg(target_os = "windows")]
-        clip(&self.overlay, &[(0, 0, SIDEBAR_W, height)], &[], self.host.window.scale_factor());
+        clip(self.overlay.get(), &[(0, 0, SIDEBAR_W, height)], &[], self.host.window.scale_factor());
         self.overlay.set_bounds(rect(0, self.top(), panel.0 + width, height))?;
         self.overlay_seq += 1;
         self.overlay_at = Some((self.overlay_seq, 0, self.top(), panel.0 + width, height));
@@ -243,7 +243,7 @@ impl Win {
         self.menu_at = (x, y, width, height);
         spec["at"] = json!([x, y, width, height]); // where the overlay will sit, so the glass lines its backdrop up with the window's
         #[cfg(target_os = "windows")]
-        round_corners(&self.overlay, &[panel], self.host.window.scale_factor());
+        round_corners(self.overlay.get(), &[panel], self.host.window.scale_factor());
         self.overlay.evaluate_script(&format!("showMenu({spec}, {seq})"))?;
         // A page can put up a dialog while you're in another program: that doesn't take the keyboard.
         if mode == Overlay::Menu && (self.dialog.is_none() || in_use(&self.host.window)) {
@@ -278,7 +278,7 @@ impl Win {
         self.menu_at.3 = height;
         self.over_panel = false;
         #[cfg(target_os = "windows")]
-        round_corners(&self.overlay, &[(0, 0, width, height.min(shown + 14))], self.host.window.scale_factor());
+        round_corners(self.overlay.get(), &[(0, 0, width, height.min(shown + 14))], self.host.window.scale_factor());
         match &mut self.overlay_at {
             Some(at) => { // still drawn off the window: it comes in at this size
                 at.4 = height;
@@ -300,10 +300,13 @@ impl Win {
         let sep = json!({ "sep": true });
         let mut items = Vec::new();
         if let Some(link) = web("link") {
-            items.extend([item("external", "Open link in new tab", format!("open:{link}")), copy("Copy link address", &link), sep.clone()]);
+            items.extend([item("external", "Open link in new tab", format!("open:{link}")), item("split", "Open link in split view", format!("split-link:{link}")), copy("Copy link address", &link), sep.clone()]);
         }
         if let Some(image) = web("image") {
             items.extend([item("image", "Open image in new tab", format!("open:{image}")), copy("Copy image address", &image), sep.clone()]);
+        }
+        if cfg!(target_os = "windows") && c["video"] == true {
+            items.extend([item("pip", "Picture in picture", "pip".into()), sep.clone()]);
         }
         if !text.is_empty() {
             let short: String = text.chars().take(24).collect::<String>() + if text.chars().count() > 24 { "…" } else { "" };
@@ -329,6 +332,9 @@ impl Win {
             with_kbd(item("print", "Print…", "print".into()), format!("{m}P")),
             item("qr", "Create QR code for this page", "qr".into()),
         ]);
+        if let Some(reader) = self.tabs.get(self.active).map(|t| t.reader).filter(|r| *r > 0) {
+            items.push(with_kbd(item("reader", if reader == 2 { "Close reader mode" } else { "Reader mode" }, "reader".into()), "F9".into()));
+        }
         items.extend(self.translate_item(s));
         items.extend([
             sep,
@@ -338,7 +344,7 @@ impl Win {
         // The page's coordinates are CSS pixels inside the page, which sits at the sidebar's edge and is zoomed.
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
-        let (x, y) = (at("x", self.sidebar_w()), at("y", self.top()));
+        let (x, y) = (at("x", self.page_span().0), at("y", self.top()));
         self.menu(Overlay::Menu, json!({ "items": items }), x, y, 280)?;
         self.page_menu = c["n"].as_u64();
         Ok(())
@@ -354,7 +360,7 @@ impl Win {
         let copy = json!({ "icon": "copy", "label": "Copy link", "copy": url, "done": "Copied" });
         let (w, _) = self.host.size();
         let spec = json!({ "title": "Scan to open this page", "close": true, "qr": svg, "items": [copy], "origin": "top right" });
-        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 280), TOP_H - 6, 280)
+        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 280), self.rows() - 6, 280)
     }
 
     /// The bookmark button's card, like Brave's: a picture of the page, its name and folder to edit, Remove and Done.
@@ -372,7 +378,7 @@ impl Win {
             let (proxy, id) = (s.proxy.clone(), tab.id);
             snapshot(view, move |pic| drop(proxy.send_event(Msg::Thumb(id, pic))));
         }
-        self.menu(Overlay::Menu, spec, left.saturating_sub(8), TOP_H - 6, BOOKMARK_W)
+        self.menu(Overlay::Menu, spec, left.saturating_sub(8), self.rows() - 6, BOOKMARK_W)
     }
 
     /// The Shields panel, under its button (`right`: the button's right edge; 0 redraws it where it is): Shields up
@@ -395,7 +401,7 @@ impl Win {
         }
         let spec = json!({ "title": "Shields", "close": true, "items": [], "shields": card, "origin": "top right", "update": update });
         let x = if self.shields_right > 0 { self.shields_right + 8 } else { self.host.size().0.saturating_sub(GAP) };
-        self.menu(Overlay::Menu, spec, x.saturating_sub(SHIELDS_W), TOP_H - 6, SHIELDS_W)
+        self.menu(Overlay::Menu, spec, x.saturating_sub(SHIELDS_W), self.rows() - 6, SHIELDS_W)
     }
 
     /// Tab search (its toolbar button, or Ctrl+Shift+A): this window's tabs, then recently closed ones, which
@@ -417,17 +423,20 @@ impl Win {
         };
         let open: Vec<_> = self.tabs.iter().enumerate().map(|(i, t)| {
             let mut it = row(&t.title, &t.url(), &t.icon, format!("switch:{i}"));
+            if let Some(space) = s.settings.spaces.iter().find(|x| x.id == t.space && x.id != self.space) {
+                it["detail"] = format!("{} · {}", space.name, it["detail"].as_str().unwrap_or("")).into();
+            }
             it["remove"] = format!("tabsearch-close:{i}").into();
             it["active"] = (i == self.active).into();
             it
         }).collect();
         let closed: Vec<_> = s.closed.iter().enumerate().rev().take(10).map(|(i, c)| row(&c.title, &c.url, &c.icon, format!("reopen:{i}"))).collect();
-        let h = TABSEARCH_H.min(self.host.size().1.saturating_sub(TOP_H + GAP));
+        let h = TABSEARCH_H.min(self.host.size().1.saturating_sub(self.rows() + GAP));
         let spec = json!({ "items": [], "tabsearch": { "open": open, "closed": closed, "h": h - 14 }, "origin": "top left", "update": update });
         // Under its button, which has the sidebar's before it, unless that's hidden or the tabs are on top.
         let second = s.settings.tab_search_button && !self.on_top && !s.settings.hidden_buttons.iter().any(|b| b == "collapse");
         let x = if second { GAP + 34 } else { GAP };
-        self.menu(Overlay::Menu, spec, x - 4, TOP_H - 6, TABSEARCH_W)
+        self.menu(Overlay::Menu, spec, x - 4, self.rows() - 6, TABSEARCH_W)
     }
 
     /// The toolbar's right-click menu: which buttons it shows, in their order. `at` is None when an item was just
@@ -477,7 +486,7 @@ impl Win {
         let login = json!({ "site": site, "username": username, "password": password, "update": update });
         let spec = json!({ "title": title, "close": true, "items": [], "login": login, "origin": "top right" });
         let (w, _) = self.host.size();
-        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + BOOKMARK_W), TOP_H - 6, BOOKMARK_W)
+        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + BOOKMARK_W), self.rows() - 6, BOOKMARK_W)
     }
 
     /// The saved logins for the site, under the login field that got the focus (PASSWORDS_JS's `{x, y, w}`, the
@@ -499,7 +508,7 @@ impl Win {
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
         let width = (c["w"].as_f64().unwrap_or(0.0) * zoom).clamp(260.0, 420.0) as u32;
         self.typing.2.clear(); // late address suggestions mustn't replace these
-        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true }), at("x", self.sidebar_w()), at("y", self.top()) + 4, width)?;
+        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true }), at("x", self.page_span().0), at("y", self.top()) + 4, width)?;
         self.logins = true;
         Ok(())
     }
@@ -514,10 +523,11 @@ impl Win {
             update::State::Ready { version } => vec![item("update", &format!("Relaunch to finish updating to {version}"), "relaunch", String::new()), json!({ "sep": true })],
             _ => vec![],
         };
-        let items = [update, vec![
+        let mut items = [update, vec![
             item("plus", "New tab", "new", format!("{m}T")),
             item("window", "New window", "window", format!("{m}N")),
             item("private", "New private window", "private", format!("{m}Shift+N")),
+            item("space", "New workspace", "space-new", String::new()),
             item("search", "Find in page", "find", format!("{m}F")),
             item("zoomin", "Zoom in", "zoom:in", format!("{m}+")),
             item("zoomout", "Zoom out", "zoom:out", format!("{m}−")),
@@ -531,9 +541,10 @@ impl Win {
             item("devtools", "Developer tools", "devtools", "F12".into()),
         ]]
         .concat();
+        items.retain(|it| !self.private || it["cmd"] != "space-new");
         let (w, _) = self.host.size();
         let spec = json!({ "items": items, "origin": "top right", "sub": { "items": self.history_items(s) } });
-        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 260), TOP_H - 6, 260)
+        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 260), self.rows() - 6, 260)
     }
 
     /// Brave's downloads bubble, under the toolbar's downloads button: the newest downloads and the full list.
@@ -562,7 +573,7 @@ impl Win {
         items.push(json!({ "icon": "external", "label": "Full download history", "cmd": "downloads", "kbd": format!("{m}J") }));
         let (w, _) = self.host.size();
         let spec = json!({ "title": "Recent downloads", "items": items, "origin": "top right", "update": update });
-        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 340), TOP_H - 6, 340)?;
+        self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 340), self.rows() - 6, 340)?;
         self.bubble = true;
         Ok(())
     }
@@ -621,7 +632,7 @@ impl Win {
             { "label": "Allow", "cmd": "perm:allow" },
             { "label": "Block", "cmd": "perm:deny" },
         ] });
-        self.menu(Overlay::Menu, spec, self.sidebar_w() + 40, TOP_H - 6, 320)
+        self.menu(Overlay::Menu, spec, self.sidebar_w() + 40, self.rows() - 6, 320)
     }
 
     pub(crate) fn suggest(&mut self, s: &Shared, x: u32, width: u32, text: &str) -> wry::Result<()> {
@@ -684,7 +695,7 @@ impl Win {
         let values: Vec<_> = items.iter().map(|i| i["value"].clone()).collect();
         let (shown, url) = inline.unwrap_or_default();
         self.bar.evaluate_script(&format!("suggested({}, {}, {}, {})", Value::Array(values), json!(text), json!(shown), json!(url)))?;
-        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true, "query": text }), x, TOP_H - 6, width.max(320))
+        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true, "query": text }), x, self.rows() - 6, width.max(320))
     }
 
     /// The engine's suggestions for `query` are back: shown if it's still what's typed.

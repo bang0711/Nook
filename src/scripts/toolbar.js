@@ -1,7 +1,7 @@
 // A toolbar button whose menu is open closes it. Pressing the button already did (the menu lost the focus), so what
 // counts is what was open at the press: the message that opened it, without the button's place, which can shift.
-const OPENS = /^(site|shields|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch)(:|$)/;
-const BUTTONS = { site: 'site', shields: 'shields', 'translate-menu': 'translate', bookmark: 'star', 'downloads-menu': 'dl', menu: 'more', tabsearch: 'tabsearch' };
+const OPENS = /^(site|shields|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch|heavy)(:|$)/;
+const BUTTONS = { site: 'site', shields: 'shields', 'translate-menu': 'translate', bookmark: 'star', 'downloads-menu': 'dl', menu: 'more', tabsearch: 'tabsearch', heavy: 'heavy' };
 let asked = ['', 0], openMenu = '', pressed = '';
 function send(m) {
   if (!OPENS.test(m)) return window.ipc.postMessage(m);
@@ -21,7 +21,7 @@ function menuIs(open) {
 addEventListener('pointerdown', () => { pressed = openMenu; }, true);
 addEventListener('pointerup', () => setTimeout(() => { pressed = ''; }), true);
 const flyout = window.__nookFlyout === true; // set by Nook for the overlay copy of this page
-let TOP = 72; // --top: TOP_H in window.rs, and the bookmarks bar's BAR_H (bookmarks.rs) while it shows
+let TOP = 48; // --top: ROW_H (TWO_ROWS_H with the tabs on top) in window.rs, and the bookmarks bar's BAR_H (bookmarks.rs) while it shows
 // Nook's alcove (assets/icon.svg), for its own pages in the address bar.
 const LOGO = '<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a98bff"/><stop offset="1" stop-color="#5d3bc9"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#lg-a)"/><path d="M17 51V30a15 15 0 0 1 30 0v21z" fill="#2a1f45"/><circle cx="32" cy="34" r="6.5" fill="#ffd27a"/></svg>';
 document.body.classList.toggle('flyout', flyout);
@@ -120,7 +120,7 @@ addEventListener('mousedown', (e) => {
   if (e.button !== 0 || document.body.classList.contains('menu')) return;
   const edge = edgeAt(e);
   if (edge) { e.preventDefault(); send('resize:' + edge); return; }
-  if (e.target.closest('button, input, label, .tab, .section, #find')) return;
+  if (e.target.closest('button, input, label, .tab, .section, #find, #divide')) return;
   e.preventDefault();
   send(e.detail === 2 ? 'maximize' : 'drag');
 });
@@ -210,6 +210,7 @@ let drawerW = RAIL, stopDrawer;
 function drawer(to, done) {
   stopDrawer?.();
   document.body.classList.toggle('open', to === SIDE);
+  if (to === SIDE && !shape && state.tabs) render(state); // changed since peeked()
   stopDrawer = tween(drawerW, to, (w) => { drawerW = w; send('peekw:' + w); }, done);
 }
 
@@ -224,6 +225,7 @@ function peeked() {
   shot = panels = coming = null;
   frostSeq++; // a picture still on its way was for a menu now gone
   layFrost();
+  if (!shape && state.tabs) render(state, true);
   afterPaint(() => { // Nook parks it off-window until the first frame
     cameIn();
     drawer(SIDE);
@@ -450,6 +452,7 @@ function showMenu(spec, seq) {
   else if (spec.login) rows.push(loginCard(spec.login));
   else if (spec.shields) rows.push(shieldsCard(spec.shields));
   else if (spec.site) rows.push(siteCard(spec.site));
+  else if (spec.space) rows.push(spaceCard(spec.space));
   else if (spec.tabsearch) rows.push(tabSearchCard(spec.tabsearch, spec.update));
   else if (spec.marks) rows.push(marksCard(spec.marks));
   else if (spec.markedit) rows.push(markEdit(spec.markedit));
@@ -480,7 +483,7 @@ function showMenu(spec, seq) {
   pick(isSuggest ? 0 : -1);
   // The list, so no item shows a focus ring until arrows/Tab; the bookmark card's name, selected for retyping.
   if (spec.dialog) requestAnimationFrame(rows[0].start);
-  else if (spec.bookmark || spec.markedit) requestAnimationFrame(() => $('bm-name').select());
+  else if (spec.bookmark || spec.markedit || spec.space) requestAnimationFrame(() => $('bm-name').select());
   else if (spec.login) requestAnimationFrame(() => $('pw-save').focus());
   else if (spec.tabsearch || spec.marks?.right !== undefined) requestAnimationFrame(() => $('ts-q').focus());
   else if (!isSuggest) requestAnimationFrame(() => (menu.querySelectorAll('[role=menuitemcheckbox]')[at] || menu).focus());
@@ -1012,6 +1015,27 @@ function markEdit(e) {
   return form;
 }
 
+// A workspace's name and colour (spaces.rs's space_card): c is { id (null: a new one), name, color, colors, to: where its
+// tabs go if it's deleted }.
+function spaceCard(c) {
+  let color = c.color;
+  const name = el('input', { id: 'bm-name', value: c.name, placeholder: 'Work', spellcheck: false, autocomplete: 'off', maxLength: 40 });
+  const label = el('label', { htmlFor: 'bm-name', textContent: 'Name' });
+  const save = () => {
+    if (!name.value.trim()) { label.textContent = 'Name: give the workspace one'; label.classList.add('wrong'); return name.focus(); }
+    sendJson('space-save', { id: c.id, name: name.value, color });
+  };
+  name.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  const colours = el('div', { className: 'swatches', role: 'radiogroup', ariaLabel: 'Colour' }, ...c.colors.map((k) =>
+    el('button', { type: 'button', className: 'swatch g-' + k, role: 'radio', ariaChecked: String(k === color), ariaLabel: k, title: k[0].toUpperCase() + k.slice(1),
+      onclick: (e) => { color = k; for (const b of colours.children) b.ariaChecked = String(b === e.currentTarget); } })));
+  const button = (textContent, onclick, className = '') => el('button', { type: 'button', textContent, onclick, className });
+  const remove = c.to && button('Delete', () => send('space-delete:' + c.id));
+  if (remove) remove.title = 'Its tabs move to ' + c.to;
+  return el('div', { className: 'bm space' }, label, name, el('label', { textContent: 'Colour' }), colours,
+    el('div', { className: 'bm-act' }, ...(remove ? [remove] : []), button(c.id === null ? 'Create' : 'Save', save, 'primary')));
+}
+
 // The site card (site.rs's site_card): c is { secure, perms: [[kind, allowed or null], ...] }. Each choice is
 // sent as it's made; "ask" is the engine's own question (for sound: just playing).
 const KINDS = { location: 'Location', camera: 'Camera', microphone: 'Microphone', notifications: 'Notifications', clipboard: 'Clipboard', sound: 'Sound' };
@@ -1188,6 +1212,8 @@ const SVG = {
   reload: '<path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/>',
   stop: '<path d="m4.5 4.5 7 7m0-7-7 7"/>',
   // Menu items (menus.rs's main_menu and the tab menu).
+  split: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M8 3v10"/>',
+  space: '<rect x="5" y="5" width="8.5" height="8.5" rx="2"/><path d="M10.5 2.5h-6a2 2 0 0 0-2 2v6"/>',
   plus: '<path d="M8 3v10M3 8h10"/>',
   window: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M2.5 6h11"/>',
   private: '<circle cx="5" cy="10.5" r="2"/><circle cx="11" cy="10.5" r="2"/><path d="M7 10.5h2M2 7h12M4 7l1.2-3.5h5.6L12 7"/>',
@@ -1266,6 +1292,8 @@ function animateTabs(ids, now) {
 const SLIDE_MS = 280; // pill-in
 let slide = null; // the highlight's way over from the last active tab: { x, y, w, start }
 const resume = (node, start, now) => { node.style.animationDelay = (start - now) + 'ms'; };
+// Done: else moving the row (a drag) would play it again.
+$('tabs').addEventListener('animationend', (e) => e.target.classList.remove('enter', 'fold-in', 'slide', 'turn'));
 
 // A section header: the Pinned tabs (g = { pinned, collapsed }) or a tab group from Rust. Clicking folds it;
 // a group's name can be edited in place (renaming), which survives the re-renders that come while typing.
@@ -1274,6 +1302,7 @@ function renameGroup(id) {
   const g = (state.groups || []).find((g) => g.id === id);
   if (!g || document.body.classList.contains('rail')) return;
   renaming = { id, value: g.name, fresh: true };
+  shape = '';
   render(state);
 }
 let rebuilding = false;
@@ -1322,6 +1351,7 @@ function grabbable(handle, node) {
   });
 }
 function lift(node, down, now) {
+  shape = ''; // the list is about to be reordered here
   hidePreview();
   const a = state.top ? { at: 'clientX', off: 'offsetLeft', size: 'offsetWidth', scroll: 'scrollLeft', lo: 'left', hi: 'right' }
     : { at: 'clientY', off: 'offsetTop', size: 'offsetHeight', scroll: 'scrollTop', lo: 'top', hi: 'bottom' };
@@ -1394,6 +1424,71 @@ function colourLift() {
   copy.className = 'lift ' + ([...box?.classList || []].find((c) => c.startsWith('g-')) || '');
   if (!group) for (const n of [node, copy.firstChild]) n.classList.toggle('grouped', !!box);
 }
+// The list as it was, without the copy and the slot.
+function clearLift({ node, copy }) {
+  copy.remove();
+  node.classList.remove('lifted');
+  node.style.cssText = '';
+  dragging = null;
+}
+// A tab pulled this far off the list, or past the window's edge along it, leaves for a window of its own, which follows
+// the pointer (tear.rs). Nook looks where that is; the mouse stays with this page until it's let go.
+const FAR = 40;
+let torn = false;
+function strayed({ clientX: x, clientY: y }) {
+  const r = $('tabs').getBoundingClientRect(), above = -FAR - (flyout ? TOP : 0);
+  if (state.top) return y > r.bottom + FAR || y < above || x < -FAR || x > innerWidth + FAR;
+  return x > r.right + FAR || x < r.left - FAR || y < above || y > innerHeight + FAR;
+}
+function tear() {
+  const d = dragging;
+  clearLift(d);
+  render(d.next || state); // the order it had
+  torn = true;
+  send('tear:' + d.node.dataset.menu.slice(1));
+}
+function untear() {
+  torn = false;
+  document.body.classList.remove('dragging');
+  send('tear-end');
+  if (flyout && !document.documentElement.matches(':hover')) drawer(RAIL, () => send('peek:0'));
+}
+// Where a tab from another window would go, let go at (x, y): which tab it'd be in front of (none: the section's last)
+// and in which section, as "tab-drop" takes them, and where along the list that is. `id`: the tab itself, already here.
+function spotAt(x, y, id) {
+  const [lo, hi] = state.top ? ['left', 'right'] : ['top', 'bottom'], at = (n) => n.getBoundingClientRect();
+  const stops = [], stop = (r, before, section) => stops.push({ until: (r[lo] + r[hi]) / 2, before, section, line: r[lo] });
+  const tab = (n, section) => n.dataset.menu !== 't' + id && stop(at(n), n.dataset.menu.slice(1), section);
+  for (const n of $('tabs').children) {
+    if (n.inert) continue;
+    if (n.matches('.tab')) tab(n, n.matches('.pinned') ? 'pinned' : '');
+    else if (n.matches('.divider')) stop(at(n), '', 'pinned');
+    else if (n.matches('.gbox')) {
+      const g = n.dataset.group, [head, ...rows] = [...n.children].filter((c) => !c.inert);
+      stop(at(head), state.tabs.find((t) => t.group === +g)?.id ?? '', ''); // in front of the group
+      for (const row of rows) tab(row, g);
+      const end = at(rows.at(-1) || head)[hi];
+      if (!('folded' in head.dataset)) stops.push({ until: end, before: '', section: g, line: end });
+    }
+  }
+  return stops.find((s) => (state.top ? x : y) < s.until) || { before: '', section: '', line: at($('new'))[lo] };
+}
+// From Nook: another window's tab is held here, over these ones (nothing: it left). A line shows where it would go.
+const dropLine = el('i', { id: 'drop-line' });
+function dropHere(x, y) {
+  document.body.classList.toggle('drop-here', x !== undefined);
+  if (x === undefined) return dropLine.remove();
+  const r = $('tabs').getBoundingClientRect(), { line } = spotAt(x, y);
+  dropLine.style.cssText = state.top ? `left: ${line - 2}px; top: ${r.top + 5}px; width: 2px; height: ${r.height - 6}px`
+    : `left: ${r.left + GAP}px; top: ${line - 2}px; width: ${r.width - 2 * GAP}px; height: 2px`;
+  document.body.append(dropLine);
+}
+// It was let go, and is one of these now: at the end, so on to its place.
+function landTab(id, x, y) {
+  const { before, section } = spotAt(x, y, id);
+  landing = true;
+  send('tab-drop:' + [id, before, section]);
+}
 // Lets go: the copy glides into its slot, then Nook is told (keep), or everything goes back.
 function drop(keep) {
   const d = dragging;
@@ -1411,11 +1506,8 @@ function drop(keep) {
   addEventListener('click', click, { capture: true, once: true });
   setTimeout(() => removeEventListener('click', click, true), 50);
   const end = () => {
-    copy.remove();
-    node.classList.remove('lifted');
-    node.style.cssText = '';
+    clearLift(d);
     document.body.classList.remove('dragging');
-    dragging = null;
     if (moved) { landing = true; send(message); } else if (d.next) render(d.next);
     if (flyout && !document.documentElement.matches(':hover')) drawer(RAIL, () => send('peek:0')); // left meanwhile
   };
@@ -1424,9 +1516,14 @@ function drop(keep) {
   copy.classList.add('down');
   copy.animate([{ translate: copy.style.translate }, { translate: `${to.left - left}px ${to.top - top}px` }], { ...GLIDE, fill: 'forwards' }).onfinish = end;
 }
-addEventListener('pointermove', (e) => { if (dragging) dragging.pointer = e[dragging.a.at]; });
-addEventListener('pointerup', () => drop(true));
-for (const type of ['pointercancel', 'lostpointercapture']) addEventListener(type, () => drop(false));
+addEventListener('pointermove', (e) => {
+  if (torn) return e.buttons ? send('tear-move') : untear();
+  if (!dragging) return;
+  dragging.pointer = e[dragging.a.at];
+  if (!dragging.group && !dragging.done && strayed(e)) tear();
+});
+addEventListener('pointerup', () => torn ? untear() : drop(true));
+for (const type of ['pointercancel', 'lostpointercapture']) addEventListener(type, () => torn ? untear() : drop(false));
 addEventListener('keydown', (e) => { if (dragging && e.key === 'Escape') { e.stopImmediatePropagation(); drop(false); } }, true);
 $('tabs').addEventListener('dragstart', (e) => e.preventDefault()); // the browser's own, of a tab's icon
 
@@ -1447,6 +1544,7 @@ function section(g, count) {
       const value = renaming.value.trim();
       renaming = null;
       if (keep && value) send('group-name:' + g.id + ',' + value);
+      shape = '';
       render(state);
     };
     const keep = () => { if (renaming) Object.assign(renaming, { value: input.value, start: input.selectionStart, end: input.selectionEnd }); };
@@ -1525,7 +1623,7 @@ function showPreview() {
   if (previewing()) return;
   const i = state.tabs?.findIndex((t) => t.id === preview.id) ?? -1, row = rowById.get(preview.id);
   // Not for the tab on screen, a closed one, or while a menu, a drag or the rail is up.
-  if (i < 0 || i === state.active || !row?.isConnected || dragging || document.body.classList.contains('menu') || document.body.classList.contains('rail')) return hidePreview();
+  if (i < 0 || i === state.active || row?.classList.contains('beside') || !row?.isConnected || dragging || document.body.classList.contains('menu') || document.body.classList.contains('rail')) return hidePreview();
   const t = state.tabs[i], card = fillCard(t), r = row.getBoundingClientRect(), h = card.offsetHeight;
   if (!flyout) {
     // Measured here (same width and styles as the overlay's), drawn there; only asked again when it changes.
@@ -1592,26 +1690,48 @@ function animateFolds(s, now) {
   lastFolded = folded;
 }
 
+// Everything the drawn list shows but its tabs' names and icons: while that's the same, a page changing those (some chats
+// blink their title) changes them in its row, instead of building the whole list anew. '': build it anew.
+let shape = '';
+const shapeOf = (s) => JSON.stringify([s.active, s.top, s.collapsed, s.pinsCollapsed, s.groups, s.split?.left, s.split?.right, s.space?.id,
+  s.tabs.map((t) => [t.id, t.pinned, t.group, t.asleep, t.split, t.speaker, t.muted])]);
+const labelOf = (t) => t.title || host(t.url) || (t.url.startsWith('nook://') ? t.url.slice(7) : 'New tab');
+const tipOf = (t, g) => (t.pinned ? 'Pinned: ' : g ? g.name + ': ' : '') + labelOf(t) + (t.asleep ? ' (sleeping — reloads when opened)' : '') + (t.muted ? ' (muted)' : t.speaker ? ' (playing sound)' : '') + (t.split ? ' (in split view)' : '');
+function renameRows(tabs, was, groups) {
+  tabs.forEach((t, i) => {
+    const old = was[i], row = rowById.get(t.id); // none in a folded section
+    if (!row || (t.title === old.title && t.url === old.url && t.icon === old.icon && t.loading === old.loading)) return;
+    const name = row.querySelector('.name');
+    if (t.icon !== old.icon || t.loading !== old.loading || (!t.icon && t.url !== old.url)) name.firstElementChild.replaceWith(icon(t));
+    name.querySelector('.label').textContent = labelOf(t);
+    name.ariaLabel = tipOf(t, groups.get(t.group));
+    const close = row.querySelector('.close');
+    if (close) close.ariaLabel = 'Close ' + labelOf(t);
+  });
+}
+const put = (node, html) => { if (node.html !== html) node.innerHTML = node.html = html; };
+
 // Called from Rust. Titles and URLs come from web pages, so they only ever go into text, never HTML.
-function render(s) {
+// `shown`: whether anyone sees the list. The overlay's is only drawn while the peek sidebar is out.
+function render(s, shown = !flyout || document.body.classList.contains('open')) {
   if (dragging) { dragging.next = s; return; } // the list is in use: drop() comes back to it
   if (landing) { landing = false; return glide(() => render(s)); }
+  if (!shown) lastIds = lastFolded = null; // what changes unseen doesn't move once it's drawn
   const toggled = 'collapsed' in state && state.collapsed !== s.collapsed && state.top === s.top;
   const changed = state.tabs?.[state.active]?.id !== s.tabs[s.active]?.id;
   // Where the highlight is now, even halfway: it leaves from there. No size: it's not on show (a hidden overlay).
   const pillWas = changed && s.slide && state.top === s.top && !reduce.matches && $('tabs').querySelector('.pill')?.getBoundingClientRect();
   if (!flyout && document.body.classList.contains('top') !== s.top) {
     document.body.classList.toggle('top', s.top);
-    if (s.top) $('private-pill').before($('tabs')); else $('sidebar').append($('tabs'));
+    if (s.top) $('private-pill').before($('space'), $('tabs')); else $('sidebar').append($('tabs'), $('space'));
     hidePreview();
   }
   if (toggled) hidePreview();
-  if (document.body.classList.contains('bar') !== s.bar) {
-    document.body.classList.toggle('bar', s.bar);
-    TOP = s.bar ? 72 + 34 : 72;
-    document.documentElement.style.setProperty('--top', TOP + 'px');
-  }
-  const now = performance.now();
+  document.body.classList.toggle('bar', s.bar);
+  TOP = (s.top ? 72 : 48) + (s.bar ? 34 : 0);
+  document.documentElement.style.setProperty('--top', TOP + 'px');
+  if (state.space?.id !== s.space?.id) lastIds = null; // another workspace: these tabs didn't just open
+  const now = performance.now(), was = state.tabs;
   animateFolds(s, now); // before state and rowById change: it copies the rows a section's folding hides
   state = s;
   if (!s.pictures) thumbs.clear(); // Settings › Appearance: cards without pictures, so none are kept
@@ -1620,9 +1740,25 @@ function render(s) {
   if (!glassy()) { $('pane').replaceChildren(); $('glass').replaceChildren(); glows.clear(); pageCorners(); }
   else showGlow();
   animateTabs(s.tabs.map((t) => t.id), now); // before rowById is reset: it copies closing rows from it
+  for (const kept of [thumbs, glows]) for (const id of kept.keys()) if (!s.tabs.some((t) => t.id === id)) kept.delete(id);
+  if (!shown) { shape = ''; return; }
+  const groups = new Map((s.groups || []).map((g) => [g.id, g]));
+  const next = shapeOf(s);
+  if (next === shape) renameRows(s.tabs, was, groups); else { shape = next; drawList(s, now, groups, changed, pillWas); }
+  if (preview.remote || ($('preview').classList.contains('on') && !previewing())) showPreview(); // follows its tab, or hides if it's gone or now active
+  const space = $('space');
+  space.hidden = !s.space;
+  if (s.space) {
+    space.className = 'g-' + s.space.color;
+    space.querySelector('.label').textContent = s.space.name;
+    space.title = space.ariaLabel = 'Workspace: ' + s.space.name;
+  }
+  if (!flyout) drawToolbar(s, toggled);
+}
+
+function drawList(s, now, groups, changed, pillWas) {
   rowById = new Map();
   const rows = [];
-  const groups = new Map((s.groups || []).map((g) => [g.id, g]));
   const count = (keep) => s.tabs.filter(keep).length;
   let box = null; // the group box being filled
   const heads = new Map(); // section -> its header, for the folding animations
@@ -1643,10 +1779,9 @@ function render(s) {
     }
     // A folded section still shows the active tab.
     if ((t.pinned ? s.pinsCollapsed && !s.top : g?.collapsed) && i !== s.active) return;
-    const label = t.title || host(t.url) || (t.url.startsWith('nook://') ? t.url.slice(7) : 'New tab');
-    const tip = (t.pinned ? 'Pinned: ' : g ? g.name + ': ' : '') + label + (t.asleep ? ' (sleeping — reloads when opened)' : '') + (t.muted ? ' (muted)' : t.speaker ? ' (playing sound)' : '');
+    const label = labelOf(t);
     // No title tooltip: the preview card says it all (and the rail opens the peek sidebar, where cards show).
-    const name = el('button', { className: 'name', ariaLabel: tip, onclick: () => send('switch:' + i) },
+    const name = el('button', { className: 'name', ariaLabel: tipOf(t, g), onclick: () => send('switch:' + i) },
       icon(t), el('span', { className: 'label', textContent: label }));
     if (i === s.active) name.setAttribute('aria-current', 'page');
     const row = el('div', { className: 'tab' + (i === s.active ? ' on' : '') + (t.asleep ? ' asleep' : ''), role: 'listitem' }, name);
@@ -1655,6 +1790,8 @@ function render(s) {
     if (i === s.active) row.prepend(el('i', { className: 'pill' }));
     if (g) row.classList.add('grouped');
     if (t.pinned) row.classList.add('pinned');
+    if (s.split && i !== s.active && (i === s.split.left || i === s.split.right)) row.classList.add('beside'); // on screen too
+    if (t.split) name.insertAdjacentHTML('beforeend', svg('split').replace('<svg ', '<svg class="pair" '));
     const fold = folds.get(t.pinned ? 'pins' : t.group);
     if (fold?.open && i !== s.active) { row.classList.add('fold-in'); resume(row, fold.start, now); }
     rowById.set(t.id, row);
@@ -1686,13 +1823,11 @@ function render(s) {
   const add = el('button', { id: 'new', title: 'New tab (' + MOD + 'T)', ariaLabel: 'New tab', onclick: () => send('new') },
     el('span', { className: 'label', textContent: 'New tab' }), el('kbd', { textContent: MOD + 'T' }));
   add.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>');
-  for (const kept of [thumbs, glows]) for (const id of kept.keys()) if (!s.tabs.some((t) => t.id === id)) kept.delete(id);
   rebuilding = true; // removing a focused name field can blur it: that's not the user leaving it
   $('tabs').replaceChildren(...rows, add);
   hold();
   rebuilding = false;
   if (s.top && changed) setTimeout(() => rowById.get(s.tabs[s.active].id)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }), TAB_ANIM); // once it's its full width
-  if (preview.remote || ($('preview').classList.contains('on') && !previewing())) showPreview(); // follows its tab, or hides if it's gone or now active
   const field = $('tabs').querySelector('.section input');
   if (field && renaming) {
     field.focus();
@@ -1723,26 +1858,37 @@ function render(s) {
     pill.classList.add('slide');
     resume(pill, slide.start, now);
   }
+}
 
-  if (!flyout) {
-    document.body.classList.toggle('rail', s.collapsed);
-    if (toggled) followSidebar();
-  }
-  $('title').textContent = s.title || (document.body.classList.contains('private') ? 'Nook Private' : 'Nook');
+function drawToolbar(s, toggled) {
+  document.body.classList.toggle('rail', s.collapsed);
+  if (toggled) followSidebar();
   const collapse = $('collapse');
   collapse.classList.toggle('on', !s.collapsed);
   collapse.title = collapse.ariaLabel = s.collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   const reload = $('reload');
-  reload.innerHTML = svg(s.loading ? 'stop' : 'reload');
+  put(reload, svg(s.loading ? 'stop' : 'reload'));
   reload.title = reload.ariaLabel = s.loading ? 'Stop loading' : 'Reload (' + MOD + 'R)';
   $('progress').hidden = !s.loading;
   const site = $('site');
   const kind = { https: ['lock', 'Connection is secure'], http: ['open', 'Not secure: this page isn’t encrypted'], internal: ['nook', 'Nook page'] }[s.secure] || ['search', ''];
-  site.innerHTML = s.secure === 'internal' ? LOGO + '<span class="name">Nook</span>' : svg(kind[0]);
+  put(site, s.secure === 'internal' ? LOGO + '<span class="name">Nook</span>' : svg(kind[0]));
   site.className = s.secure;
   site.disabled = s.secure !== 'https' && s.secure !== 'http'; // the card is for websites
   site.title = site.disabled ? kind[1] : kind[1] + ' — permissions for this site';
   site.ariaLabel = site.title || null;
+  document.body.classList.toggle('split', !!s.split);
+  if (s.split) {
+    document.body.classList.toggle('on-left', s.active === s.split.left);
+    if (!dividing) document.documentElement.style.setProperty('--at', s.split.at);
+  }
+  $('reader').hidden = !s.reader;
+  $('reader').classList.toggle('on', s.reader === 2);
+  $('reader').ariaPressed = String(s.reader === 2);
+  $('pip').hidden = !s.pip;
+  const heavy = $('heavy');
+  heavy.hidden = !s.heavy;
+  heavy.title = heavy.ariaLabel = s.heavy === 1 ? 'A background tab is using a lot of your computer' : s.heavy + ' background tabs are using a lot of your computer';
   const zoom = $('zoom');
   zoom.hidden = Math.abs(s.zoom - s.zoomDefault) < 0.001; // Settings › Appearance › Page zoom
   zoom.textContent = Math.round(s.zoom * 100) + '%';
@@ -1796,6 +1942,25 @@ $('site').onclick = () => send('site:' + edge('site', 'left'));
 $('shields').onclick = () => send('shields:' + edge('shields', 'right'));
 $('translate').onclick = () => send('translate-menu:' + edge('translate', 'right'));
 $('all-marks').onclick = () => sendJson('marks-card', { right: edge('all-marks', 'right') });
+$('heavy').onclick = () => send('heavy:' + edge('heavy', 'right'));
+// Level with the button (the overlay sits --top lower), or under it with the tabs on top.
+$('space').onclick = () => {
+  const r = $('space').getBoundingClientRect();
+  send('space-menu:' + menuAt({ clientX: r.left, clientY: r.top }, $('space')));
+};
+$('space').oncontextmenu = $('space').onclick;
+// Split view: the line between the two pages, dragged (split.rs).
+let dividing = false;
+const divide = $('divide');
+const splitAt = (at) => { document.documentElement.style.setProperty('--at', at); send('split-at:' + at.toFixed(4)); };
+divide.onpointerdown = (e) => { if (e.button === 0) { dividing = true; divide.setPointerCapture(e.pointerId); } };
+divide.onpointermove = (e) => {
+  if (!dividing) return;
+  const left = state.top ? GAP : state.collapsed ? RAIL : SIDE, room = innerWidth - left - 2 * GAP;
+  splitAt(Math.min(.8, Math.max(.2, (e.clientX - GAP / 2 - left) / room))); // LEAST in split.rs
+};
+divide.onlostpointercapture = () => { if (dividing) { dividing = false; send('split-done'); } };
+divide.ondblclick = () => { splitAt(.5); send('split-done'); };
 $('find-prev').onclick = () => findStep(true);
 $('find-next').onclick = () => findStep(false);
 $('find-close').onclick = closeFind;

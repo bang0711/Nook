@@ -6,7 +6,7 @@ use crate::*;
 /// Windows: clips the overlay's window to rounded rectangles (`panels`: logical x, y, width, height), or back to
 /// square for the peek sidebar (none). Must match the menu's border-radius in toolbar.css.
 #[cfg(target_os = "windows")]
-pub(crate) fn round_corners(view: &WebView, panels: &[(u32, u32, u32, u32)], scale: f64) {
+pub(crate) fn round_corners<'a>(view: impl Into<Option<&'a WebView>>, panels: &[(u32, u32, u32, u32)], scale: f64) {
     clip(view, &[], panels, scale);
 }
 
@@ -33,9 +33,10 @@ pub(crate) fn round_page(view: &WebView, bounds: &Rect, scale: f64) {
 
 /// Clips the overlay to some square panels (the peek sidebar) and some rounded ones (menus); none: no clip.
 #[cfg(target_os = "windows")]
-pub(crate) fn clip(view: &WebView, square: &[(u32, u32, u32, u32)], panels: &[(u32, u32, u32, u32)], scale: f64) {
+pub(crate) fn clip<'a>(view: impl Into<Option<&'a WebView>>, square: &[(u32, u32, u32, u32)], panels: &[(u32, u32, u32, u32)], scale: f64) {
     use windows::Win32::{Foundation::HWND, Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR}};
     use wry::WebViewExtWindows;
+    let Some(view) = view.into() else { return };
     let mut hwnd = HWND::default();
     let px = |v: u32| (v as f64 * scale).round() as i32;
     // SAFETY: Win32 calls on the window wry made to hold this webview; once set, Windows owns the region.
@@ -106,6 +107,23 @@ pub(crate) fn when_drawn(view: &WebView, done: impl FnOnce() + 'static) {
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (view, done);
+}
+
+/// Puts the page's video in a small window over everything, or back (PIP_JS). As if you had clicked in the page: browsers
+/// only allow it then. Windows only: WebKitGTK has no such window, and wry's WKWebView doesn't turn it on.
+pub(crate) fn pip(view: &WebView) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+        use windows::core::{HSTRING, w};
+        use wry::WebViewExtWindows;
+        let ask = HSTRING::from(json!({ "expression": PIP_JS, "userGesture": true }).to_string());
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: a COM call on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.webview().CallDevToolsProtocolMethod(w!("Runtime.evaluate"), &ask, &done) };
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = view;
 }
 
 /// Tells `changed` when the tab sets off for a page (true), which is before the site answers, and when it's done with
@@ -209,6 +227,141 @@ pub(crate) fn watch_history(view: &WebView, changed: impl Fn() + 'static) {
                 None
             });
         }
+    }
+}
+
+/// Tells when a page puts something in full screen, or ends it. macOS: WebKit gives it a window of its own.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch_fullscreen(view: &WebView, changed: impl Fn(bool) + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::ContainsFullScreenElementChangedEventHandler;
+        use wry::WebViewExtWindows;
+        let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+            let mut full = windows::core::BOOL::default();
+            // SAFETY: a COM call on the webview WebView2 handed us, on its UI thread.
+            sender.map_or(Ok(()), |s| unsafe { s.ContainsFullScreenElement(&mut full) })?;
+            changed(full.as_bool());
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // SAFETY: COM calls on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.webview().add_ContainsFullScreenElementChanged(&handler, &mut token) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::WebViewExt;
+        use wry::WebViewExtUnix;
+        let changed = std::rc::Rc::new(changed);
+        let left = changed.clone();
+        view.webview().connect_enter_fullscreen(move |_| {
+            changed(true);
+            false
+        });
+        view.webview().connect_leave_fullscreen(move |_| {
+            left(false);
+            false
+        });
+    }
+}
+
+/// The engine's processes with the tabs whose pages (or frames in them) each one runs, and what it has used so far.
+#[cfg(target_os = "windows")]
+pub(crate) fn processes(views: &[(u32, &WebView)], done: impl FnOnce(Vec<heavy::Process>) + 'static) {
+    use std::collections::HashMap;
+    use webview2_com::{GetProcessExtendedInfosCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+    use windows::core::{BOOL, Interface};
+    use wry::WebViewExtWindows;
+    let Some((_, first)) = views.first() else { return };
+    // Each tab's main frame, by the engine's number for it.
+    let mut frames: HashMap<u32, u32> = HashMap::new();
+    for (tab, view) in views {
+        let mut id = 0;
+        // SAFETY: COM calls on live webviews, on the UI thread that owns them.
+        if unsafe { view.webview().cast::<ICoreWebView2_20>().and_then(|v| v.FrameId(&mut id)) }.is_ok() {
+            frames.insert(id, *tab);
+        }
+    }
+    let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |result, list| {
+        result?;
+        let Some(list) = list else { return Ok(()) };
+        let (mut found, mut count) = (Vec::new(), 0);
+        // SAFETY: COM calls on what WebView2 handed us, on its UI thread.
+        unsafe {
+            list.Count(&mut count)?;
+            for i in 0..count {
+                let info = list.GetValueAtIndex(i)?;
+                let (mut pid, mut tabs, mut more) = (0, Vec::new(), BOOL::default());
+                info.ProcessInfo()?.ProcessId(&mut pid)?;
+                let inside = info.AssociatedFrameInfos()?.GetIterator()?;
+                inside.HasCurrent(&mut more)?;
+                while more.as_bool() {
+                    let mut frame = inside.GetCurrent()?;
+                    while let Ok(parent) = frame.cast::<ICoreWebView2FrameInfo2>().and_then(|f| f.ParentFrameInfo()) {
+                        frame = parent;
+                    }
+                    let mut id = 0;
+                    frame.cast::<ICoreWebView2FrameInfo2>()?.FrameId(&mut id)?;
+                    if let Some(tab) = frames.get(&id).filter(|t| !tabs.contains(*t)) {
+                        tabs.push(*tab);
+                    }
+                    inside.MoveNext(&mut more)?;
+                }
+                if !tabs.is_empty() {
+                    found.extend(used(pid as u32).map(|(cpu, memory)| heavy::Process { pid: pid as u32, tabs, cpu, memory }));
+                }
+            }
+        }
+        done(found);
+        Ok(())
+    }));
+    // SAFETY: as above.
+    let _ = unsafe { first.environment().cast::<ICoreWebView2Environment13>().and_then(|e| e.GetProcessExtendedInfos(&handler)) };
+}
+
+/// A process's processor time so far (100 ns) and its memory now.
+#[cfg(target_os = "windows")]
+fn used(pid: u32) -> Option<(u64, u64)> {
+    use windows::Win32::{Foundation::{CloseHandle, FILETIME}, System::{ProcessStatus::*, Threading::*}};
+    let time = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    let (mut start, mut end, mut kernel, mut user) = Default::default();
+    let mut memory = PROCESS_MEMORY_COUNTERS_EX::default();
+    let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    // SAFETY: Win32 calls that fill in the locals above, on a handle opened and closed here.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let read = GetProcessTimes(process, &mut start, &mut end, &mut kernel, &mut user)
+            .and_then(|_| K32GetProcessMemoryInfo(process, (&raw mut memory).cast(), size).ok());
+        let _ = CloseHandle(process);
+        read.ok()?;
+    }
+    Some((time(kernel) + time(user), memory.PrivateUsage as u64))
+}
+
+/// Tells `got` when the page gets the keyboard: you clicked in it, say. For two of them side by side (split.rs).
+/// shortcut: not on macOS, where wry has no such moment: there a click on the tab says which page you're in. Subclass becomeFirstResponder if someone needs it.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch_focus(view: &WebView, got: impl Fn() + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::FocusChangedEventHandler;
+        use wry::WebViewExtWindows;
+        let handler = FocusChangedEventHandler::create(Box::new(move |_, _| {
+            got();
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // SAFETY: COM calls on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.controller().add_GotFocus(&handler, &mut token) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::{glib::Propagation, prelude::WidgetExt};
+        use wry::WebViewExtUnix;
+        view.webview().connect_focus_in_event(move |_, _| {
+            got();
+            Propagation::Proceed
+        });
     }
 }
 
@@ -918,4 +1071,33 @@ pub(crate) fn cookie_policy(view: &WebView, choice: &str) {
     if let Some(cookies) = view.webview().context().and_then(|c| c.website_data_manager()).and_then(|m| m.cookie_manager()) {
         cookies.set_accept_policy(policy);
     }
+}
+
+/// Whether `window` is the one you see at `at`, with `moving` (the one under the pointer) out of the way.
+#[cfg(target_os = "windows")]
+pub(crate) fn seen_at(window: &Window, at: tao::dpi::PhysicalPosition<f64>, moving: &Window) -> bool {
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::{Foundation::{POINT, RECT}, Graphics::{Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, Gdi::PtInRect}};
+    use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GWL_EXSTYLE, GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, WS_EX_TRANSPARENT};
+    let point = POINT { x: at.x as i32, y: at.y as i32 };
+    // SAFETY: Win32 queries; each only writes to the local it's given.
+    unsafe {
+        let mut next = GetTopWindow(None).ok();
+        while let Some(hwnd) = next {
+            // Cloaked: on another virtual desktop, or an app Windows keeps ready. Transparent: a game overlay, say, which clicks go through.
+            let (mut place, mut cloaked) = (RECT::default(), 0u32);
+            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            let there = hwnd.0 as isize != moving.hwnd() && cloaked == 0 && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool();
+            if there && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 == 0 && GetWindowRect(hwnd, &mut place).is_ok() && PtInRect(&place, point).as_bool() {
+                return hwnd.0 as isize == window.hwnd();
+            }
+            next = GetWindow(hwnd, GW_HWNDNEXT).ok();
+        }
+    }
+    false
+}
+/// shortcut: elsewhere a window covered by another app's counts as seen; ask the system for the order if tabs join windows you can't see.
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn seen_at(window: &Window, _at: tao::dpi::PhysicalPosition<f64>, _moving: &Window) -> bool {
+    window.is_visible() && !window.is_minimized()
 }

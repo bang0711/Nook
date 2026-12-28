@@ -18,6 +18,10 @@ after Zen (tabs down the side) and the settings after Brave.
 **Tabs**
 - Vertical tabs in a sidebar you can collapse, or horizontal tabs on top, with hover previews of each tab
 - Pinned tabs, and tab groups you can name, fold and move
+- Drag a tab out for a window of its own, or onto another window's tabs to put it there
+- Workspaces: separate sets of tabs, for work and personal say, each with a name and colour
+- Split view: two tabs side by side, with a line between them to drag
+- A warning when a tab in the background keeps your processor busy or takes a lot of memory, with a way to unload it (Windows)
 - Memory saver, like Chrome's (off until you turn it on): tabs you haven't used for 15 minutes (or 1 or 4 hours) unload to free memory and reload when you go back. Pinned tabs, tabs playing sound and sites you choose stay active, so chats and mail keep notifying
 - A speaker on tabs playing sound (click it to mute), and mute for a tab or a whole site
 - Reopens your tabs from last time; private windows are never saved
@@ -38,6 +42,8 @@ after Zen (tabs down the side) and the settings after Brave.
 - Address bar suggestions from your bookmarks and history, which stay on your computer, and a choice of seven search engines (their search suggestions are off unless you turn them on)
 - History, a downloads page and a Brave-style downloads bubble; choose where downloads go, or be asked each time
 - Translate pages on your computer (Firefox’s translator, with languages you download and remove in Settings), or with Google, DeepL (your key) or a LibreTranslate server; nothing is sent until you ask
+- Reader mode (F9): just the article, without the clutter
+- Picture in picture: a video in a small window while you use other tabs (Windows)
 - Find in page, zoom (and a default zoom for new tabs), a QR code for the page, view source, save and print
 - Tab search (Ctrl+Shift+A) through your open and recently closed tabs
 - Light, dark or your computer's theme, and a toolbar with only the buttons you want (right-click it)
@@ -97,6 +103,7 @@ On macOS, use ⌘ for Ctrl.
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
 | Ctrl+, | Settings |
 | Ctrl+U / Ctrl+S / Ctrl+P | View source / save / print |
+| F9 | Reader mode |
 | F12 | Developer tools |
 
 ## Building
@@ -152,6 +159,9 @@ named for its system.
 |---|---|
 | `src/main.rs` | Startup and the event loop |
 | `src/app.rs`, `src/window.rs` | The browser: windows, tabs, commands |
+| `src/tear.rs` | Dragging a tab out into its own window, or into another one |
+| `src/spaces.rs`, `src/split.rs` | Workspaces and split view |
+| `src/heavy.rs` | Finding background tabs that use a lot |
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
 | `src/store.rs` | Settings, history and other saved data |
 | `src/bookmarks.rs` | Bookmarks and their folders |

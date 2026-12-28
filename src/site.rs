@@ -51,7 +51,7 @@ impl Win {
         let update = self.overlay_mode == Overlay::Menu;
         let card = json!({ "secure": url.starts_with("https://"), "perms": perms });
         let spec = json!({ "title": store::host(&url), "close": true, "items": [], "site": card, "origin": "top left", "update": update });
-        self.menu(Overlay::Menu, spec, self.site_x.saturating_sub(8), TOP_H - 6, SITE_W)
+        self.menu(Overlay::Menu, spec, self.site_x.saturating_sub(8), self.rows() - 6, SITE_W)
     }
 }
 
@@ -168,7 +168,7 @@ impl App {
             });
         } else if !t.speaker {
             t.speaker = true;
-            self.wins[w].render(&self.s)?;
+            self.wins[w].render_soon(&self.s);
         }
         Ok(())
     }
@@ -181,7 +181,8 @@ impl App {
             return Ok(());
         }
         t.speaker = false;
-        self.wins[w].render(&self.s)
+        self.wins[w].render_soon(&self.s);
+        Ok(())
     }
 }
 

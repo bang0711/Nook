@@ -20,7 +20,7 @@ pub(crate) struct Dialog {
 /// A window's pop-ups that wait for an answer, and how many each tab's page has shown.
 #[derive(Default)]
 pub(crate) struct Dialogs {
-    waiting: Vec<Dialog>,
+    pub(crate) waiting: Vec<Dialog>,
     shown: HashMap<u32, u32>,
 }
 
@@ -45,7 +45,7 @@ impl Dialogs {
     }
 
     /// Takes out those of the tabs `gone` says.
-    fn take(&mut self, gone: impl Fn(u32) -> bool) -> Vec<Dialog> {
+    pub(crate) fn take(&mut self, gone: impl Fn(u32) -> bool) -> Vec<Dialog> {
         let (gone, waiting) = std::mem::take(&mut self.waiting).into_iter().partition(|d| gone(d.tab));
         self.waiting = waiting;
         gone
@@ -101,14 +101,15 @@ impl Win {
     pub(crate) fn frost_still(&self, menu: &str) -> wry::Result<()> {
         #[cfg(target_os = "windows")]
         let (picture, (x, y, w, h)) = {
-            let (x, y, w, h) = self.menu_at;
+            // Where it's about to come in. A tab's preview card isn't a menu: it has no menu_at.
+            let (x, y, w, h) = self.overlay_at.map_or(self.menu_at, |(_, x, y, w, h)| (x, y, w, h));
             let h = if self.dialog.is_some() { h.max(480) } else { h }; // it says how tall it is only later
             (still(&self.host.window, (x, y, w, h)), (x, y, w + GAP, h + GAP)) // frost() takes the gap beside the page off again
         };
         #[cfg(target_os = "linux")]
         let (picture, (x, y, w, h)) = {
-            let (left, top, (w, h)) = (self.sidebar_w(), self.top(), self.host.size());
-            (self.active_view().and_then(still), (left, top, w.saturating_sub(left), h.saturating_sub(top)))
+            let ((left, w), top) = (self.page_span(), self.top());
+            (self.active_view().and_then(still), (left, top, w + GAP, self.host.size().1.saturating_sub(top)))
         };
         #[cfg(target_os = "macos")]
         let (picture, (x, y, w, h)) = (None::<String>, (0, 0, 0, 0));
@@ -117,9 +118,9 @@ impl Win {
 
     /// In the middle of the page, near its top: x, y, width.
     fn dialog_place(&self) -> (u32, u32, u32) {
-        let (left, w) = (self.sidebar_w(), self.host.size().0);
+        let ((left, page), w) = (self.page_span(), self.host.size().0);
         let width = DIALOG_W.min(w.saturating_sub(2 * GAP));
-        ((left + w.saturating_sub(left + GAP + width) / 2).min(w.saturating_sub(width + GAP)), self.top() + 2 * GAP, width)
+        ((left + page.saturating_sub(width) / 2).min(w.saturating_sub(width + GAP)), self.top() + 2 * GAP, width)
     }
 
     /// The window changed size: the card stays up, in its place.

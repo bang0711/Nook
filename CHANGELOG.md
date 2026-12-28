@@ -2,6 +2,27 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.1.0
+
+### New
+- **Workspaces**: separate sets of tabs, for work and personal say, one shown at a time. Make one with “New workspace” in the ⋯ menu and give it a name and colour; from then on a button under the tabs switches between them. Tabs in the others keep running, each workspace has its own pinned tabs and groups, and a tab’s right-click menu can move it to another. They share cookies and logins.
+- **Split view**: two tabs side by side. Right-click a tab and pick “Open in split view”, or a link and “Open link in split view”. Click a page to make it the one the toolbar is for, drag the line between them to resize, and double-click it for equal halves. The two stay together when you switch to other tabs and after a restart.
+- **Reader mode**: just the article, in a clean layout that follows light and dark. When a page has one, a book button shows in the address bar; F9 works too, and Esc closes it.
+- **Picture in picture**: keep a video in a small window on top while you use other tabs. The button is in the address bar while a page plays sound, and in the right-click menu of a video. (Windows)
+- **Heavy tab warning**: a button appears in the toolbar when a tab in the background keeps your processor busy, or takes over 1 GB of memory. It says how much, and can unload the tab. Tabs you’re using or that play sound are left alone. You can turn it off in Settings › Performance. (Windows)
+- **Drag a tab out to give it its own window**, as in Chrome: the window follows the pointer, and the page moves along as it is, without loading again. Drag it onto another window’s tabs to put it there: a line shows where it will go, also inside a group or among the pinned tabs. It works from the sidebar, the collapsed one and tabs on top, and a tab’s right-click menu has “Move to new window”.
+
+### Changed
+- The title row is gone: the window buttons sit at the end of the toolbar, so pages get 24 pixels more. (With tabs on top, they stay in the tabs’ row.)
+- A link opened in a new tab goes right next to the tab it’s on, and into its group, instead of the end of the list. Several in a row keep their order. The same goes for “Duplicate tab” and searching for selected text.
+- Much lighter with tabs that keep changing their title, as chats do for a new message: Nook used up to 15% of a processor core for one blinking tab, and now about 2%. It also no longer rewrites the history file at every blink.
+- Opening tabs and loading pages takes less work in the toolbar, more so the more tabs you have.
+- The start page shows a little sooner when Nook starts.
+
+### Fixed
+- Full screen on a video (YouTube, for one) fills the whole screen. It only filled the page’s place in the window. (Windows and Linux)
+- In dark mode, plain websites that don’t set a background colour had black text on a dark page. They’re white again, as in other browsers.
+
 ## 1.0.6
 
 ### New

@@ -9,7 +9,7 @@ pub(crate) const SHORTCUTS_JS: &str = asset!("js/shortcuts.js");
 pub(crate) const PAGE_SHORTCUTS: &[&str] = &[
     "new", "close", "focus", "reopen", "window", "private", "devtools", "prev", "next", "reload", "find", "history",
     "downloads", "settings", "zoom", "tab", "back", "forward", "save", "print", "source", "bookmark", "bookmarks",
-    "tabsearch", "marks-bar",
+    "tabsearch", "marks-bar", "reader",
 ];
 
 /// Rounds the page's corners, and provides the "veil" window animations fade in to dissolve the page
@@ -35,6 +35,13 @@ pub(crate) const PASSWORDS_JS: &str = asset!("js/passwords.js");
 
 /// Page translation (translate.rs): the page's language, then its text once you ask. Main frame only.
 pub(crate) const TRANSLATE_JS: &str = asset!("js/translate.js");
+
+/// Reader mode (see the file). Main frame only.
+pub(crate) const READER_JS: &str = asset!("js/reader.js");
+
+/// Picture in picture, run when asked for (platform::pip).
+#[cfg(target_os = "windows")]
+pub(crate) const PIP_JS: &str = asset!("js/pip.js");
 
 /// macOS: tells Nook whether the page is playing sound, for the tab's speaker and so it isn't put to sleep (the other
 /// engines say so themselves: site.rs's watch_sound). Muted or paused media doesn't count. Starts at "not playing"

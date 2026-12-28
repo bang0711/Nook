@@ -1,7 +1,7 @@
-/* --sidebar, --rail, --gap and --top must match SIDEBAR_W, RAIL_W, GAP and TOP_H in window.rs:
-   the page webview floats in the space they leave. --top is the title row (28) + address row (44), and the bookmarks bar (34) while it shows. */
+/* --sidebar, --rail, --gap and --top must match SIDEBAR_W, RAIL_W, GAP and ROW_H in window.rs:
+   the page webview floats in the space they leave. --top is the toolbar (48, or 72 with the tabs on top), and the bookmarks bar (34) while it shows. */
 :root {
-  --sidebar: 240px; --rail: 52px; --gap: 8px; --top: 72px; --preview-w: 300px; /* PREVIEW_W in menus.rs */
+  --sidebar: 240px; --rail: 52px; --gap: 8px; --top: 48px; --preview-w: 300px; /* PREVIEW_W in menus.rs */
   /* js/corners.js repeats --bg exactly. */
   --bg: linear-gradient(160deg, #ece7f6, #f4ece6);
   /* Glass: a milky tint, a bright hairline edge and a highlight along the top. */
@@ -54,26 +54,28 @@ button:hover { background: var(--hover); }
 .icon:hover { color: var(--text); }
 svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Row 1: window title and window buttons (28px, like Brave's and macOS's title bars). Row 2: page navigation and the
-   address bar. */
-#titlebar { height: 28px; display: flex; align-items: center; gap: 8px; padding-left: 10px; }
-#title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text); opacity: .85; font-size: 12px; }
-#private-pill { display: none; padding: 2px 8px; border-radius: 999px; background: var(--active); color: var(--text); font-size: 11px; font-weight: 600; }
+/* The window buttons, at the end of the toolbar's row, like Chrome's (a row of their own with the tabs on top). */
+#titlebar { position: fixed; z-index: 1; top: 0; right: 0; height: 48px; display: flex; align-items: center; }
+#private-pill { display: none; margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: var(--active); color: var(--text); font-size: 11px; font-weight: 600; }
 body.private #private-pill { display: block; }
-.win { width: 46px; height: 28px; border-radius: 0; justify-content: center; color: var(--text); }
+.win { width: 46px; height: 100%; border-radius: 0; justify-content: center; color: var(--text); }
 .win svg { width: 14px; height: 14px; stroke-width: 1.3; } /* thin, like Windows' own */
 #quit:hover { background: #d9363e; color: #fff; }
-/* macOS keeps its own red/yellow/green buttons at the left of this row. */
 /* Maximized: two windows, one behind the other, as clicking it brings back the smaller size. */
 #max.on .maximize, #max:not(.on) .restore { display: none; }
 body.mac .win { display: none; }
-body.mac #titlebar { padding-left: 78px; }
 
 /* Like Brave's: the address bar is centred on the window, up to 1080px wide, and gives way to the buttons on
    either side when the window is narrow. Suggestions match its width. */
-#toolbar { height: 44px; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 1080px) minmax(max-content, 1fr); align-items: center; gap: 8px; padding: 0 var(--gap) 4px; }
+#toolbar { height: 48px; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 1080px) minmax(max-content, 1fr); align-items: center; gap: 8px; padding: 0 var(--gap); }
 .tools { display: flex; align-items: center; gap: 2px; }
 .tools.end { justify-content: flex-end; }
+/* Room for the window buttons (macOS has its own, red, yellow and green, at the left), and always some to drag the window by. */
+body:not(.top) .tools.end { position: relative; padding: 0 130px 0 24px; }
+body.private:not(.top) .tools.end { padding-right: 206px; }
+body.mac:not(.top) .tools.end { padding-right: 0; }
+body.mac.private:not(.top) .tools.end { padding-right: 70px; }
+body.mac:not(.top) .tools:not(.end) { padding-left: 70px; }
 #toolbar .tools > .icon { color: var(--text); }
 #toolbar .tools > .icon svg { width: 17px; height: 17px; }
 /* The bookmarks bar (Settings › Appearance): BAR_H in bookmarks.rs. */
@@ -109,9 +111,11 @@ body.bar #marks { display: flex; }
 #toolbar #star.on { color: var(--ring); }
 #star.on svg { fill: currentColor; }
 /* Shields, at the field's right end like Brave's: the count of what it blocked on this page (Windows). */
-#translate { width: 26px; height: 26px; flex: none; justify-content: center; border-radius: 13px; color: var(--muted); }
-#translate svg { width: 16px; height: 16px; }
-#translate.on { color: var(--ring); }
+:is(#translate, #reader, #pip) { width: 26px; height: 26px; flex: none; justify-content: center; border-radius: 13px; color: var(--muted); }
+:is(#translate, #reader, #pip) svg { width: 16px; height: 16px; }
+:is(#translate, #reader).on { color: var(--ring); }
+/* Background tabs that use a lot (heavy.rs). */
+#toolbar .tools > #heavy { color: var(--warn); }
 #translate.busy { color: var(--ring); animation: waiting 1.2s ease-in-out infinite alternate; }
 @keyframes waiting { to { opacity: .35; } }
 #translate.failed { color: var(--warn, #d9534f); }
@@ -125,6 +129,11 @@ body.bar #marks { display: flex; }
 #find:focus-within { outline: 2px solid var(--ring); outline-offset: -2px; }
 #find input { width: 160px; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
 #find .icon { width: 28px; height: 28px; }
+/* Too narrow for it as well: over the address field. */
+@media (max-width: 1000px) {
+  body:not(.top) #find { position: absolute; z-index: 1; right: 100%; margin-right: -24px; background: var(--panel); }
+  body:not(.top) #find input { width: 90px; }
+}
 #find-count { padding: 0 6px; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #find-count.none { color: #e5484d; }
 /* A dot on the downloads button while something is downloading. */
@@ -137,8 +146,8 @@ body.bar #marks { display: flex; }
 @keyframes travel { from { left: -30%; } to { left: 100%; } }
 body.rail #progress { left: var(--rail); }
 
-#sidebar { position: fixed; top: var(--top); left: 0; bottom: 0; width: var(--sidebar); padding-bottom: var(--gap); overflow: hidden; transition: width .18s ease, opacity .15s ease, transform .15s ease; }
-#tabs { isolation: isolate; height: 100%; padding: 0 var(--gap); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+#sidebar { display: flex; flex-direction: column; position: fixed; top: var(--top); left: 0; bottom: 0; width: var(--sidebar); padding-bottom: var(--gap); overflow: hidden; transition: width .18s ease, opacity .15s ease, transform .15s ease; }
+#tabs { isolation: isolate; flex: 1; min-height: 0; padding: 0 var(--gap); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 /* Settings › Appearance › Glass sidebar and Glass toolbar: one sheet of glass behind the whole window, with no edges of
    its own, lit by the page (frame()): its blurred colours, mirrored outwards, as if they went on under the glass. With
    only one of the two on, it fades out where the other begins. */
@@ -179,6 +188,9 @@ body.glass:not(.top) #tabs { --muted: var(--muted-glass); }
 /* Dragging a tab or a group (lift() in toolbar.js): its slot in the list, and the copy under the pointer. */
 .lifted > * { visibility: hidden; }
 .tab.lifted { background: var(--hover); }
+/* Another window's tab is held over these ones (dropHere()). */
+body.drop-here #tabs { border-radius: 10px; background: var(--pick); box-shadow: inset 0 0 0 2px var(--ring); }
+#drop-line { position: fixed; z-index: 8; border-radius: 1px; background: var(--ring); pointer-events: none; }
 body.dragging, body.dragging * { cursor: grabbing !important; }
 .lift { position: fixed; z-index: 8; isolation: isolate; display: flex; gap: 2px; border-radius: 9px; pointer-events: none; --muted: var(--muted-glass);
   background: rgb(var(--tint) / .72); -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6);
@@ -258,6 +270,15 @@ body.previewing #preview { left: 0; top: 0; width: 100%; height: 100%; transform
 #preview:not(.pic) .t { margin-top: 2px; }
 #preview .u { margin: 2px 0 2px; color: var(--muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 
+/* The workspace on show (spaces.rs), under the tabs. */
+#space { flex: none; height: 34px; margin: 6px var(--gap) 0; padding: 0 10px 0 13px; gap: 11px; font-weight: 600; }
+body.glass:not(.top) #space { --hover: rgb(255 255 255 / .12); }
+.bm.space { height: 174px; } /* CARD_H in spaces.rs */
+.bm.space .swatches { height: 32px; margin: 0 0 8px; padding: 0 4px; border: 0; background: none; }
+/* Side by side with the active tab: on screen as well. Every tab of a pair has the small mark. */
+.tab.beside { background: var(--hover); box-shadow: inset 3px 0 0 var(--edge); }
+.tab .pair { width: 13px; height: 13px; margin-left: auto; color: var(--muted); }
+
 #new { flex: none; height: 36px; padding: 0 10px; color: var(--muted); }
 #new:hover { color: var(--text); }
 kbd { margin-left: auto; font: 11px system-ui, sans-serif; opacity: .7; white-space: nowrap; }
@@ -265,26 +286,40 @@ kbd { margin-left: auto; font: 11px system-ui, sans-serif; opacity: .7; white-sp
 /* Sits exactly under the page webview, so only its shadow shows: the page looks lifted off the background. */
 #card { position: fixed; left: var(--sidebar); top: var(--top); right: var(--gap); bottom: var(--gap); border-radius: 12px; box-shadow: var(--shadow); transition: left .18s ease, opacity .15s ease; }
 
+/* Split view: a card under each page, a ring around the one you're in, and the line between them. --at: the left one's
+   part of the room (split.rs's span). */
+#card2, #divide { display: none; }
+body.split:not(.flyout) { --from: var(--sidebar); --half: calc((100vw - var(--from) - 2 * var(--gap)) * var(--at)); }
+body.split.rail:not(.flyout) { --from: var(--rail); }
+body.split.top:not(.flyout) { --from: var(--gap); }
+body.split:not(.flyout) #card { right: calc(100vw - var(--from) - var(--half)); }
+body.split:not(.flyout) #card2 { display: block; position: fixed; left: calc(var(--from) + var(--half) + var(--gap)); right: var(--gap); top: var(--top); bottom: var(--gap); border-radius: 12px; box-shadow: var(--shadow); }
+body.split:not(.flyout) :is(#card, #card2) { transition: none; }
+body.split.on-left #card, body.split:not(.on-left) #card2 { box-shadow: 0 0 0 2px var(--ring), var(--shadow); }
+body.split:not(.flyout) #divide { display: grid; place-items: center; position: fixed; left: calc(var(--from) + var(--half)); width: var(--gap); top: var(--top); bottom: var(--gap); cursor: col-resize; touch-action: none; }
+#divide::before { content: ''; width: 3px; height: 36px; border-radius: 2px; background: var(--muted); opacity: .5; }
+#divide:hover::before { background: var(--ring); opacity: 1; }
+
 /* Collapsed: a rail of favicons. */
 body.rail #sidebar { width: var(--rail); }
 body.rail #card { left: var(--rail); }
 /* Icons keep their position (10px in from the rail's 8px padding centers a 16px icon in 52px), so
    collapsing just narrows the sidebar over them; labels are clipped by overflow while it animates. */
-body.rail :is(.label, kbd, .tab .close, .section .count, .section .chev) { display: none; }
+body.rail :is(.label, .pair, kbd, .tab .close, .section .count, .section .chev) { display: none; }
 body.rail .tab { position: relative; }
 body.rail .tab .speaker { position: absolute; top: 3px; right: 1px; width: 14px; height: 14px; margin: 0; border-radius: 50%; background: var(--panel); color: var(--text); pointer-events: none; }
 body.rail .tab .speaker svg { width: 10px; height: 10px; }
 body.rail .chip { width: 10px; height: 10px; margin: 0 3px; padding: 0; border-radius: 50%; } /* the chip, as a dot */
 body.rail .group .fold { padding-left: 8px; }
 
-/* Settings › Appearance › Tab layout › Horizontal: render() moves #tabs into the title row. The two rows share
-   --top differently (34 + 38), so nothing below them moves. Tabs shrink to their icon, then the row scrolls. */
-body.top #titlebar { height: 34px; padding-left: 6px; }
+/* Settings › Appearance › Tab layout › Horizontal: render() moves #tabs into a row of their own over the
+   toolbar, with the window buttons (34 + 38). Tabs shrink to their icon, then the row scrolls. */
+body.top #titlebar { position: static; height: 34px; padding-left: 6px; }
 body.top.mac #titlebar { padding-left: 78px; }
-body.top :is(#title, #sidebar, #collapse) { display: none; }
-body.top .win { height: 34px; }
-body.top #toolbar { height: 38px; }
+body.top :is(#sidebar, #collapse) { display: none; }
+body.top #toolbar { height: 38px; padding-bottom: 4px; }
 body.top :is(#card, #progress) { left: var(--gap); }
+body.top #space { height: 28px; max-width: 160px; margin: 0 6px 0 0; padding: 0 10px 0 8px; gap: 7px; }
 body.top #tabs { flex: 1; min-width: 0; height: 34px; margin-right: 24px; padding: 5px 0 1px; flex-direction: row; overflow: auto hidden; scrollbar-width: none; } /* 24px: always room to drag the window */
 body.top #tabs::-webkit-scrollbar { display: none; }
 body.top .tab { container-type: inline-size; position: relative; flex: 0 1 200px; min-width: 36px; max-width: 200px; height: 28px; }
@@ -297,7 +332,7 @@ body.top .tab .close { width: 24px; height: 24px; margin-right: 2px; }
   body.top .tab .close { display: none; }
 }
 @container (max-width: 60px) {
-  body.top .tab .label { display: none; }
+  body.top .tab :is(.label, .pair) { display: none; }
   body.top .tab .name { padding: 0; justify-content: center; }
 }
 /* A group: its chip, and a line in its colour under its tabs (its box would keep them from shrinking evenly). */

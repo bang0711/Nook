@@ -114,6 +114,10 @@ pub struct Settings {
     pub memory_saver: bool,
     pub sleep_minutes: u32,
     pub keep_active: Vec<String>,
+    /// The workspaces (spaces.rs); none until you make one.
+    pub(crate) spaces: Vec<crate::spaces::Space>,
+    /// Windows: a button in the toolbar for background tabs that keep the computer busy (heavy.rs).
+    pub heavy_tabs: bool,
     /// Where downloads go: a folder chosen in Settings › Downloads, or "" for the engine's (your Downloads folder).
     pub download_dir: String,
     /// Windows: Microsoft Defender SmartScreen checks sites and downloads (it sends their addresses to Microsoft).
@@ -403,6 +407,8 @@ impl Default for Settings {
             memory_saver: false, // off: every tab keeps running (and notifying) until you turn it on
             sleep_minutes: 15,
             keep_active: Vec::new(),
+            heavy_tabs: true,
+            spaces: Vec::new(),
             download_dir: String::new(),
             download_ask: false,
             safe_browsing: false, // SmartScreen sends the addresses you visit to Microsoft: only once you turn it on
@@ -461,6 +467,8 @@ impl Settings {
             memory_saver: v["memory_saver"].as_bool().unwrap_or(d.memory_saver),
             sleep_minutes: v["sleep_minutes"].as_u64().map(|n| n as u32).filter(|n| SLEEP_MINUTES.contains(n)).unwrap_or(d.sleep_minutes),
             keep_active: v["keep_active"].as_array().map_or(d.keep_active, |a| sites(a.iter().filter_map(Value::as_str))),
+            spaces: crate::spaces::read(&v["spaces"]),
+            heavy_tabs: v["heavy_tabs"].as_bool().unwrap_or(d.heavy_tabs),
             download_dir: v["download_dir"].as_str().map_or(d.download_dir, String::from),
             download_ask: v["download_ask"].as_bool().unwrap_or(d.download_ask),
             safe_browsing: v["safe_browsing"].as_bool().unwrap_or(d.safe_browsing),
@@ -521,7 +529,7 @@ impl Settings {
         json!({
             "sidebar_collapsed": self.sidebar_collapsed, "search": self.search, "search_private": self.search_private, "block_ads": self.block_ads, "restore": self.restore,
             "history_days": self.history_days, "webrtc": self.webrtc, "amp": self.amp, "debounce": self.debounce,
-            "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "memory_saver": self.memory_saver, "sleep_minutes": self.sleep_minutes, "keep_active": self.keep_active,
+            "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "memory_saver": self.memory_saver, "sleep_minutes": self.sleep_minutes, "keep_active": self.keep_active, "heavy_tabs": self.heavy_tabs, "spaces": crate::spaces::json(&self.spaces),
             "aggressive": self.aggressive, "block_scripts": self.block_scripts, "fingerprinting": self.fingerprinting, "cookies": self.cookies,
             "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down, "permissions": self.permissions,
             "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
@@ -556,6 +564,7 @@ impl Settings {
             "search_suggest" => self.search_suggest = value == "1",
             "save_passwords" => self.save_passwords = value == "1",
             "memory_saver" => self.memory_saver = value == "1",
+            "heavy_tabs" => self.heavy_tabs = value == "1",
             "download_ask" => self.download_ask = value == "1",
             "safe_browsing" => self.safe_browsing = value == "1",
             "secure_connections" if SECURE.contains(&value) => self.secure_connections = value.into(),

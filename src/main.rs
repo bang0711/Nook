@@ -15,6 +15,7 @@ mod bookmarks;
 mod default;
 mod dialogs;
 mod downloads;
+mod heavy;
 mod import;
 mod menus;
 mod packs;
@@ -25,9 +26,12 @@ mod scripts;
 mod secure;
 mod shields;
 mod site;
+mod spaces;
+mod split;
 mod sqlite;
 mod store;
 mod suggest;
+mod tear;
 mod translate;
 mod update;
 mod window;
@@ -42,6 +46,7 @@ use scripts::*;
 use window::*;
 
 use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use store::Settings;
@@ -109,6 +114,7 @@ fn main() -> wry::Result<()> {
         vault: passwords::Vault::new(),
         locale: String::new(),
         closed: Vec::new(),
+        heavy: heavy::Heavy::default(),
         private_permissions: store::Permissions::new(),
         next_tab: 0,
         reduce_motion: false,
@@ -122,7 +128,7 @@ fn main() -> wry::Result<()> {
         adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
     }
     passwords::load(proxy.clone());
-    let mut app = App { wins: Vec::new(), s, saved: String::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None };
+    let mut app = App { wins: Vec::new(), s, saved: String::new(), saving: false, titles: Vec::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None, tearing: None };
     let restored = restore(&mut app.s);
     let welcome = first_run && restored.is_empty();
     if restored.is_empty() {
@@ -154,6 +160,8 @@ fn main() -> wry::Result<()> {
 
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
+        // Not after these two, or it would go on forever.
+        let settled = matches!(event, Event::UserEvent(Msg::Draw(_) | Msg::Save));
         let result = match event {
             Event::WindowEvent { window_id, event: WindowEvent::Resized(_), .. } => {
                 app.win_index(window_id).map_or(Ok(()), |w| app.wins[w].resized())
@@ -172,7 +180,9 @@ fn main() -> wry::Result<()> {
         if let Err(e) = result.and_then(|_| app.wins.iter_mut().try_for_each(Win::show_dialogs)) {
             eprintln!("nook: {e}");
         }
-        app.save_session();
+        if !settled {
+            app.save_soon();
+        }
         app.forget_closed();
         if app.wins.is_empty() {
             *control_flow = ControlFlow::Exit;
