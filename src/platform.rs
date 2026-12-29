@@ -365,6 +365,49 @@ pub(crate) fn watch_focus(view: &WebView, got: impl Fn() + 'static) {
     }
 }
 
+/// Calls `pressed` for F11. Not in SHORTCUTS_JS: any page could send that, and take the whole screen by itself.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch_f11(view: &WebView, pressed: impl Fn() + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::{AcceleratorKeyPressedEventHandler, Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS}};
+        use wry::WebViewExtWindows;
+        const VK_F11: u32 = 0x7a;
+        let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let (mut key, mut kind, mut status) = (0, Default::default(), COREWEBVIEW2_PHYSICAL_KEY_STATUS::default());
+            // SAFETY: COM calls on the event WebView2 handed us, on its UI thread.
+            unsafe {
+                args.VirtualKey(&mut key)?;
+                args.KeyEventKind(&mut kind)?;
+                args.PhysicalKeyStatus(&mut status)?;
+                if key == VK_F11 && kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                    args.SetHandled(true)?;
+                    if !status.WasKeyDown.as_bool() {
+                        pressed(); // once, however long it's held
+                    }
+                }
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // SAFETY: COM calls on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.controller().add_AcceleratorKeyPressed(&handler, &mut token) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::{glib::Propagation, prelude::WidgetExt};
+        use wry::WebViewExtUnix;
+        view.webview().connect_key_press_event(move |_, e| {
+            if e.keyval() != gtk::gdk::keys::constants::F11 {
+                return Propagation::Proceed;
+            }
+            pressed();
+            Propagation::Stop
+        });
+    }
+}
+
 /// Puts `view` just under `top` among the window's webviews, leaving `top` where it is. Windows only.
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn stack_under(_view: &WebView, _top: &WebView) {}
@@ -1073,9 +1116,9 @@ pub(crate) fn cookie_policy(view: &WebView, choice: &str) {
     }
 }
 
-/// Whether `window` is the one you see at `at`, with `moving` (the one under the pointer) out of the way.
+/// Whether `window` is the one you see at `at`.
 #[cfg(target_os = "windows")]
-pub(crate) fn seen_at(window: &Window, at: tao::dpi::PhysicalPosition<f64>, moving: &Window) -> bool {
+pub(crate) fn seen_at(window: &Window, at: tao::dpi::PhysicalPosition<f64>) -> bool {
     use tao::platform::windows::WindowExtWindows;
     use windows::Win32::{Foundation::{POINT, RECT}, Graphics::{Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute}, Gdi::PtInRect}};
     use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDNEXT, GWL_EXSTYLE, GetTopWindow, GetWindow, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, WS_EX_TRANSPARENT};
@@ -1084,10 +1127,10 @@ pub(crate) fn seen_at(window: &Window, at: tao::dpi::PhysicalPosition<f64>, movi
     unsafe {
         let mut next = GetTopWindow(None).ok();
         while let Some(hwnd) = next {
-            // Cloaked: on another virtual desktop, or an app Windows keeps ready. Transparent: a game overlay, say, which clicks go through.
+            // Cloaked: on another virtual desktop, or an app Windows keeps ready. Transparent: clicks go through it, a game overlay or the tab in your hand.
             let (mut place, mut cloaked) = (RECT::default(), 0u32);
             let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
-            let there = hwnd.0 as isize != moving.hwnd() && cloaked == 0 && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool();
+            let there = cloaked == 0 && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool();
             if there && GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 == 0 && GetWindowRect(hwnd, &mut place).is_ok() && PtInRect(&place, point).as_bool() {
                 return hwnd.0 as isize == window.hwnd();
             }
@@ -1098,6 +1141,6 @@ pub(crate) fn seen_at(window: &Window, at: tao::dpi::PhysicalPosition<f64>, movi
 }
 /// shortcut: elsewhere a window covered by another app's counts as seen; ask the system for the order if tabs join windows you can't see.
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn seen_at(window: &Window, _at: tao::dpi::PhysicalPosition<f64>, _moving: &Window) -> bool {
+pub(crate) fn seen_at(window: &Window, _at: tao::dpi::PhysicalPosition<f64>) -> bool {
     window.is_visible() && !window.is_minimized()
 }

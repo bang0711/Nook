@@ -2,6 +2,22 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.1.1
+
+### New
+- **Several tabs at once**: Ctrl+click tabs to pick them, or Shift+click for all the ones up to there. Drag any of them and the rest come along, into a group, to another place or to another window; or right-click to pin, mute, unload, group, move or close them together. A plain click or Esc ends it. (⌘+click on a Mac)
+- **Drag a whole group out**: take a group by its name and drop it outside for a window of its own, or on another window’s tabs to put it there. It keeps its name and colour, and its pages don’t load again. Its right-click menu has “Move group to new window”.
+- **Full screen with F11**, or “Full screen” in the ⋯ menu: only the page, or both in split view. F11 again brings everything back.
+- **Tabs you closed together come back together**: Ctrl+Shift+T, or their row under “Recently closed” in the ⋯ menu’s History and in tab search, brings back a whole group with its name and colour, or a whole window. They go back where they were. To stay light, only the first one loads right away; the others load when you open them.
+- A tab’s right-click menu has “Close other tabs” and “Close tabs below” (“to the right” with tabs on top). Pinned tabs stay.
+
+### Changed
+- Closing a tab you opened from a link takes you to the next one opened from the same page, then back to that page, instead of whichever tab is beside it.
+- Pinning, grouping or moving tabs from a menu slides them to their new place.
+- A page from the History menu, or a bookmark, opens right next to the tab you’re on instead of at the end of the list.
+- Dragging a tab out of its window moves just the tab, not a whole window. Over another window its tabs make room for it, and it joins them when you let go, not before. Let go anywhere else and it gets its own window there. Bring it back to its own list to carry on sorting, or press Esc to leave it where it was.
+- Uses about 11 MB less memory. (Windows)
+
 ## 1.1.0
 
 ### New

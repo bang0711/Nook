@@ -26,14 +26,15 @@ impl Win {
     /// Where tab `i`'s page goes across, with a sidebar `left` px wide: x, width.
     fn span(&self, i: usize, left: u32) -> (u32, u32) {
         let w = self.host.size().0;
-        if self.full {
+        if self.solo() {
             return (0, w);
         }
-        let all = w.saturating_sub(left + GAP);
+        let gap = if self.full { 0 } else { GAP };
+        let all = w.saturating_sub(left + gap);
         let Some((l, _)) = self.pair(i) else { return (left, all) };
-        let both = all.saturating_sub(GAP);
+        let both = all.saturating_sub(gap);
         let first = (f64::from(both) * self.split_at).round() as u32;
-        if i == l { (left, first) } else { (left + first + GAP, both - first) }
+        if i == l { (left, first) } else { (left + first + gap, both - first) }
     }
 
     /// Where the page you're in starts and how wide it is.
@@ -58,16 +59,16 @@ impl Win {
         // The glass's colours are the whole page area's: a side's inner corners have none.
         let inner = self.pair(i).map(|(l, _)| if i == l { [1, 3] } else { [0, 2] });
         let corners: Vec<_> = self.corners.iter().enumerate().map(|(k, c)| c.filter(|_| inner.is_none_or(|n| !n.contains(&k)))).collect();
-        view.evaluate_script(&format!("window.__nookLayout?.({x}, {top}, {}); window.__nookCorners?.({})", w.saturating_sub(x + width), json!(corners)))
+        view.evaluate_script(&format!("window.__nookLayout?.({x}, {top}, {}, {}); window.__nookCorners?.({})", w.saturating_sub(x + width), self.full, json!(corners)))
     }
 
     /// The same for what's on screen: one tab, or two.
     pub(crate) fn place_pages(&self, left: u32, sliding: bool) -> wry::Result<()> {
         self.place_tab(self.active, left, sliding)?;
-        // In full screen there's only the page that asked for it.
+        // When a page asked for full screen there's only that one.
         let Some(p) = self.partner() else { return Ok(()) };
-        self.tabs[p].view.as_ref().map_or(Ok(()), |v| v.set_visible(!self.full))?;
-        if self.full { Ok(()) } else { self.place_tab(p, left, sliding) }
+        self.tabs[p].view.as_ref().map_or(Ok(()), |v| v.set_visible(!self.solo()))?;
+        if self.solo() { Ok(()) } else { self.place_tab(p, left, sliding) }
     }
 
     /// You went to the other page on screen.

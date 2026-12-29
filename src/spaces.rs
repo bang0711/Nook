@@ -110,13 +110,12 @@ impl App {
                     win.render(&self.s)?;
                 }
             }
-            // "tab,workspace", from the tab's menu.
+            // "workspace,tab,tab…", from the tab's menu.
             "tab-space" => {
-                let (tab, to) = arg.split_once(',').unwrap_or_default();
+                let (to, tabs) = arg.split_once(',').unwrap_or_default();
                 let to = to.parse::<u32>().ok().filter(|id| self.s.settings.spaces.iter().any(|s| s.id == *id));
-                let win = &mut self.wins[w];
-                if let (Some(to), Some(i)) = (to, tab.parse().ok().and_then(|id: u32| win.tabs.iter().position(|t| t.id == id))) {
-                    win.send_to(&mut self.s, i, to)?;
+                if let Some(to) = to {
+                    self.wins[w].send_to(&mut self.s, &tab_ids(tabs), to)?;
                 }
             }
             _ => {}
@@ -149,18 +148,16 @@ impl Win {
         self.tabs.iter().enumerate().filter(|(_, t)| t.space == space).max_by_key(|(_, t)| t.last_used).map(|(i, _)| i)
     }
 
-    /// Tab `i` goes to workspace `to`. You stay here, unless it was the only one.
-    fn send_to(&mut self, s: &mut Shared, i: usize, to: u32) -> wry::Result<()> {
-        if self.tabs[i].space == to {
-            return Ok(());
-        }
-        let (id, was) = (self.tabs[i].id, i == self.active);
-        let next = self.partner().or(if i + 1 < self.here() { Some(i + 1) } else { i.checked_sub(1) }).filter(|_| was).map(|n| self.tabs[n].id);
-        if let Some(n) = next.and_then(|n| self.tabs.iter().position(|t| t.id == n)) {
+    /// Tabs `ids` go to workspace `to`. You stay here, unless there's nothing left.
+    fn send_to(&mut self, s: &mut Shared, ids: &[u32], to: u32) -> wry::Result<()> {
+        let stays = |t: &Tab| t.space == to || !ids.contains(&t.id);
+        let was = !stays(&self.tabs[self.active]);
+        let next = self.partner().filter(|&p| stays(&self.tabs[p])).or_else(|| self.next_to(stays)).filter(|_| was);
+        if let Some(n) = next {
             self.select(s, n)?; // off it first
         }
         self.reorder(|tabs, _| {
-            for t in tabs.iter_mut().filter(|t| t.id == id) {
+            for t in tabs.iter_mut().filter(|t| !stays(t)) {
                 (t.space, t.group) = (to, None);
             }
         });

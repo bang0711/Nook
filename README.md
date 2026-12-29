@@ -18,7 +18,7 @@ after Zen (tabs down the side) and the settings after Brave.
 **Tabs**
 - Vertical tabs in a sidebar you can collapse, or horizontal tabs on top, with hover previews of each tab
 - Pinned tabs, and tab groups you can name, fold and move
-- Drag a tab out for a window of its own, or onto another window's tabs to put it there
+- Drag a tab, several at once or a whole group out for a window of its own, or onto another window's tabs to put it there
 - Workspaces: separate sets of tabs, for work and personal say, each with a name and colour
 - Split view: two tabs side by side, with a line between them to drag
 - A warning when a tab in the background keeps your processor busy or takes a lot of memory, with a way to unload it (Windows)
@@ -90,10 +90,11 @@ On macOS, use ⌘ for Ctrl.
 | Keys | Does |
 |---|---|
 | Ctrl+T / Ctrl+W | New tab / close tab |
-| Ctrl+Shift+T | Reopen the last closed tab |
+| Ctrl+Shift+T | Reopen the last closed tab, or all the tabs, the group or the window you closed at once |
 | Ctrl+N / Ctrl+Shift+N | New window / new private window |
 | Ctrl+L | Search or type an address |
 | Ctrl+Tab, Ctrl+1…9 | Next tab, go to a tab |
+| Ctrl+click, Shift+click on a tab | Pick several tabs, to drag, group, move or close together |
 | Alt+← / Alt+→ | Back / forward |
 | Ctrl+D | Bookmark the page |
 | Ctrl+Shift+O | Bookmarks |
@@ -104,6 +105,7 @@ On macOS, use ⌘ for Ctrl.
 | Ctrl+, | Settings |
 | Ctrl+U / Ctrl+S / Ctrl+P | View source / save / print |
 | F9 | Reader mode |
+| F11 | Full screen |
 | F12 | Developer tools |
 
 ## Building
@@ -159,7 +161,8 @@ named for its system.
 |---|---|
 | `src/main.rs` | Startup and the event loop |
 | `src/app.rs`, `src/window.rs` | The browser: windows, tabs, commands |
-| `src/tear.rs` | Dragging a tab out into its own window, or into another one |
+| `src/tear.rs` | Dragging a tab, several or a group out into its own window, or into another one |
+| `src/picks.rs` | Several tabs picked at once: their menu and what it does |
 | `src/spaces.rs`, `src/split.rs` | Workspaces and split view |
 | `src/heavy.rs` | Finding background tabs that use a lot |
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |

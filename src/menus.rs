@@ -430,7 +430,11 @@ impl Win {
             it["active"] = (i == self.active).into();
             it
         }).collect();
-        let closed: Vec<_> = s.closed.iter().enumerate().rev().take(10).map(|(i, c)| row(&c.title, &c.url, &c.icon, format!("reopen:{i}"))).collect();
+        let closed: Vec<_> = s.closed.iter().enumerate().rev().take(10).map(|(i, c)| {
+            let mut it = c.item(|title, url, icon| row(title, url, icon, String::new()));
+            it["cmd"] = format!("reopen:{i}").into();
+            it
+        }).collect();
         let h = TABSEARCH_H.min(self.host.size().1.saturating_sub(self.rows() + GAP));
         let spec = json!({ "items": [], "tabsearch": { "open": open, "closed": closed, "h": h - 14 }, "origin": "top left", "update": update });
         // Under its button, which has the sidebar's before it, unless that's hidden or the tabs are on top.
@@ -538,6 +542,7 @@ impl Win {
             item("key", "Passwords", "passwords", String::new()),
             item("download", "Downloads", "downloads", format!("{m}J")),
             item("settings", "Settings", "settings", format!("{m},")),
+            item("fullscreen", "Full screen", "fullscreen", if cfg!(target_os = "macos") { String::new() } else { "F11".into() }),
             item("devtools", "Developer tools", "devtools", "F12".into()),
         ]]
         .concat();
@@ -578,7 +583,7 @@ impl Win {
         Ok(())
     }
 
-    /// The ⋯ menu's History submenu: the history page, then recently closed tabs and the pages visited last.
+    /// The ⋯ menu's History submenu: the history page, then what was closed recently and the pages visited last.
     fn history_items(&self, s: &Shared) -> Vec<Value> {
         let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let name = |title: &str, url: &str| if title.is_empty() { store::host(url).unwrap_or(url).to_string() } else { title.to_string() };
@@ -588,10 +593,14 @@ impl Win {
             json!({ "heading": "Recently closed" }),
         ];
         for (k, (i, c)) in s.closed.iter().enumerate().rev().take(6).enumerate() {
-            let mut it = json!({ "icon": "globe", "label": name(&c.title, &c.url), "cmd": format!("reopen:{i}") });
-            if valid_icon(&c.icon) {
-                it["img"] = c.icon.clone().into();
-            }
+            let mut it = c.item(|title, url, icon| {
+                let mut it = json!({ "icon": "globe", "label": name(title, url) });
+                if valid_icon(icon) {
+                    it["img"] = icon.into();
+                }
+                it
+            });
+            it["cmd"] = format!("reopen:{i}").into();
             if k == 0 {
                 it["kbd"] = format!("{m}Shift+T").into();
             }

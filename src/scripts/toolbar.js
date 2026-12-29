@@ -1230,6 +1230,7 @@ const SVG = {
   folder: '<path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>',
   file: '<path d="M4 1.5h5.5l3 3v10h-8.5z"/><path d="M9.5 1.5v3h3"/>',
   settings: '<path d="M2.5 5h6m3 0h2m-11 6h2m3 0h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/>',
+  fullscreen: '<path d="M9.5 3H13v3.5M13 3 9 7M6.5 13H3V9.5M3 13l4-4"/>',
   devtools: '<path d="m5.5 5-3 3 3 3m5-6 3 3-3 3"/>',
   pin: '<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5V14"/>',
   globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.5 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10 5.7 8S6.4 4.1 8 2.5z"/>',
@@ -1313,22 +1314,56 @@ function hold(key = held) {
   for (const node of document.querySelectorAll('[data-menu]')) node.classList.toggle('held', node.dataset.menu === key);
 }
 
-// Dragging a tab, or a group by its header. The list really is reordered on the way: what's dragged stays in it as an
+// Several tabs at once: Ctrl+click picks one more or lets it go, Shift+click all the ones up to it, without going there.
+// The tab you're on is always one of them. A menu or a drag of any is for all (picks.rs); a plain click or Esc ends it.
+const extra = new Set(); // the ids of the others
+const picks = () => extra.size ? state.tabs.filter((t, i) => i === state.active || extra.has(t.id)).map((t) => t.id) : [];
+function showPicks() {
+  for (const [id, row] of rowById) {
+    row.classList.toggle('picked', extra.has(id));
+    row.querySelector('.name').ariaPressed = extra.has(id) ? 'true' : null;
+  }
+}
+function unpick() {
+  if (!extra.size) return;
+  extra.clear();
+  showPicks();
+}
+function clickTab(e, id) {
+  const on = state.tabs[state.active].id;
+  if (!e.shiftKey && !(mac ? e.metaKey : e.ctrlKey)) {
+    unpick();
+    return send('switch:' + state.tabs.findIndex((t) => t.id === id));
+  }
+  if (e.shiftKey) {
+    const seen = state.tabs.map((t) => t.id).filter((x) => rowById.has(x)), [a, b] = [seen.indexOf(on), seen.indexOf(id)].sort((x, y) => x - y);
+    extra.clear();
+    seen.slice(a, b + 1).forEach((x) => extra.add(x));
+  } else if (!extra.delete(id)) extra.add(id);
+  extra.delete(on);
+  showPicks();
+}
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dragging && !e.target.matches?.('input')) unpick(); });
+
+// Dragging a tab, or a group by its header. With several tabs picked, they come along: their rows gather in the copy,
+// and fan out from it again where it's let go. The list really is reordered on the way: what's dragged stays in it as an
 // empty slot that moves past its neighbours, which glide aside, while a copy of it follows the pointer. Nook hears
 // where it ended up; what it wants drawn meanwhile waits (render()).
 const GLIDE = { duration: 220, easing: 'cubic-bezier(.2, .8, .2, 1)' };
-let dragging = null, landing = false; // landing: the next render is Nook's answer to a drop
+let dragging = null, landing = null; // landing: the next render is Nook's answer to a drop, and its tabs come from here (glide())
+// dragging.out: it has left for another window. dragging.guest: it's another window's, held over these.
 let glides = [];
 const glideKey = (n) => n.matches('.gbox') ? 'b' + n.dataset.group : n.dataset.menu || n.id || n.className;
-// Makes a change to the list, then moves everything from where it was seen to where it is now.
-function glide(change) {
+// Makes a change to the list, then moves everything from where it was seen to where it is now. `from`: where rows that
+// weren't there come from (key -> place).
+function glide(change, from = []) {
   if (reduce.matches) return change();
-  const list = () => [...$('tabs').querySelectorAll('.tab, .section, .divider, .gbox, #new')].filter((n) => !n.inert && !dragging?.node.contains(n) && !(state.top && n.matches('.gbox')));
+  const list = () => [...$('tabs').querySelectorAll('.tab, .section, .divider, .gbox, #new')].filter((n) => !n.inert && !dragging?.node.contains(n) && !n.closest('.tab.out, .gbox.out') && !(state.top && n.matches('.gbox')));
   const seen = (n) => { // a group's box: its tint, which may be on its way (below)
     const r = n.getBoundingClientRect(), tint = n.matches('.gbox') && getComputedStyle(n, '::before');
     return tint ? { left: r.left, top: r.top + parseFloat(tint.top), bottom: r.bottom - parseFloat(tint.bottom) } : r;
   };
-  const was = new Map(list().map((n) => [glideKey(n), seen(n)]));
+  const was = new Map([...from, ...list().map((n) => [glideKey(n), seen(n)])]);
   glides.forEach((a) => a.cancel());
   change();
   const now = list().map((n) => [n, was.get(glideKey(n)), n.getBoundingClientRect()]).filter(([, from]) => from);
@@ -1350,12 +1385,34 @@ function grabbable(handle, node) {
     for (const [type, f] of [['pointermove', move], ['pointerup', stop], ['pointercancel', stop]]) addEventListener(type, f);
   });
 }
+// For glide(): these tabs start where `node` is.
+function fan(ids, node) {
+  const r = (state.top && node.matches('.gbox') ? node.firstElementChild : node).getBoundingClientRect();
+  return ids.map((id) => ['t' + id, r]);
+}
+// The rows of the other tabs you picked fly to the one you drag.
+function gather(rows, to) {
+  if (!reduce.matches) for (const row of rows) {
+    const r = row.getBoundingClientRect(), c = row.cloneNode(true);
+    c.classList.add('gather');
+    c.inert = true;
+    c.style.cssText = `left: ${r.left}px; top: ${r.top}px; width: ${r.width}px`;
+    document.body.append(c);
+    c.animate([{ opacity: 1 }, { transform: `translate(${to.left - r.left}px, ${to.top - r.top}px)`, opacity: 0 }], GLIDE).onfinish = () => c.remove();
+  }
+  glide(() => rows.forEach((row) => row.classList.add('out')));
+}
+// Along the list: down the sidebar, or across the title row.
+const axis = () => state.top ? { at: 'clientX', off: 'offsetLeft', size: 'offsetWidth', scroll: 'scrollLeft', lo: 'left', hi: 'right' }
+  : { at: 'clientY', off: 'offsetTop', size: 'offsetHeight', scroll: 'scrollTop', lo: 'top', hi: 'bottom' };
 function lift(node, down, now) {
   shape = ''; // the list is about to be reordered here
   hidePreview();
-  const a = state.top ? { at: 'clientX', off: 'offsetLeft', size: 'offsetWidth', scroll: 'scrollLeft', lo: 'left', hi: 'right' }
-    : { at: 'clientY', off: 'offsetTop', size: 'offsetHeight', scroll: 'scrollTop', lo: 'top', hi: 'bottom' };
+  const a = axis();
   const group = node.matches('.gbox');
+  let ids = group ? state.tabs.filter((t) => t.group === +node.dataset.group).map((t) => t.id) : [+node.dataset.menu.slice(1)];
+  if (!group && picks().includes(ids[0])) ids = [...new Set([ids[0], ...picks()])]; else unpick();
+  const others = group ? [] : ids.slice(1).map((id) => rowById.get(id)).filter((n) => n?.isConnected); // those not in a folded section
   node.classList.remove('enter', 'fold-in');
   // On top a group has no box of its own (display: contents), only its chip and tabs.
   const parts = group && state.top ? [...node.children].filter((n) => !n.inert) : [node];
@@ -1368,23 +1425,25 @@ function lift(node, down, now) {
   }));
   Object.assign(copy.style, { left: r.left + 'px', top: r.top + 'px', width: (state.top ? size : r.width) + 'px', height: r.height + 'px' });
   if (state.top && !group) node.style.cssText = `flex: none; min-width: 0; max-width: none; width: ${size}px`; // the same slot anywhere in the row
-  dragging = { node, group, a, copy, size, from: r[a.lo], grab: down[a.at] - r[a.lo], pointer: now[a.at], home: [node.parentNode, near(node, 1)], next: null, done: false };
+  if (ids.length > 1 && !group) copy.append(el('span', { className: 'many', textContent: ids.length }));
+  dragging = { node, ids, others, group, a, copy, size, from: r[a.lo], grab: down[a.at] - r[a.lo], across: down.clientX - r.left, pointer: now[a.at], home: [node.parentNode, near(node, 1)], next: null, done: false };
   node.classList.add('lifted');
   document.body.classList.add('dragging');
   document.body.append(copy);
+  if (others.length) gather(others, r);
   colourLift();
   $('tabs').setPointerCapture(now.pointerId);
   dragFrame();
 }
 // The row, header, box or line next to one in the list, if any.
 function near(n, by) {
-  do n = by > 0 ? n.nextElementSibling : n.previousElementSibling; while (n?.inert);
+  do n = by > 0 ? n.nextElementSibling : n.previousElementSibling; while (n?.inert || n?.matches('.out'));
   return n && n.id !== 'new' ? n : null;
 }
 // Where one starts and ends along the list, in the window, wherever it's gliding right now.
 function span(n) {
   const { a } = dragging;
-  if (n.matches('.gbox')) return [span(n.firstElementChild)[0], span([...n.children].findLast((c) => !c.inert))[1]];
+  if (n.matches('.gbox')) return [span(n.firstElementChild)[0], span([...n.children].findLast((c) => !c.inert && !c.matches('.out')))[1]];
   let at = -$('tabs')[a.scroll];
   for (let p = n; p; p = p.offsetParent) at += p[a.off];
   return [at, at + n[a.size]];
@@ -1407,7 +1466,7 @@ function step() {
 }
 function dragFrame() {
   const d = dragging;
-  if (!d || d.done) return;
+  if (!d || d.done || d.out) return;
   const { a, size, copy } = d, tabs = $('tabs'), r = tabs.getBoundingClientRect(), lo = r[a.lo], hi = r[a.hi], fits = size <= hi - lo;
   if (d.pointer < lo + 24) tabs[a.scroll] -= 8; else if (d.pointer > hi - 24) tabs[a.scroll] += 8;
   d.at = Math.max(fits ? lo : lo - size, Math.min(fits ? hi - size : hi, d.pointer - d.grab));
@@ -1431,84 +1490,114 @@ function clearLift({ node, copy }) {
   node.style.cssText = '';
   dragging = null;
 }
-// A tab pulled this far off the list, or past the window's edge along it, leaves for a window of its own, which follows
-// the pointer (tear.rs). Nook looks where that is; the mouse stays with this page until it's let go.
+// A tab pulled this far off the list, or past the window's edge along it, leaves the window: its row closes up, and a
+// copy of it follows the pointer (tear.rs). Nook looks where that is; the mouse stays with this page until it's let go.
 const FAR = 40;
-let torn = false;
 function strayed({ clientX: x, clientY: y }) {
   const r = $('tabs').getBoundingClientRect(), above = -FAR - (flyout ? TOP : 0);
   if (state.top) return y > r.bottom + FAR || y < above || x < -FAR || x > innerWidth + FAR;
   return x > r.right + FAR || x < r.left - FAR || y < above || y > innerHeight + FAR;
 }
 function tear() {
-  const d = dragging;
-  clearLift(d);
-  render(d.next || state); // the order it had
-  torn = true;
-  send('tear:' + d.node.dataset.menu.slice(1));
+  const d = dragging, r = d.copy.getBoundingClientRect(), y = d.copy.offsetHeight / 2;
+  d.out = true;
+  glide(() => d.node.classList.add('out'));
+  d.copy.hidden = true;
+  send('tear:' + [state.top ? d.grab : d.across, state.top ? y : d.grab, r.width, d.group ? d.node.dataset.group : '', ...d.ids]);
 }
-function untear() {
-  torn = false;
+// From Nook: it's back over these tabs, so it's dragged among them again.
+function tearBack() {
+  const d = dragging;
+  if (!d?.out || d.done) return;
+  d.out = d.copy.hidden = false;
+  glide(() => d.node.classList.remove('out'));
+  dragFrame();
+}
+// It was let go, or (Escape) it stays after all. settle() is Nook's answer, once the tab is where it goes.
+function untear(keep) {
+  if (dragging.done) return;
+  dragging.done = true;
+  if (keep) return send('tear-end');
+  send('tear-cancel');
+  settle();
+}
+function settle() {
+  const d = dragging;
+  if (!d?.out) return;
+  const s = d.next || state, now = performance.now();
+  clearLift(d);
   document.body.classList.remove('dragging');
-  send('tear-end');
+  shape = ''; // the list was reordered here
+  // Their rows have closed up already: those that stay grow in again.
+  lastIds = lastIds?.filter((x) => !d.ids.includes(x) || s.tabs.some((t) => t.id === x));
+  d.ids.forEach((id) => entering.set(id, now));
+  glide(() => render(s));
   if (flyout && !document.documentElement.matches(':hover')) drawer(RAIL, () => send('peek:0'));
 }
-// Where a tab from another window would go, let go at (x, y): which tab it'd be in front of (none: the section's last)
-// and in which section, as "tab-drop" takes them, and where along the list that is. `id`: the tab itself, already here.
-function spotAt(x, y, id) {
-  const [lo, hi] = state.top ? ['left', 'right'] : ['top', 'bottom'], at = (n) => n.getBoundingClientRect();
-  const stops = [], stop = (r, before, section) => stops.push({ until: (r[lo] + r[hi]) / 2, before, section, line: r[lo] });
-  const tab = (n, section) => n.dataset.menu !== 't' + id && stop(at(n), n.dataset.menu.slice(1), section);
-  for (const n of $('tabs').children) {
-    if (n.inert) continue;
-    if (n.matches('.tab')) tab(n, n.matches('.pinned') ? 'pinned' : '');
-    else if (n.matches('.divider')) stop(at(n), '', 'pinned');
-    else if (n.matches('.gbox')) {
-      const g = n.dataset.group, [head, ...rows] = [...n.children].filter((c) => !c.inert);
-      stop(at(head), state.tabs.find((t) => t.group === +g)?.id ?? '', ''); // in front of the group
-      for (const row of rows) tab(row, g);
-      const end = at(rows.at(-1) || head)[hi];
-      if (!('folded' in head.dataset)) stops.push({ until: end, before: '', section: g, line: end });
-    }
+// From Nook: another window's tab (or group, of that colour) is held here, at (x, y) (nothing: it left). An empty slot
+// goes where it would, as when one of these is dragged.
+function dropHere(x, y, color) {
+  if (x === undefined) {
+    if (!dragging?.guest) return;
+    const { node, next } = dragging;
+    glide(() => node.remove());
+    dragging = null;
+    if (next) render(next);
+    return;
   }
-  return stops.find((s) => (state.top ? x : y) < s.until) || { before: '', section: '', line: at($('new'))[lo] };
+  if (!dragging) {
+    shape = '';
+    hidePreview();
+    const a = axis(), copy = el('div', {}, el('div')); // the one you see is Nook's
+    const node = color ? el('div', { className: 'gbox lifted g-' + color }, el('div', { className: 'section' }), el('div', { className: 'tab grouped' })) : el('div', { className: 'tab lifted' });
+    if (color) node.dataset.group = 'guest'; else node.dataset.menu = 'guest';
+    glide(() => $('new').before(node));
+    dragging = { node, group: !!color, a, copy, from: 0, pointer: state.top ? x : y, next: null, done: false, guest: true };
+    const [start, end] = span(node);
+    Object.assign(dragging, { size: end - start, grab: color ? 14 : (end - start) / 2 }); // a group by its header
+    dragFrame();
+  }
+  if (dragging.guest) dragging.pointer = state.top ? x : y;
 }
-// From Nook: another window's tab is held here, over these ones (nothing: it left). A line shows where it would go.
-const dropLine = el('i', { id: 'drop-line' });
-function dropHere(x, y) {
-  document.body.classList.toggle('drop-here', x !== undefined);
-  if (x === undefined) return dropLine.remove();
-  const r = $('tabs').getBoundingClientRect(), { line } = spotAt(x, y);
-  dropLine.style.cssText = state.top ? `left: ${line - 2}px; top: ${r.top + 5}px; width: 2px; height: ${r.height - 6}px`
-    : `left: ${r.left + GAP}px; top: ${line - 2}px; width: ${r.width - 2 * GAP}px; height: 2px`;
-  document.body.append(dropLine);
+// It was let go, and is one of these now (or several, or all of `group`): at the end, so on to its slot.
+function landTabs(ids, group) {
+  if (!dragging?.guest) return;
+  const { node } = dragging, place = placeOf(node);
+  dragging = null;
+  lastIds?.push(...ids); // no need to grow in: there's room for it
+  landing = fan(ids, node);
+  send(group ? 'group-move:' + [group, place[0]] : 'tab-drop:' + [...place, ...ids]);
 }
-// It was let go, and is one of these now: at the end, so on to its place.
-function landTab(id, x, y) {
-  const { before, section } = spotAt(x, y, id);
-  landing = true;
-  send('tab-drop:' + [id, before, section]);
+// Where a row is, as "tab-drop" takes it: the tab it's in front of, by id (none: it's the last one there), and its section.
+function placeOf(node) {
+  const after = near(node, 1), box = node.parentNode.closest('.gbox'), line = $('tabs').querySelector('.divider');
+  const pinned = !box && (line ? !!(node.compareDocumentPosition(line) & 4) : node.matches('.pinned')); // 4: the line follows
+  return [idOf(after), pinned ? 'pinned' : box?.dataset.group ?? ''];
 }
+const idOf = (n) => n?.matches('.gbox') ? state.tabs.find((t) => t.group === +n.dataset.group)?.id : n?.matches('.tab') ? n.dataset.menu.slice(1) : '';
 // Lets go: the copy glides into its slot, then Nook is told (keep), or everything goes back.
 function drop(keep) {
   const d = dragging;
-  if (!d || d.done) return;
+  if (!d || d.done || d.guest) return;
+  if (d.out) return untear(keep);
   d.done = true;
-  const { node, group, copy, home: [parent, next] } = d;
-  if (!keep) { glide(() => next ? next.before(node) : parent === $('tabs') ? $('new').before(node) : parent.append(node)); colourLift(); }
-  const after = near(node, 1), moved = node.parentNode !== parent || after !== next;
-  const box = node.parentNode.closest('.gbox'), line = $('tabs').querySelector('.divider');
-  const pinned = !group && !box && (line ? !!(node.compareDocumentPosition(line) & 4) : node.matches('.pinned')); // 4: the line follows
-  // The tab it's now in front of, by id; none: it's the last one there.
-  const before = after?.matches('.gbox') ? state.tabs.find((t) => t.group === +after.dataset.group)?.id : after?.matches('.tab') ? after.dataset.menu.slice(1) : '';
-  const message = group ? 'group-move:' + node.dataset.group + ',' + before : 'tab-drop:' + [node.dataset.menu.slice(1), before, pinned ? 'pinned' : box?.dataset.group ?? ''];
+  const { node, group, copy, ids, others, home: [parent, next] } = d;
+  if (!keep) {
+    glide(() => {
+      if (next) next.before(node); else if (parent === $('tabs')) $('new').before(node); else parent.append(node);
+      others.forEach((n) => n.classList.remove('out'));
+    }, fan(ids, node));
+    colourLift();
+  }
+  const after = near(node, 1), moved = keep && (others.length || node.parentNode !== parent || after !== next);
+  const message = group ? 'group-move:' + [node.dataset.group, idOf(after)] : 'tab-drop:' + [...placeOf(node), ...ids];
   const click = (e) => { e.stopPropagation(); e.preventDefault(); }; // the one that ends the drag isn't one
   addEventListener('click', click, { capture: true, once: true });
   setTimeout(() => removeEventListener('click', click, true), 50);
   const end = () => {
     clearLift(d);
     document.body.classList.remove('dragging');
-    if (moved) { landing = true; send(message); } else if (d.next) render(d.next);
+    if (moved) { landing = others.length ? fan(ids, node) : []; send(message); } else if (d.next) render(d.next);
     if (flyout && !document.documentElement.matches(':hover')) drawer(RAIL, () => send('peek:0')); // left meanwhile
   };
   if (reduce.matches) return end();
@@ -1517,13 +1606,14 @@ function drop(keep) {
   copy.animate([{ translate: copy.style.translate }, { translate: `${to.left - left}px ${to.top - top}px` }], { ...GLIDE, fill: 'forwards' }).onfinish = end;
 }
 addEventListener('pointermove', (e) => {
-  if (torn) return e.buttons ? send('tear-move') : untear();
-  if (!dragging) return;
-  dragging.pointer = e[dragging.a.at];
-  if (!dragging.group && !dragging.done && strayed(e)) tear();
+  const d = dragging;
+  if (!d || d.guest || d.done) return;
+  d.pointer = e[d.a.at];
+  if (d.out) e.buttons ? send('tear-move') : drop(true);
+  else if (strayed(e)) tear();
 });
-addEventListener('pointerup', () => torn ? untear() : drop(true));
-for (const type of ['pointercancel', 'lostpointercapture']) addEventListener(type, () => torn ? untear() : drop(false));
+addEventListener('pointerup', () => drop(true));
+for (const type of ['pointercancel', 'lostpointercapture']) addEventListener(type, () => drop(false));
 addEventListener('keydown', (e) => { if (dragging && e.key === 'Escape') { e.stopImmediatePropagation(); drop(false); } }, true);
 $('tabs').addEventListener('dragstart', (e) => e.preventDefault()); // the browser's own, of a tab's icon
 
@@ -1711,12 +1801,21 @@ function renameRows(tabs, was, groups) {
 }
 const put = (node, html) => { if (node.html !== html) node.innerHTML = node.html = html; };
 
+// The same tabs in another order or other groups (a menu's doing): they glide there.
+const orderOf = (s) => s.tabs.map((t) => [t.id, t.pinned, t.group]).join();
+const rearranged = (was, s) => was.tabs?.length === s.tabs.length && was.top === s.top && was.collapsed === s.collapsed
+  && orderOf(was) !== orderOf(s) && s.tabs.every((t) => was.tabs.some((x) => x.id === t.id));
+
 // Called from Rust. Titles and URLs come from web pages, so they only ever go into text, never HTML.
 // `shown`: whether anyone sees the list. The overlay's is only drawn while the peek sidebar is out.
-function render(s, shown = !flyout || document.body.classList.contains('open')) {
+function render(s, shown = !flyout || document.body.classList.contains('open'), gliding = false) {
   if (dragging) { dragging.next = s; return; } // the list is in use: drop() comes back to it
-  if (landing) { landing = false; return glide(() => render(s)); }
-  if (!shown) lastIds = lastFolded = null; // what changes unseen doesn't move once it's drawn
+  if (landing || (shown && !gliding && rearranged(state, s))) {
+    const from = landing || [];
+    landing = null;
+    return glide(() => render(s, shown, true), from);
+  }
+  if (!shown) { lastIds = lastFolded = null; extra.clear(); } // what changes unseen doesn't move once it's drawn
   const toggled = 'collapsed' in state && state.collapsed !== s.collapsed && state.top === s.top;
   const changed = state.tabs?.[state.active]?.id !== s.tabs[s.active]?.id;
   // Where the highlight is now, even halfway: it leaves from there. No size: it's not on show (a hidden overlay).
@@ -1731,6 +1830,8 @@ function render(s, shown = !flyout || document.body.classList.contains('open')) 
   TOP = (s.top ? 72 : 48) + (s.bar ? 34 : 0);
   document.documentElement.style.setProperty('--top', TOP + 'px');
   if (state.space?.id !== s.space?.id) lastIds = null; // another workspace: these tabs didn't just open
+  if (changed) extra.clear();
+  for (const id of extra) if (!s.tabs.some((t) => t.id === id)) extra.delete(id);
   const now = performance.now(), was = state.tabs;
   animateFolds(s, now); // before state and rowById change: it copies the rows a section's folding hides
   state = s;
@@ -1781,7 +1882,7 @@ function drawList(s, now, groups, changed, pillWas) {
     if ((t.pinned ? s.pinsCollapsed && !s.top : g?.collapsed) && i !== s.active) return;
     const label = labelOf(t);
     // No title tooltip: the preview card says it all (and the rail opens the peek sidebar, where cards show).
-    const name = el('button', { className: 'name', ariaLabel: tipOf(t, g), onclick: () => send('switch:' + i) },
+    const name = el('button', { className: 'name', ariaLabel: tipOf(t, g), onclick: (e) => clickTab(e, t.id) },
       icon(t), el('span', { className: 'label', textContent: label }));
     if (i === s.active) name.setAttribute('aria-current', 'page');
     const row = el('div', { className: 'tab' + (i === s.active ? ' on' : '') + (t.asleep ? ' asleep' : ''), role: 'listitem' }, name);
@@ -1814,7 +1915,9 @@ function drawList(s, now, groups, changed, pillWas) {
     row.addEventListener('auxclick', (e) => { if (e.button === 1) send('close:' + i); });
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      send('tabmenu:' + i + ',' + menuAt(e, row));
+      const all = picks();
+      if (!all.includes(t.id)) unpick();
+      send('tabmenu:' + [i, menuAt(e, row), ...(all.includes(t.id) ? all : [])]);
     });
     row.addEventListener('mouseenter', () => hoverTab(t.id));
     row.addEventListener('mouseleave', (e) => { if (!e.relatedTarget?.closest?.('.tab')) hidePreview(); });
@@ -1825,6 +1928,7 @@ function drawList(s, now, groups, changed, pillWas) {
   add.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>');
   rebuilding = true; // removing a focused name field can blur it: that's not the user leaving it
   $('tabs').replaceChildren(...rows, add);
+  showPicks();
   hold();
   rebuilding = false;
   if (s.top && changed) setTimeout(() => rowById.get(s.tabs[s.active].id)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }), TAB_ANIM); // once it's its full width

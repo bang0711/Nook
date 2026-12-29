@@ -20,6 +20,9 @@
     .corners { -webkit-mask: ${mask}; mask: ${mask}; }
     .corners i { position: absolute; width: 12px; height: 12px; }
     .veil { opacity: 0; transition: opacity 0s ease; }
+    :host(.full) .corners { display: none; }
+    .hint { position: absolute; top: 28px; left: 50%; padding: 10px 18px; border-radius: 12px; color: #fff; font: 14px system-ui, sans-serif; white-space: nowrap;
+      background: rgb(30 26 36 / .72); -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6); box-shadow: 0 0 0 1px rgb(255 255 255 / .14), 0 10px 30px rgb(0 0 0 / .35); }
     .card { position: absolute; inset: 0; border-radius: 12px; box-shadow: var(--shadow); }
   `);
   root.adoptedStyleSheets = [sheet];
@@ -36,7 +39,21 @@
     veil.style.transitionDuration = ms + 'ms';
     veil.style.opacity = opacity;
   };
-  window.__nookLayout = (left, top, right = 8) => {
+  // F11, in or out: the page comes back from the backdrop at its new size, and says for a moment how to leave.
+  let hint = null;
+  window.__nookFull = (text) => {
+    hint?.remove();
+    hint = null;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'ease-out' });
+    if (!text) return;
+    const card = hint = div('hint');
+    card.textContent = text;
+    root.append(card);
+    const off = { opacity: 0, transform: 'translate(-50%, -14px)' }, on = { opacity: 1, transform: 'translate(-50%, 0)' };
+    card.animate([off, { ...on, offset: .08 }, { ...on, offset: .9 }, off], 3200).onfinish = () => card.remove();
+  };
+  window.__nookLayout = (left, top, right = 8, full = false) => {
+    host.classList.toggle('full', full);
     host.style.setProperty('--left', left + 'px');
     host.style.setProperty('--right', right + 'px');
     host.style.setProperty('--top', top + 'px');

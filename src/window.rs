@@ -70,6 +70,7 @@ pub(crate) type Blocked = std::sync::Arc<(std::sync::atomic::AtomicU32, std::syn
 pub(crate) const GROUP_COLORS: [&str; 8] = ["purple", "blue", "cyan", "green", "yellow", "orange", "red", "pink"];
 
 /// A named, coloured set of tabs that sit together in the sidebar and can be folded away.
+#[derive(Clone)]
 pub(crate) struct Group {
     pub(crate) id: u32,
     pub(crate) name: String,
@@ -138,11 +139,19 @@ pub(crate) fn move_group(tabs: &mut Vec<Tab>, id: u32, to: usize) {
 }
 
 /// Moves the tabs `moving` picks to just before tab `before`, or to the end (tidy() then keeps them in their section).
-fn place(tabs: &mut Vec<Tab>, moving: impl Fn(&Tab) -> bool, before: Option<u32>) {
+pub(crate) fn put_before(tabs: &mut Vec<Tab>, moving: impl Fn(&Tab) -> bool, before: Option<u32>) {
     let (moved, rest): (Vec<Tab>, Vec<Tab>) = tabs.drain(..).partition(|t| moving(t));
     *tabs = rest;
     let at = before.and_then(|id| tabs.iter().position(|t| t.id == id)).unwrap_or(tabs.len());
     tabs.splice(at..at, moved);
+}
+
+/// The tab to go to when `gone`, which was number `at`, has closed: the next one opened from the same tab, then that tab
+/// itself. None: the one beside it (step_off).
+fn back_to(tabs: &[Tab], gone: &Tab, at: usize) -> Option<usize> {
+    let opener = gone.opener?;
+    let next = tabs.iter().skip(at).position(|t| t.opener == Some(opener) && t.space == gone.space).map(|i| at + i);
+    next.or_else(|| tabs.iter().position(|t| t.id == opener && t.space == gone.space))
 }
 
 /// Where a tab opened from tab `opener` goes: right after it, past the ones it opened there before, so several links
@@ -210,7 +219,7 @@ impl Host {
             // No OS title bar: toolbar.html draws the window buttons and is what you drag it by (macOS: see below).
             .with_decorations(cfg!(target_os = "macos"));
         if let Some(place) = torn {
-            // Not focused: the window the tab came from still has the mouse (tear.rs).
+            // Shown first, focused once its tab is in it (tear.rs).
             window = window.with_position(place.at).with_focused(false);
             window = place.size.map_or(window.clone(), |size| window.with_inner_size(size));
         }
@@ -224,7 +233,11 @@ impl Host {
         if let Some(place) = torn {
             window.set_outer_position(place.at); // Windows puts one whose corner is off the screen somewhere else
         }
+        Host::of(window, theme)
+    }
 
+    /// `window`, ready for webviews.
+    pub(crate) fn of(window: Window, theme: Option<Theme>) -> Host {
         #[cfg(target_os = "linux")]
         let fixed = {
             use gtk::prelude::*;
@@ -355,13 +368,43 @@ pub(crate) enum Action {
     None,
     CloseWindow,
     NewWindow { private: bool },
+    /// A closed window comes back.
+    Restore(Saved),
 }
 
-/// A recently closed tab, for Ctrl+Shift+T and the History menu.
-pub(crate) struct Closed {
-    pub(crate) url: String,
-    pub(crate) title: String,
-    pub(crate) icon: String,
+/// What was closed in one go, for Ctrl+Shift+T and the History menu: it comes back in one go too.
+pub(crate) enum Closed {
+    /// Tabs of window `win`, each with its place at that moment, in the order they went, and the groups they were in.
+    Tabs { win: WindowId, tabs: Vec<(usize, Tab)>, groups: Vec<Group> },
+    Window(Saved),
+}
+
+impl Closed {
+    /// As they were in the list.
+    pub(crate) fn tabs(&self) -> Vec<&Tab> {
+        match self {
+            Closed::Tabs { tabs, .. } => tabs.iter().rev().map(|t| &t.1).collect(),
+            Closed::Window(saved) => saved.tabs.iter().collect(),
+        }
+    }
+
+    /// Its row in a menu, which `row` makes for a tab (title, address, icon).
+    pub(crate) fn item(&self, row: impl Fn(&str, &str, &str) -> Value) -> Value {
+        let tabs = self.tabs();
+        if let (Closed::Tabs { .. }, [t]) = (self, &tabs[..]) {
+            return row(&t.title, &t.url, &t.icon);
+        }
+        let count = format!("{} {}", tabs.len(), if tabs.len() == 1 { "tab" } else { "tabs" });
+        let (icon, label) = match self {
+            Closed::Window(_) => ("window", format!("Window with {count}")),
+            Closed::Tabs { groups, .. } => match &groups[..] {
+                [g] if tabs.iter().all(|t| t.group == Some(g.id)) => ("group", format!("{}: {count}", g.name)),
+                _ => ("duplicate", count),
+            },
+        };
+        let names: Vec<_> = tabs.iter().map(|t| if t.title.is_empty() { store::host(&t.url).unwrap_or(&t.url) } else { &t.title }).collect();
+        json!({ "icon": icon, "label": label, "detail": names.join(", ") })
+    }
 }
 
 /// State shared by every window.
@@ -375,7 +418,7 @@ pub(crate) struct Shared {
     pub(crate) vault: passwords::Vault,
     /// The computer's language (toolbar.js says it), what pages are translated to unless you pick another.
     pub(crate) locale: String,
-    /// Recently closed tabs' URLs, for Ctrl+Shift+T. Not kept for private windows.
+    /// The last 20 things closed, for Ctrl+Shift+T. Not kept for private windows.
     pub(crate) closed: Vec<Closed>,
     /// Background tabs that use a lot (heavy.rs).
     pub(crate) heavy: heavy::Heavy,
@@ -392,6 +435,12 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    pub(crate) fn remember(&mut self, closed: Closed) {
+        self.closed.push(closed);
+        let extra = self.closed.len().saturating_sub(20);
+        self.closed.drain(..extra);
+    }
+
     pub(crate) fn save_settings(&self) {
         if let Some(path) = store::file("settings.json") {
             store::write(&path, &self.settings.to_json());
@@ -461,8 +510,9 @@ pub(crate) struct Win {
     pub(crate) collapsed: bool,
     /// Settings › Appearance › Tab layout: the tabs are in the title row and there's no sidebar.
     pub(crate) on_top: bool,
-    /// The window is in full screen, with only the page in it, for the tab on screen (see fit_full()).
+    /// The window is in full screen, with only the page in it (see fit_full()): for the tab on screen, or by F11.
     pub(crate) full: bool,
+    f11: bool,
     /// The tab whose page is on screen: not yet the active one while that draws (see select()).
     pub(crate) shown: u32,
     /// The page on screen, if its tab was closed or put to sleep meanwhile.
@@ -504,6 +554,16 @@ fn bar_glass(s: &Shared) -> bool {
     s.settings.toolbar_glass && !cfg!(target_os = "macos")
 }
 
+/// Loads toolbar.html. On Windows a short page writes it: given to WebView2 to load, a text this long costs its main process
+/// about 11 MB for as long as Nook runs.
+fn toolbar(builder: WebViewBuilder) -> WebViewBuilder {
+    let html = asset!("ui/toolbar.html");
+    if cfg!(not(target_os = "windows")) {
+        return builder.with_html(html);
+    }
+    builder.with_initialization_script(format!("window.__nookHtml = {};", Value::from(html))).with_html("<!doctype html><script>document.write(__nookHtml); delete window.__nookHtml</script>")
+}
+
 impl Win {
     pub(crate) fn new(target: &EventLoopWindowTarget<Msg>, s: &mut Shared, private: bool, torn: Option<&tear::Place>) -> wry::Result<Win> {
         let host = Host::new(target, private, theme(&s.settings.theme), torn);
@@ -521,34 +581,42 @@ impl Win {
             builder = builder.with_custom_protocol(packs::SCHEME.into(), |view, req| packs::serve(view, &req.uri().to_string()));
         }
         let bar = host.build(
-            downloads(builder, &s.proxy)
+            toolbar(downloads(builder, &s.proxy))
                 .with_bounds(rect(0, 0, w, h))
                 .with_focused(torn.is_none())
-                .with_html(asset!("ui/toolbar.html"))
                 .with_initialization_script(&flags)
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            let key = s.proxy.clone();
+            watch_f11(&bar, move || drop(key.send_event(Msg::Ui(id, "fullscreen".into()))));
+        }
         let space = s.settings.space(0);
-        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top, full: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
+        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
     }
 
     /// Builds the overlay, over the window's first page, which is on its way by now: it shows that much sooner.
     pub(crate) fn finish(&mut self, s: &mut Shared) -> wry::Result<()> {
         let (ui, id, h) = (s.proxy.clone(), self.id(), self.host.size().1);
         let overlay = self.host.build(
-            downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy)
+            toolbar(downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy))
                 .with_bounds(parked(SIDEBAR_W, h.saturating_sub(ROW_H)))
                 .with_focused(false)
                 // See-through, so menus can have round corners and fade in over the page. WebView2 can't show
                 // another webview through itself, so on Windows round_corners clips the window instead.
                 .with_transparent(cfg!(not(target_os = "windows")))
-                .with_html(asset!("ui/toolbar.html"))
                 .with_initialization_script(format!("window.__nookPrivate = {};", self.private))
                 .with_initialization_script("window.__nookFlyout = true;")
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            let key = s.proxy.clone();
+            watch_f11(&overlay, move || drop(key.send_event(Msg::Ui(id, "fullscreen".into()))));
+        }
         self.overlay = Late(Some(overlay));
         Ok(())
     }
@@ -605,11 +673,16 @@ impl Win {
         Ok(())
     }
 
-    /// In or out of full screen, as the page on screen wants.
+    /// The page on screen has something in full screen: there's nothing but that.
+    pub(crate) fn solo(&self) -> bool {
+        self.tabs.get(self.active).is_some_and(|t| t.full)
+    }
+
+    /// In or out of full screen, as the page on screen wants, or F11.
     pub(crate) fn fit_full(&mut self) -> wry::Result<()> {
-        let full = self.tabs.get(self.active).is_some_and(|t| t.full);
+        let full = self.f11 || self.solo();
         if self.full == full {
-            return Ok(());
+            return if full && self.partner().is_some() { self.layout() } else { Ok(()) }; // solo() may have changed
         }
         self.full = full;
         self.hide_overlay()?;
@@ -617,10 +690,38 @@ impl Win {
         self.layout()
     }
 
+    /// F11: only the pages, on the whole screen, and back. Also ends a page's own full screen.
+    fn toggle_full(&mut self) -> wry::Result<()> {
+        // macOS has a full screen of its own, which keeps the toolbar.
+        if cfg!(target_os = "macos") {
+            let window = &self.host.window;
+            window.set_fullscreen(window.fullscreen().is_none().then_some(tao::window::Fullscreen::Borderless(None)));
+            return Ok(());
+        }
+        if self.full {
+            return self.leave_f11();
+        }
+        self.f11 = true;
+        self.fit_full()?;
+        self.active_view().map_or(Ok(()), |v| {
+            v.focus()?;
+            v.evaluate_script("window.__nookFull?.('Press F11 to leave full screen')")
+        })
+    }
+
+    fn leave_f11(&mut self) -> wry::Result<()> {
+        self.leave_full()?;
+        if std::mem::take(&mut self.f11) {
+            self.fit_full()?;
+            self.active_view().map_or(Ok(()), |v| v.evaluate_script("window.__nookFull?.()"))?;
+        }
+        Ok(())
+    }
+
     /// Asks the page on screen to leave full screen; the window follows once it has.
     pub(crate) fn leave_full(&self) -> wry::Result<()> {
         match self.active_view() {
-            Some(view) if self.full => view.evaluate_script("document.exitFullscreen?.()"),
+            Some(view) if self.solo() => view.evaluate_script("document.exitFullscreen?.()"),
             _ => Ok(()),
         }
     }
@@ -805,6 +906,8 @@ impl Win {
             watch_fullscreen(&view, move |full| drop(p9.send_event(Msg::Full(id, full))));
             let p10 = s.proxy.clone();
             watch_focus(&view, move || drop(p10.send_event(Msg::Front(id))));
+            let p11 = s.proxy.clone();
+            watch_f11(&view, move || drop(p11.send_event(Msg::F11(id))));
         }
         adblock::apply(&view, s.settings.block_ads && s.settings.shields_up(url));
         #[cfg(target_os = "linux")]
@@ -918,7 +1021,7 @@ impl Win {
         self.shown = id;
         for (i, tab) in self.tabs.iter().enumerate() {
             if let Some(view) = &tab.view {
-                let on = i == self.active || (self.on_screen(i) && !self.full);
+                let on = i == self.active || (self.on_screen(i) && !self.solo());
                 view.set_visible(on)?;
                 set_background(view, !on);
             }
@@ -1009,29 +1112,122 @@ impl Win {
 
     /// Returns false when the last tab is closed.
     pub(crate) fn close(&mut self, s: &mut Shared, i: usize) -> wry::Result<bool> {
+        self.close_all(s, &[self.tabs[i].id])
+    }
+
+    /// Closes tabs `ids` (in the list's order), to come back together. Returns false when none is left.
+    pub(crate) fn close_all(&mut self, s: &mut Shared, ids: &[u32]) -> wry::Result<bool> {
+        let stays = |t: &Tab| !ids.contains(&t.id);
+        if ids.len() > 1 && !stays(&self.tabs[self.active]) {
+            // Off them first, so closing them one by one doesn't wake each in turn.
+            if let Some(next) = self.next_to(stays) {
+                self.select(s, next)?;
+            }
+        }
+        let (mut tabs, mut groups) = (Vec::new(), Vec::new());
+        let mut left = Ok(true);
+        for id in ids.iter().rev() {
+            let Some(i) = self.tabs.iter().position(|t| t.id == *id) else { continue };
+            left = self.shut(s, i, &mut tabs, &mut groups);
+            if !matches!(left, Ok(true)) {
+                break;
+            }
+        }
+        if !self.private && !tabs.is_empty() {
+            s.remember(Closed::Tabs { win: self.id(), tabs, groups });
+        }
+        left
+    }
+
+    /// The nearest tab to the active one, in this workspace, that `stays`: below it, else above.
+    pub(crate) fn next_to(&self, stays: impl Fn(&Tab) -> bool) -> Option<usize> {
+        let here = self.here();
+        (self.active..here).chain((0..self.active.min(here)).rev()).find(|&i| stays(&self.tabs[i]))
+    }
+
+    /// Closes tab `i`, and adds it and its group to what was closed with it.
+    fn shut(&mut self, s: &mut Shared, i: usize, tabs: &mut Vec<(usize, Tab)>, groups: &mut Vec<Group>) -> wry::Result<bool> {
         let beside = self.partner().filter(|_| i == self.active).map(|p| self.tabs[p].id);
         let mut tab = self.tabs.remove(i);
+        if let Some(g) = self.groups.iter().find(|g| Some(g.id) == tab.group && !groups.iter().any(|x| x.id == g.id)) {
+            groups.push(g.clone());
+        }
         tidy(&mut self.tabs, &mut self.groups, self.space); // only drops a group this emptied: the order stays
         self.pairs.retain(|p| p.0 != tab.id && p.1 != tab.id);
         s.heavy.forget(tab.id);
-        let url = tab.url();
-        if !self.private && internal(&url) != Some("newtab") {
-            s.closed.push(Closed { url, title: tab.title.clone(), icon: tab.icon.clone() });
-            let extra = s.closed.len().saturating_sub(20);
-            s.closed.drain(..extra);
-        }
         self.prompts.retain(|p| p.0 != tab.id);
+        let (id, view) = (tab.id, unload(&mut tab));
+        let back = if i == self.active { back_to(&self.tabs, &tab, i) } else { None };
+        if internal(&tab.url) != Some("newtab") {
+            tabs.push((i, tab));
+        }
         if self.tabs.is_empty() {
             return Ok(false);
         }
-        if tab.id == self.shown {
-            self.leaving = tab.view.take(); // until the next tab has drawn
+        if id == self.shown {
+            self.leaving = view; // until the next tab has drawn
         }
         self.step_off(i);
         // The one it was side by side with stays.
-        self.active = beside.and_then(|id| self.tabs.iter().position(|t| t.id == id)).unwrap_or(self.active);
+        self.active = beside.and_then(|id| self.tabs.iter().position(|t| t.id == id)).or(back).unwrap_or(self.active);
         self.select(s, self.active)?;
         Ok(true)
+    }
+
+    /// Brings back what was closed as number `at`, where it was. Only the first tab loads; the others do when you open them.
+    fn reopen_closed(&mut self, s: &mut Shared, at: usize) -> wry::Result<Action> {
+        let (win, mut closed, groups) = match s.closed.remove(at) {
+            Closed::Tabs { win, tabs, groups } => (win, tabs, groups),
+            Closed::Window(mut saved) => {
+                saved.tabs.iter_mut().for_each(|t| t.space = s.settings.space(t.space)); // it may have been deleted
+                saved.space = s.settings.space(saved.space);
+                return Ok(Action::Restore(saved));
+            }
+        };
+        let same = win == self.id();
+        for mut g in groups {
+            let known = self.groups.iter().any(|x| x.id == g.id);
+            if known && same {
+                continue; // still there: back into it
+            }
+            if known {
+                let id = self.free_group(s);
+                closed.iter_mut().filter(|t| t.1.group == Some(g.id)).for_each(|t| t.1.group = Some(id));
+                g.id = id;
+            }
+            g.collapsed = false;
+            self.groups.push(g);
+        }
+        let first = closed.last().map(|t| t.1.id);
+        let space = |id| if self.private { self.space } else { s.settings.space(id) };
+        closed.iter_mut().for_each(|t| t.1.space = space(t.1.space));
+        self.reorder(|tabs, _| {
+            for (i, tab) in closed.into_iter().rev() {
+                tabs.insert(if same { i.min(tabs.len()) } else { tabs.len() }, tab);
+            }
+        });
+        if let Some(i) = self.tabs.iter().position(|t| Some(t.id) == first) {
+            self.select(s, i)?;
+        }
+        Ok(Action::None)
+    }
+
+    /// The tabs "Close other tabs" closes, from tab `i`'s menu, or just those after it: the workspace's, but not the pinned.
+    fn others(&self, i: usize, after: bool) -> Vec<u32> {
+        let here = self.tabs[..self.here()].iter().enumerate();
+        here.filter(|(k, t)| !t.pinned && if after { *k > i } else { *k != i }).map(|(_, t)| t.id).collect()
+    }
+
+    /// A number for a new group, not one that a closed group would come back with.
+    pub(crate) fn free_group(&self, s: &Shared) -> u32 {
+        let closed = s.closed.iter().flat_map(|c| if let Closed::Tabs { groups, .. } = c { &groups[..] } else { &[] });
+        self.groups.iter().chain(closed).map(|g| g.id).max().unwrap_or(0) + 1
+    }
+
+    /// The window as it could come back (Closed::Window).
+    pub(crate) fn saved(&self) -> Saved {
+        let tabs = self.tabs.iter().map(|t| Tab { title: t.title.clone(), icon: t.icon.clone(), pinned: t.pinned, group: t.group, space: t.space, muted: t.muted, zoom: t.zoom, ..Tab::new(t.id, &t.url()) });
+        Saved { tabs: tabs.collect(), active: self.active, groups: self.groups.clone(), pins_collapsed: self.pins_collapsed, space: self.space, pairs: self.pairs.clone() }
     }
 
     /// Tab `i` has just gone from the list: which one is active now. One of its workspace, or if that's empty the one
@@ -1207,6 +1403,14 @@ impl Win {
         self.active = self.tabs.iter().position(|t| Some(t.id) == active).unwrap_or(0);
     }
 
+    /// Makes a group, still without tabs, in a colour that's free.
+    pub(crate) fn new_group(&mut self, s: &Shared) -> u32 {
+        let id = self.free_group(s);
+        let color = GROUP_COLORS.iter().find(|c| !self.groups.iter().any(|g| g.color == **c)).unwrap_or(&GROUP_COLORS[self.groups.len() % GROUP_COLORS.len()]);
+        self.groups.push(Group { id, name: format!("Group {id}"), color, collapsed: false });
+        id
+    }
+
     /// Puts tab `i` at the end of group `id`.
     fn join(&mut self, i: usize, id: u32) {
         self.reorder(|tabs, groups| {
@@ -1219,7 +1423,7 @@ impl Win {
 
     /// Starts editing group `id`'s name in whichever sidebar is showing: the peek one, or the full one. The rail
     /// has no room for it.
-    fn rename_group(&self, id: u32) -> wry::Result<()> {
+    pub(crate) fn rename_group(&self, id: u32) -> wry::Result<()> {
         let view = if let (Overlay::Peek, Some(overlay)) = (self.overlay_mode, self.overlay.get()) { overlay } else if !self.rail() { &self.bar } else { return Ok(()) };
         view.evaluate_script(&format!("renameGroup({id})"))?;
         view.focus()
@@ -1257,12 +1461,12 @@ impl Win {
                 self.active_view().map_or(Ok(()), |v| v.focus())?; // the keyboard goes back to the page, as from any browser's menu
             }
         }
-        if matches!(cmd, "back" | "forward" | "reload" | "stop" | "go" | "visit") {
+        if matches!(cmd, "back" | "forward" | "reload" | "stop" | "go" | "visit" | "arrive") {
             self.drop_dialogs(self.tabs[self.active].id);
         }
         // These are in the toolbar.
-        if matches!(cmd, "focus" | "find" | "tabsearch") {
-            self.leave_full()?;
+        if matches!(cmd, "focus" | "find" | "tabsearch" | "new") {
+            self.leave_f11()?;
         }
         match cmd {
             "dialog" => self.dialog_answered(&serde_json::from_str(arg).unwrap_or_default())?,
@@ -1290,6 +1494,7 @@ impl Win {
                     self.tabs[self.active].going = cfg!(not(target_os = "macos")).then_some((target, false));
                 }
             }
+            "fullscreen" => self.toggle_full()?,
             "new" => {
                 self.open(s, &page("newtab"))?;
                 self.focus_url()?;
@@ -1330,6 +1535,11 @@ impl Win {
                     return Ok(Action::CloseWindow);
                 }
             }
+            // The tab you clicked stays, so there's always one left.
+            "close-others" | "close-after" if index.is_some() => {
+                let ids = self.others(index.unwrap_or(0), cmd == "close-after");
+                self.close_all(s, &ids)?;
+            }
             "focus" => self.focus_url()?,
             "tabsearch" => {
                 self.bar.evaluate_script("asked = ['tabsearch', Date.now()]")?; // from the keyboard too, it's this button's
@@ -1369,20 +1579,21 @@ impl Win {
                 let i = if n == 9 { last } else { n.saturating_sub(1).min(last) };
                 self.select(s, i)?;
             }
-            // Ctrl+Shift+T reopens the last one; the History menu any of them by index.
+            // Ctrl+Shift+T brings back what was closed last; the History menu any of them by index.
             "reopen" => {
                 let at = arg.parse::<usize>().unwrap_or(usize::MAX).min(s.closed.len().wrapping_sub(1));
                 if at < s.closed.len() {
-                    let url = s.closed.remove(at).url;
-                    self.open(s, &url)?;
+                    return self.reopen_closed(s, at);
                 }
             }
-            // A bookmark, or a page from the History menu: in a new tab, or in this one while it's the empty start page.
-            "visit" if is_web(arg) => {
+            // A bookmark, or a page from the History menu: in a tab next to this one, or in this one while it's the empty
+            // start page. A link from another app ("arrive"): the same, but last in the list.
+            "visit" | "arrive" if is_web(arg) => {
                 if internal(&self.tabs[self.active].url()) == Some("newtab") {
                     return self.command(s, "go", arg);
                 }
-                self.open(s, arg)?;
+                let opener = (cmd == "visit").then(|| self.tabs[self.active].id);
+                self.open_from(s, opener, arg)?;
                 self.bar.evaluate_script("url.blur()")?; // as "go" does
                 self.active_view().map_or(Ok(()), |v| v.focus())?;
             }
@@ -1446,10 +1657,16 @@ impl Win {
                 }
             }
             "tabmenu" => {
-                // "i,x,y" in window coordinates (x only for tabs on top: else the menu goes beside the sidebar).
+                // "i,x,y" in window coordinates (x only for tabs on top: else the menu goes beside the sidebar), then the
+                // ids of all the picked tabs when it's one of those.
                 let mut parts = arg.split(',').map(|p| p.parse::<f64>().unwrap_or(0.0) as u32);
                 let (i, x, y) = (parts.next().unwrap_or(0) as usize, parts.next().unwrap_or(0), parts.next().unwrap_or(0));
                 let Some(tab) = self.tabs.get(i) else { return Ok(Action::None) };
+                let ids: Vec<_> = parts.filter(|id| self.tabs.iter().any(|t| t.id == *id)).collect();
+                if ids.len() > 1 {
+                    self.picks_menu(s, i, &ids, x, y)?;
+                    return Ok(Action::None);
+                }
                 let mut items = vec![
                     json!({ "icon": "pin", "label": if tab.pinned { "Unpin tab" } else { "Pin tab" }, "cmd": format!("pin:{i}") }),
                     json!({ "icon": "duplicate", "label": "Duplicate tab", "cmd": format!("dup:{i}") }),
@@ -1478,13 +1695,15 @@ impl Win {
                     self.split_item(i),
                 ]);
                 for space in s.settings.spaces.iter().filter(|x| x.id != self.space && !self.private) {
-                    items.push(json!({ "dot": space.color, "label": format!("Move to {}", space.name), "cmd": format!("tab-space:{},{}", tab.id, space.id) }));
+                    items.push(json!({ "dot": space.color, "label": format!("Move to {}", space.name), "cmd": format!("tab-space:{},{}", space.id, tab.id) }));
                 }
                 items.extend([
                     json!({ "icon": "window", "label": "Move to new window", "cmd": format!("tab-window:{}", tab.id), "disabled": self.tabs.len() == 1 }),
                     json!({ "icon": if self.on_top { "sidebar" } else { "window" }, "label": if self.on_top { "Use vertical tabs" } else { "Use horizontal tabs" }, "cmd": "tab-layout" }),
                     json!({ "sep": true }),
                     json!({ "icon": "stop", "label": "Close tab", "cmd": format!("close:{i}") }),
+                    json!({ "icon": "stop", "label": "Close other tabs", "cmd": format!("close-others:{i}"), "disabled": self.others(i, false).is_empty() }),
+                    json!({ "icon": "stop", "label": if self.on_top { "Close tabs to the right" } else { "Close tabs below" }, "cmd": format!("close-after:{i}"), "disabled": self.others(i, true).is_empty() }),
                 ]);
                 let key = format!("t{}", self.tabs[i].id);
                 self.sidebar_menu(items.into(), x, y)?;
@@ -1506,6 +1725,7 @@ impl Win {
                     json!({ "icon": "plus", "label": "New tab in group", "cmd": format!("group-tab:{id}") }),
                     json!({ "icon": "up", "label": "Move group up", "cmd": format!("group-up:{id}"), "disabled": first == 0 || self.tabs[first - 1].pinned }),
                     json!({ "icon": "down", "label": "Move group down", "cmd": format!("group-down:{id}"), "disabled": last + 1 >= self.here() }),
+                    json!({ "icon": "window", "label": "Move group to new window", "cmd": format!("group-window:{id}"), "disabled": self.tabs.iter().all(|t| t.group == Some(id)) }),
                     json!({ "icon": "ungroup", "label": "Ungroup", "cmd": format!("group-ungroup:{id}") }),
                     json!({ "sep": true }),
                     json!({ "icon": "stop", "label": "Close group", "cmd": format!("group-close:{id}") }),
@@ -1515,9 +1735,7 @@ impl Win {
             }
             "group-new" if index.is_some() => {
                 let i = index.unwrap_or(0);
-                let id = self.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
-                let color = GROUP_COLORS.iter().find(|c| !self.groups.iter().any(|g| g.color == **c)).unwrap_or(&GROUP_COLORS[self.groups.len() % GROUP_COLORS.len()]);
-                self.groups.push(Group { id, name: format!("Group {id}"), color, collapsed: false });
+                let id = self.new_group(s);
                 self.reorder(|tabs, _| (tabs[i].pinned, tabs[i].group) = (false, Some(id))); // stays where it is
                 self.render(s)?;
                 self.rename_group(id)?;
@@ -1566,7 +1784,7 @@ impl Win {
                     }
                     "group-ungroup" => self.reorder(|tabs, _| tabs.iter_mut().filter(|t| inside(t)).for_each(|t| t.group = None)),
                     // Dragged by its header to just before tab `value` (none: the end).
-                    "group-move" => self.reorder(|tabs, _| place(tabs, inside, value.parse().ok())),
+                    "group-move" => self.reorder(|tabs, _| put_before(tabs, inside, value.parse().ok())),
                     // One step past the tab (or group) above or below it.
                     "group-up" | "group-down" => {
                         let (first, last) = (self.tabs.iter().position(inside).unwrap_or(0), self.tabs.iter().rposition(inside).unwrap_or(0));
@@ -1579,17 +1797,10 @@ impl Win {
                         }
                     }
                     _ => {
-                        // Close group: step off it first, so closing its tabs one by one doesn't wake each in turn.
-                        if inside(&self.tabs[self.active]) {
-                            let (first, last) = (self.tabs.iter().position(inside).unwrap_or(0), self.tabs.iter().rposition(inside).unwrap_or(0));
-                            if let Some(next) = if last + 1 < self.here() { Some(last + 1) } else { first.checked_sub(1) } {
-                                self.select(s, next)?;
-                            }
-                        }
-                        while let Some(i) = self.tabs.iter().rposition(inside) {
-                            if !self.close(s, i)? {
-                                return Ok(Action::CloseWindow);
-                            }
+                        // Close group.
+                        let ids: Vec<_> = self.tabs.iter().filter(|t| inside(t)).map(|t| t.id).collect();
+                        if !self.close_all(s, &ids)? {
+                            return Ok(Action::CloseWindow);
                         }
                     }
                 }
@@ -1622,22 +1833,21 @@ impl Win {
                 let (id, url) = (self.tabs[index.unwrap_or(0)].id, self.tabs[index.unwrap_or(0)].url());
                 self.open_from(s, Some(id), &url)?;
             }
-            // A tab dragged to a new place: "id,before,section". `before`: the tab it's in front of now (none: it's the
-            // section's last). Section: "pinned", a group's id, or none.
+            // Tabs dragged to a new place: "before,section,id,id…". `before`: the tab they're in front of now (none: they're
+            // the section's last). Section: "pinned", a group's id, or none.
             "tab-drop" => {
-                let mut parts = arg.split(',');
-                let id = parts.next().and_then(|p| p.parse::<u32>().ok());
+                let mut parts = arg.splitn(3, ',');
                 let (before, section) = (parts.next().and_then(|p| p.parse().ok()), parts.next().unwrap_or(""));
-                let group = section.parse::<u32>().ok();
+                let (group, ids) = (section.parse::<u32>().ok(), tab_ids(parts.next().unwrap_or("")));
+                let dropped = |t: &Tab| ids.contains(&t.id);
                 self.reorder(|tabs, groups| {
-                    if let Some(tab) = tabs.iter_mut().find(|t| Some(t.id) == id) {
-                        (tab.pinned, tab.group) = (section == "pinned", group);
-                    }
-                    place(tabs, |t| Some(t.id) == id, before);
+                    tabs.iter_mut().filter(|t| dropped(t)).for_each(|t| (t.pinned, t.group) = (section == "pinned", group));
+                    put_before(tabs, dropped, before);
                     groups.iter_mut().filter(|g| Some(g.id) == group).for_each(|g| g.collapsed = false);
                 });
                 self.render(s)?;
             }
+            _ if cmd.starts_with("tabs-") => return self.picks_command(s, cmd, arg),
             "suggest" => {
                 // "x,width,text": where the address field is, and what's typed in it.
                 let mut parts = arg.splitn(3, ',');
@@ -1738,7 +1948,7 @@ mod tests {
         let dropped = |id: u32, before, pinned, group| {
             let (mut t, mut g) = (tabs(&spec), vec![self::group(1)]);
             (t[id as usize].pinned, t[id as usize].group) = (pinned, group);
-            place(&mut t, |t| t.id == id, before);
+            put_before(&mut t, |t| t.id == id, before);
             tidy(&mut t, &mut g, 0);
             ids(&t)
         };
@@ -1750,8 +1960,25 @@ mod tests {
         assert_eq!(dropped(4, None, true, None), [0, 4, 1, 2, 3]); // pinned, last
         assert_eq!(dropped(0, None, false, None), [1, 2, 3, 4, 0]); // unpinned, last
         let mut t = tabs(&spec);
-        place(&mut t, |t| t.group == Some(1), Some(1));
+        put_before(&mut t, |t| t.group == Some(1), Some(1));
         assert_eq!(ids(&t), [0, 2, 3, 1, 4]); // a whole group
+    }
+
+    #[test]
+    fn what_closed_together_is_one_row() {
+        let row = |title: &str, _: &str, _: &str| json!({ "label": title });
+        let named = |id, title: &str, group| Tab { title: title.into(), group, ..Tab::new(id, "https://a.com/x") };
+        let work = Group { name: "Work".into(), ..group(1) };
+        // SAFETY: only compared, never used as a window.
+        let win = unsafe { WindowId::dummy() };
+        let one = Closed::Tabs { win, tabs: vec![(3, named(1, "One", None))], groups: vec![] };
+        assert_eq!(one.item(row), json!({ "label": "One" }));
+        // Closed from the last to the first, shown in the list's order.
+        let two = |g| vec![(2, named(2, "", g)), (1, named(1, "One", g))];
+        let item = Closed::Tabs { win, tabs: two(Some(1)), groups: vec![work.clone()] }.item(row);
+        assert_eq!((&item["label"], &item["detail"]), (&json!("Work: 2 tabs"), &json!("One, a.com")));
+        assert_eq!(Closed::Tabs { win, tabs: two(None), groups: vec![work] }.item(row)["label"], "2 tabs");
+        assert_eq!(Closed::Window(Saved { tabs: vec![named(1, "One", None)], ..Saved::default() }).item(row)["label"], "Window with 1 tab");
     }
 
     #[test]
@@ -1765,6 +1992,17 @@ mod tests {
         t.insert(3, Tab { opener: Some(2), ..Tab::new(6, "") });
         assert_eq!(beside(&t, 2), 4); // a second link: after the first
         assert_eq!(beside(&t, 6), 4); // one from that page: right after it
+    }
+
+    #[test]
+    fn closing_a_link_goes_back_to_where_it_came_from() {
+        let from = |id, opener| Tab { opener, ..Tab::new(id, "") };
+        // 1 opened 2 and 3; 4 is on its own.
+        let tabs = [from(1, None), from(4, None), from(3, Some(1))];
+        assert_eq!(back_to(&tabs, &from(2, Some(1)), 1), Some(2)); // the next of its links first
+        assert_eq!(back_to(&tabs[..2], &from(3, Some(1)), 2), Some(0)); // then their page
+        assert_eq!(back_to(&tabs[1..], &from(2, Some(9)), 0), None); // which has gone
+        assert_eq!(back_to(&tabs, &from(5, None), 1), None);
     }
 
     #[test]
@@ -1794,7 +2032,7 @@ mod tests {
 
 /// Closes a background tab's page to free its memory (once what this returns is dropped); it loads again when you
 /// switch to it.
-fn unload(tab: &mut Tab) -> Option<WebView> {
+pub(crate) fn unload(tab: &mut Tab) -> Option<WebView> {
     tab.url = tab.url();
     (tab.loading, tab.going, tab.full) = (false, None, false);
     (tab.playing, tab.speaker, tab.reader) = (false, false, 0);

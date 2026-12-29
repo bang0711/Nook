@@ -1,0 +1,18 @@
+/* The tab in your hand between windows, in a window of its own (tear.rs): like .lift in toolbar.css. The 12px around it
+   (EDGE in tear.rs) are for its shadow. */
+:root { --panel: rgb(251 248 253 / .94); --text: #2b2633; --edge: rgb(40 20 60 / .14); --ring: #7c5cd6; --on-ring: #fbf8fd; font: 13px system-ui, sans-serif; color-scheme: light; }
+:root.dark { --panel: rgb(42 36 49 / .94); --text: #ece8f1; --edge: rgb(255 255 255 / .14); --ring: #b49cff; --on-ring: #2a2431; color-scheme: dark; }
+html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; user-select: none; cursor: grabbing; }
+#tab { position: absolute; inset: 12px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 9px; background: var(--panel); color: var(--text);
+  box-shadow: 0 0 0 1px var(--edge), 0 3px 10px rgb(0 0 0 / .3); animation: lift .16s ease-out; }
+@keyframes lift { from { opacity: 0; scale: .96; } }
+@media (prefers-reduced-motion: reduce) { #tab, #many { animation: none; } }
+img, .badge { width: 16px; height: 16px; flex: none; object-fit: contain; }
+.badge { display: grid; place-items: center; border-radius: 4px; background: var(--ring); color: #fff; font-size: 10px; font-weight: 600; text-transform: uppercase; }
+/* A whole group: its name, on its colour like in the list. */
+.group { padding: 2px 8px; border-radius: 6px; background: var(--g); color: var(--on-g, #fff); font-size: 12px; font-weight: 600; }
+/* How many tabs it is, when there's more than one. */
+#many { position: absolute; top: -8px; right: -8px; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; display: grid; place-items: center; border-radius: 10px;
+  background: var(--ring); color: var(--on-ring); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; animation: lift .16s .06s ease-out backwards; }
+#many[hidden] { display: none; }
+#label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

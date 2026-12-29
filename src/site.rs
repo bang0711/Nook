@@ -42,6 +42,14 @@ impl Win {
         capture::set(tab.id, permission(all, &url, "camera"), permission(all, &url, "microphone"));
     }
 
+    /// Mutes tab `i`, or lets it be heard, even if its site is muted.
+    pub(crate) fn mute(&mut self, s: &Shared, i: usize, on: bool) {
+        let url = self.tabs[i].url();
+        let site = permission(s.permissions(self.private), &url, "sound") == Some(false);
+        (self.tabs[i].muted, self.tabs[i].loud) = (on, if site && !on { store::origin(&url) } else { None });
+        self.apply_site(s, i);
+    }
+
     /// The card under the lock. `found`: what the site is allowed or blocked now, besides its sound.
     fn site_card(&mut self, s: &Shared, found: &BTreeMap<String, bool>) -> wry::Result<()> {
         let Some(url) = self.tabs.get(self.active).map(Tab::url).filter(|u| is_web(u) && internal(u).is_none()) else { return Ok(()) };
@@ -81,10 +89,7 @@ impl App {
                 win.bar.evaluate_script("$('site').click()")?;
             }
             "mute-tab" => {
-                let tab = &mut win.tabs[i];
-                let silent = tab.silent(self.s.permissions(private), &url);
-                (tab.muted, tab.loud) = (!silent, if silent && muted { store::origin(&url) } else { None });
-                win.apply_site(&self.s, i);
+                win.mute(&self.s, i, !win.tabs[i].silent(self.s.permissions(private), &url));
                 win.render(&self.s)?;
             }
             "mute-site" => self.set_site(w, &url, "sound", if muted { None } else { Some(false) })?,

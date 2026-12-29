@@ -23,6 +23,9 @@ pub(crate) enum Msg {
     /// A tab's page went into full screen, or left it (platform::watch_fullscreen).
     #[cfg(not(target_os = "macos"))]
     Full(u32, bool),
+    /// F11 in a tab's page (platform::watch_f11).
+    #[cfg(not(target_os = "macos"))]
+    F11(u32),
     /// A tab's page got the keyboard (platform::watch_focus).
     #[cfg(not(target_os = "macos"))]
     Front(u32),
@@ -99,7 +102,7 @@ pub(crate) struct App {
     pub(crate) open_sites: Vec<(String, Vec<String>)>,
     /// The bookmarks before the last change made on nook://bookmarks, for its Undo; None once anything else changes them.
     pub(crate) bookmarks_before: Option<Vec<Value>>,
-    /// The window that follows the pointer: a tab being dragged out of another one (tear.rs).
+    /// The tab that follows the pointer, dragged out of its window (tear.rs).
     pub(crate) tearing: Option<tear::Tearing>,
 }
 
@@ -259,15 +262,18 @@ impl App {
             Action::None => {}
             Action::CloseWindow => self.close_window(w),
             Action::NewWindow { private } => self.new_window(target, private, Saved::default())?,
+            Action::Restore(saved) => self.new_window(target, false, saved)?,
         }
         Ok(())
     }
 
     pub(crate) fn close_window(&mut self, w: usize) {
         self.save(true);
-        let id = self.wins[w].id();
-        self.let_go().unwrap_or_else(|e| eprintln!("nook: {e}"));
-        let Some(w) = self.win_index(id) else { return }; // it went into another one
+        self.cancel_tear().unwrap_or_else(|e| eprintln!("nook: {e}"));
+        let win = &self.wins[w];
+        if !win.quitting && !win.private && win.tabs.iter().any(|t| internal(&t.url()) != Some("newtab")) {
+            self.s.remember(Closed::Window(win.saved()));
+        }
         if !self.wins[w].start_close(&self.s) {
             self.wins.remove(w);
         }
@@ -557,6 +563,12 @@ impl App {
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 self.wins[w].tabs[i].full = full;
                 self.wins[w].fit_full()?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            Msg::F11(tab) => {
+                if let Some((w, _)) = self.find_tab(tab) {
+                    self.wins[w].command(&mut self.s, "fullscreen", "")?;
+                }
             }
             // Of two side by side, the page you clicked in is the one the toolbar is for.
             #[cfg(not(target_os = "macos"))]
@@ -1141,7 +1153,7 @@ impl App {
         let Some(w) = self.wins.iter().rposition(|w| !w.private && !w.quitting) else { return Ok(()) };
         for url in urls.into_iter().filter(|u| u.starts_with("https://") || u.starts_with("http://") || u.starts_with("file://")) {
             if is_web(&url) {
-                self.wins[w].command(&mut self.s, "visit", &url)?;
+                self.wins[w].command(&mut self.s, "arrive", &url)?;
             } else {
                 self.wins[w].open(&mut self.s, &url)?;
             }

@@ -1,0 +1,3 @@
+/* Tab group colours (GROUP_COLORS in window.rs): mid tones that read on both palettes. */
+.g-purple { --g: #9a6cf0; } .g-blue { --g: #4c8df6; } .g-cyan { --g: #1fa5b8; } .g-green { --g: #3aa65a; }
+.g-yellow { --g: #d4a20f; --on-g: #2b2210; } .g-orange { --g: #e8823a; } .g-red { --g: #e0574f; } .g-pink { --g: #e0609e; }

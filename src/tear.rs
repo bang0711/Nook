@@ -1,8 +1,9 @@
-//! Dragging a tab out of its window, as in Chrome: it becomes a window of its own that follows the pointer. Let go over
-//! another window's tabs, it joins them right there. The page moves along as it is, without loading again. toolbar.js says when
-//! ("tear", then "tear-move" and "tear-end" from the webview the drag began in, which keeps the mouse).
+//! Dragging a tab out of its window, or several, or a group: a small copy of it follows the pointer, and nothing else happens until it's let go.
+//! Over another window's tabs, it joins them, where they made room for it; over nothing, it gets a window of its own there;
+//! back over its own, it's dragged among them again. The page moves along as it is, without loading again. toolbar.js says
+//! when ("tear", then "tear-move" and "tear-end" from the webview the drag began in, which keeps the mouse).
 use crate::*;
-use tao::dpi::{PhysicalPosition, PhysicalSize};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 
 /// Where a new window goes. No size: the usual one.
 pub(crate) struct Place {
@@ -10,47 +11,76 @@ pub(crate) struct Place {
     pub(crate) size: Option<PhysicalSize<u32>>,
 }
 
-/// The window being dragged by its tab.
+/// What's in your hand.
 pub(crate) struct Tearing {
-    win: WindowId,
-    /// From its corner to the pointer.
+    from: WindowId,
+    /// The one you took hold of first.
+    tabs: Vec<u32>,
+    /// It's this whole group.
+    group: Option<u32>,
+    /// Its copy, in a window of its own, and from that one's corner to the pointer, in CSS pixels. None: it couldn't be made.
+    chip: Option<(WebView, Host)>,
     grab: (f64, f64),
-    /// It has the mouse itself: its only tab is what's dragged.
-    own: bool,
-    /// The window whose tabs the pointer is over. The dragged one hides meanwhile: it would be in the way.
+    /// The window whose tabs the pointer is over.
     over: Option<WindowId>,
-    /// Where the pointer is in that window, in CSS pixels.
-    at: (f64, f64),
 }
 
-/// Moves tab `i` of one window to another, page and all.
-fn move_tab(s: &mut Shared, from: &mut Win, i: usize, to: &mut Win) -> wry::Result<()> {
-    if let Some(view) = &from.tabs[i].view {
-        to.host.adopt(view)?; // first: if it can't, the tab stays where it is
-        #[cfg(target_os = "windows")]
-        to.overlay.get().into_iter().for_each(|o| stack_under(view, o));
-        #[cfg(not(target_os = "windows"))]
-        to.overlay.get().map_or(Ok(()), |o| to.host.raise(o))?;
+/// Room around the copy for its shadow (chip.css), and how tall it is, in CSS pixels.
+const EDGE: f64 = 12.0;
+const CHIP_H: f64 = 36.0;
+
+/// Moves tabs `ids` of one window to another, pages and all. Their group goes along when it's `group` that you dragged. Of
+/// them, the one you were on shows there, or else the first.
+fn move_tabs(s: &mut Shared, from: &mut Win, ids: &[u32], group: Option<u32>, to: &mut Win) -> wry::Result<()> {
+    let front = from.tabs.get(from.active).map(|t| t.id).filter(|id| ids.contains(id)).or(ids.first().copied());
+    let new = to.free_group(s); // its number may be taken there
+    let group = from.groups.iter().find(|g| Some(g.id) == group).map(|g| (g.id, Group { id: new, collapsed: false, ..g.clone() }));
+    let (mut moved, mut result) = (Vec::new(), Ok(()));
+    for id in ids {
+        let Some(i) = from.tabs.iter().position(|t| t.id == *id) else { continue };
+        if let Some(view) = &from.tabs[i].view {
+            result = to.host.adopt(view);
+            if result.is_err() {
+                break; // it stays where it is, and so do the rest
+            }
+            #[cfg(target_os = "windows")]
+            to.overlay.get().into_iter().for_each(|o| stack_under(view, o));
+            #[cfg(not(target_os = "windows"))]
+            to.overlay.get().map_or(Ok(()), |o| to.host.raise(o))?;
+        }
+        let mut tab = from.tabs.remove(i);
+        tab.group = group.as_ref().filter(|g| tab.group == Some(g.0)).map(|_| new);
+        tab.space = to.space;
+        from.step_off(i);
+        moved.push(tab);
     }
-    let mut tab = from.tabs.remove(i);
-    let id = tab.id;
-    tab.group = None;
-    tab.space = to.space;
-    tidy(&mut from.tabs, &mut from.groups, from.space); // only drops a group this emptied
-    from.pairs.retain(|p| p.0 != id && p.1 != id);
-    from.step_off(i);
-    // What its page is asking goes with it.
-    to.dialogs.waiting.extend(from.dialogs.take(|tab| tab == id));
-    let (asked, kept) = std::mem::take(&mut from.prompts).into_iter().partition(|p| p.0 == id);
+    if moved.is_empty() {
+        return result;
+    }
+    let here: Vec<_> = moved.iter().map(|t| t.id).collect();
+    let gone = |id: &u32| here.contains(id);
+    tidy(&mut from.tabs, &mut from.groups, from.space); // only drops groups this emptied
+    // Two side by side stay so if both went.
+    to.pairs.extend(from.pairs.iter().filter(|p| gone(&p.0) && gone(&p.1)));
+    from.pairs.retain(|p| !gone(&p.0) && !gone(&p.1));
+    // What their pages are asking goes with them.
+    to.dialogs.waiting.extend(from.dialogs.take(|tab| gone(&tab)));
+    let (asked, kept) = std::mem::take(&mut from.prompts).into_iter().partition(|p| gone(&p.0));
     from.prompts = kept;
     let first = to.prompts.is_empty();
     to.prompts.extend::<Vec<_>>(asked);
-    to.reorder(|tabs, _| tabs.push(tab)); // the pinned ones stay on top
-    to.select(s, to.tabs.iter().position(|t| t.id == id).unwrap_or(0))?;
+    to.reorder(|tabs, groups| {
+        groups.extend(group.map(|g| g.1));
+        tabs.extend(moved); // the pinned ones stay on top
+    });
+    to.select(s, to.tabs.iter().position(|t| Some(t.id) == front).unwrap_or(0))?;
     if first {
         to.show_prompt()?;
     }
-    if from.tabs.is_empty() { Ok(()) } else { from.select(s, from.active) }
+    if !from.tabs.is_empty() {
+        from.select(s, from.active)?;
+    }
+    result
 }
 
 impl App {
@@ -58,123 +88,161 @@ impl App {
         match cmd {
             "tear" => self.tear(w, arg, target)?,
             "tear-move" => self.follow(target)?,
+            "tear-cancel" => self.cancel_tear()?,
             "tear-end" => {
-                self.follow(target)?;
-                self.let_go()?;
+                let from = self.wins[w].id();
+                let done = self.follow(target).and_then(|_| self.let_go(target));
+                self.tell_tabs(from, "settle()")?; // whatever came of it: its list waits for this
+                done?;
             }
-            // From the tab's menu: beside its old window.
-            "tab-window" => {
+            // From the menu of a tab, several ("id,id…") or a group (its id): beside the old window.
+            "tab-window" | "group-window" => {
                 self.wins[w].close_menu()?;
+                let mut ids = tab_ids(arg);
+                let group = ids.first().copied().filter(|_| cmd == "group-window");
+                if group.is_some() {
+                    ids = self.wins[w].tabs.iter().filter(|t| t.group == group).map(|t| t.id).collect();
+                }
                 let window = &self.wins[w].host.window;
                 let (at, step) = (window.outer_position().unwrap_or_default(), (40.0 * window.scale_factor()) as i32);
-                if let Some(id) = self.own_window(w, arg, PhysicalPosition::new(at.x + step, at.y + step), target)? {
-                    self.focus_window(id)?;
-                }
+                self.own_window(w, &ids, group, PhysicalPosition::new(at.x + step, at.y + step), target)?;
             }
             _ => return Ok(false),
         }
         Ok(true)
     }
 
-    /// Gives tab `tab` of window `w` a window of its own, as big as that one, unless it's alone there already.
-    fn own_window(&mut self, w: usize, tab: &str, at: PhysicalPosition<i32>, target: &EventLoopWindowTarget<Msg>) -> wry::Result<Option<WindowId>> {
+    /// Gives tabs `ids` of window `w` (and `group`, if they're all of it) a window of their own, as big as that one, unless
+    /// they're alone there already.
+    fn own_window(&mut self, w: usize, ids: &[u32], group: Option<u32>, at: PhysicalPosition<i32>, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
         let from = &self.wins[w];
-        let Some(i) = tab.parse().ok().and_then(|id: u32| from.tabs.iter().position(|t| t.id == id)).filter(|_| from.tabs.len() > 1) else { return Ok(None) };
+        let Some(space) = from.tabs.iter().find(|t| ids.contains(&t.id)).map(|t| t.space) else { return Ok(()) };
+        if from.tabs.iter().all(|t| ids.contains(&t.id)) {
+            return Ok(());
+        }
         let size = (!from.host.window.is_maximized()).then(|| from.host.window.inner_size());
         let mut win = Win::new(target, &mut self.s, from.private, Some(&Place { at, size }))?;
-        win.space = self.wins[w].tabs[i].space;
-        let moved = move_tab(&mut self.s, &mut self.wins[w], i, &mut win);
+        win.space = space;
+        let moved = move_tabs(&mut self.s, &mut self.wins[w], ids, group, &mut win);
         let id = win.id();
         if !win.tabs.is_empty() {
             win.finish(&mut self.s)?;
             self.wins.push(win);
         }
-        moved.map(|_| Some(id))
+        moved.and_then(|_| self.focus_window(id))
     }
 
-    fn tear(&mut self, w: usize, tab: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
-        let source = self.wins[w].id();
-        self.let_go()?; // one whose end never came
-        let Some(w) = self.win_index(source) else { return Ok(()) };
+    /// `arg`: where on it the pointer is, how wide it is in the list, the group if it's a whole one, and the tabs' ids.
+    fn tear(&mut self, w: usize, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
+        self.cancel_tear()?; // one whose end never came
+        let mut parts = arg.splitn(5, ',');
+        let mut n = parts.by_ref().take(3).map(|v| v.parse::<f64>().unwrap_or(0.0));
+        let (x, y, width) = (n.next().unwrap_or(0.0), n.next().unwrap_or(0.0), n.next().unwrap_or(0.0));
+        let (group, tabs) = (parts.next().and_then(|id| id.parse().ok()), tab_ids(parts.next().unwrap_or("")));
+        let width = width.clamp(160.0, if group.is_some() { 240.0 } else { 400.0 }); // on top, a group is as long as all its tabs
         let win = &self.wins[w];
-        let (window, own) = (&win.host.window, win.tabs.len() == 1);
-        // Wayland doesn't say where the pointer or the windows are, nor lets an app move one: it opens where it likes.
+        let Some(tab) = win.tabs.iter().find(|t| Some(&t.id) == tabs.first()) else { return Ok(()) };
+        let from = win.id();
+        // Wayland doesn't say where the pointer or the windows are, nor lets an app place one: it opens where it likes.
         #[cfg(target_os = "linux")]
         if tao::platform::unix::EventLoopWindowTargetExtUnix::is_wayland(target) {
-            if let Some(id) = self.own_window(w, tab, PhysicalPosition::default(), target)? {
-                self.focus_window(id)?;
-            }
-            return Ok(());
+            self.own_window(w, &tabs, group, PhysicalPosition::default(), target)?;
+            return self.tell_tabs(from, "settle()");
         }
-        let (Ok(pointer), scale) = (target.cursor_position(), window.scale_factor()) else { return Ok(()) };
-        // On its tab, in the new window.
-        let (x, y) = if win.on_top { (90, 20) } else { (win.sidebar_w() / 2, win.top() + 18) };
-        let mut grab = (f64::from(x) * scale, f64::from(y) * scale);
-        if own {
-            match window.outer_position() {
-                Ok(at) if !window.is_maximized() => grab = (pointer.x - f64::from(at.x), pointer.y - f64::from(at.y)),
-                _ => window.set_maximized(false),
-            }
+        let url = tab.url();
+        let host = store::origin(&url).unwrap_or_default();
+        let letter = host.split("://").nth(1).map_or(host.as_str(), |h| h.trim_start_matches("www.")).chars().next().unwrap_or('N');
+        let title = if tab.title.is_empty() { display_url(&url) } else { tab.title.clone() };
+        let mut look = json!({ "title": if title.is_empty() { "New tab".into() } else { title }, "icon": tab.icon, "letter": letter.to_string(), "count": tabs.len(), "dark": win.private || win.host.window.theme() == Theme::Dark });
+        if let Some(g) = win.groups.iter().find(|g| Some(g.id) == group) {
+            (look["title"], look["color"]) = (g.name.as_str().into(), g.color.into());
         }
-        let at = PhysicalPosition::new((pointer.x - grab.0) as i32, (pointer.y - grab.1) as i32);
-        let id = if own { source } else { self.own_window(w, tab, at, target)?.unwrap_or(source) };
-        // Windows counts an unseen frame around the window as part of it.
-        if let (false, Some(new)) = (own, self.win_index(id).map(|w| &self.wins[w].host.window))
-            && let (Ok(outer), Ok(inner)) = (new.outer_position(), new.inner_position())
-        {
-            grab = (grab.0 + f64::from(inner.x - outer.x), grab.1 + f64::from(inner.y - outer.y));
-        }
-        self.tearing = Some(Tearing { win: id, grab, own, over: None, at: (0.0, 0.0) });
-        Ok(())
+        let (grab, scale) = ((x.clamp(0.0, width) + EDGE, y.clamp(0.0, CHIP_H) + EDGE), win.host.window.scale_factor());
+        let at = target.cursor_position().unwrap_or_default();
+        let at = PhysicalPosition::new((at.x - grab.0 * scale) as i32, (at.y - grab.1 * scale) as i32);
+        let chip = chip(target, &mut self.s, at, width, &look).inspect_err(|e| eprintln!("nook: {e}")).ok();
+        self.tearing = Some(Tearing { from, tabs, group, chip, grab, over: None });
+        self.follow(target)
     }
 
+    /// The copy goes where the pointer is, and the tabs under it make room.
     fn follow(&mut self, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
         let (Some(t), Ok(pointer)) = (&self.tearing, target.cursor_position()) else { return Ok(()) };
-        let (id, own, was) = (t.win, t.own, t.over);
-        let Some(w) = self.win_index(id) else { return Ok(()) };
-        let window = &self.wins[w].host.window;
-        window.set_outer_position(PhysicalPosition::new((pointer.x - t.grab.0) as i32, (pointer.y - t.grab.1) as i32));
+        let (from, was) = (t.from, t.over);
+        let Some(w) = self.win_index(from) else { return self.cancel_tear() };
+        if let Some((_, host)) = &t.chip {
+            let scale = host.window.scale_factor();
+            host.window.set_outer_position(PhysicalPosition::new((pointer.x - t.grab.0 * scale) as i32, (pointer.y - t.grab.1 * scale) as i32));
+        }
         let (over, at) = self.tabs_at(pointer, w).unzip();
-        if !own && over.is_some() != was.is_some() {
-            window.set_visible(over.is_none());
+        if over == Some(from) {
+            self.cancel_tear()?;
+            return self.tell_tabs(from, "tearBack()");
         }
         if let Some(w) = was.filter(|_| was != over).and_then(|id| self.win_index(id)) {
             self.wins[w].bar.evaluate_script("dropHere()")?;
         }
-        if let (Some(w), Some((x, y)), false) = (over.and_then(|id| self.win_index(id)), at, own) {
-            self.wins[w].bar.evaluate_script(&format!("dropHere({x}, {y})"))?;
+        if let (Some(w), Some((x, y))) = (over.and_then(|id| self.win_index(id)), at) {
+            // The window it's from says what colour its group has: a drag can't change that.
+            let color = self.tearing.as_ref().and_then(|t| self.wins[self.win_index(from)?].groups.iter().find(|g| Some(g.id) == t.group)).map(|g| g.color);
+            self.wins[w].bar.evaluate_script(&format!("dropHere({x}, {y}, {})", json!(color)))?;
         }
         if let Some(t) = &mut self.tearing {
-            (t.over, t.at) = (over, at.unwrap_or_default());
+            t.over = over;
         }
-        // Hidden, it would lose the mouse: it joins them right away.
-        if own && over.is_some() { self.let_go() } else { Ok(()) }
+        Ok(())
     }
 
-    /// The end of a drag: the window stays where it is, or its tab joins the ones under the pointer.
-    pub(crate) fn let_go(&mut self) -> wry::Result<()> {
-        let Some(t) = self.tearing.take() else { return Ok(()) };
-        let Some(w) = self.win_index(t.win) else { return Ok(()) };
-        let Some(to) = t.over.and_then(|id| self.win_index(id)) else {
-            self.wins[w].host.window.set_visible(true);
-            return self.focus_window(t.win);
-        };
-        self.wins[to].bar.evaluate_script("dropHere()")?;
-        if let Ok([from, to]) = self.wins.get_disjoint_mut([w, to]) {
-            let first = from.tabs.first().map(|t| t.id);
-            // All of them, should its page have opened another meanwhile.
-            while !from.tabs.is_empty() {
-                if let Err(e) = move_tab(&mut self.s, from, 0, to) {
-                    from.host.window.set_visible(true);
-                    return Err(e);
-                }
-            }
-            if let Some(id) = first {
-                to.bar.evaluate_script(&format!("landTab({id}, {}, {})", t.at.0, t.at.1))?;
-            }
-            self.wins.remove(w);
+    /// The end of a drag: what you held joins the tabs under the pointer, or gets a window there.
+    fn let_go(&mut self, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
+        let Some(t) = self.tearing.take() else { return Ok(()) }; // its copy goes when this is done
+        let Some(w) = self.win_index(t.from) else { return Ok(()) };
+        let ids: Vec<_> = t.tabs.into_iter().filter(|id| self.wins[w].tabs.iter().any(|x| x.id == *id)).collect(); // a page can close itself
+        if ids.is_empty() {
+            return Ok(());
         }
-        self.focus_window(t.over.unwrap_or(t.win))
+        if let Some(to) = t.over.and_then(|id| self.win_index(id)).filter(|to| *to != w) {
+            let Ok([from, to]) = self.wins.get_disjoint_mut([w, to]) else { return Ok(()) };
+            let moved = move_tabs(&mut self.s, from, &ids, t.group, to);
+            let id = to.id();
+            let landed: Vec<_> = to.tabs.iter().filter(|x| ids.contains(&x.id)).collect();
+            let group = landed.first().and_then(|x| x.group);
+            let landed: Vec<_> = landed.iter().map(|x| x.id).collect();
+            to.bar.evaluate_script(&if landed.is_empty() { "dropHere()".into() } else { format!("landTabs({}, {})", json!(landed), json!(group)) })?;
+            if from.tabs.is_empty() {
+                self.wins.remove(w);
+            }
+            return moved.and_then(|_| self.focus_window(id));
+        }
+        let (Ok(pointer), win) = (target.cursor_position(), &self.wins[w]) else { return Ok(()) };
+        // On its tab, in the new window.
+        let (window, scale) = (&win.host.window, win.host.window.scale_factor());
+        let (x, y) = if win.on_top { (90, 20) } else { (win.sidebar_w() / 2, win.top() + 18) };
+        let at = PhysicalPosition::new((pointer.x - f64::from(x) * scale) as i32, (pointer.y - f64::from(y) * scale) as i32);
+        if win.tabs.len() > ids.len() {
+            return self.own_window(w, &ids, t.group, at, target);
+        }
+        // All its window has: that one moves there, unless you let go over it.
+        let (corner, size) = (window.outer_position().unwrap_or_default(), window.outer_size());
+        let inside = |p: f64, start: i32, len: u32| (0.0..f64::from(len)).contains(&(p - f64::from(start)));
+        if !(inside(pointer.x, corner.x, size.width) && inside(pointer.y, corner.y, size.height)) {
+            window.set_maximized(false);
+            window.set_outer_position(at);
+        }
+        Ok(())
+    }
+
+    /// It stays where it was.
+    pub(crate) fn cancel_tear(&mut self) -> wry::Result<()> {
+        let over = self.tearing.take().and_then(|t| t.over).and_then(|id| self.win_index(id));
+        over.map_or(Ok(()), |w| self.wins[w].bar.evaluate_script("dropHere()"))
+    }
+
+    /// Runs `script` in both of a window's tab lists: the drag may have begun in either.
+    fn tell_tabs(&self, id: WindowId, script: &str) -> wry::Result<()> {
+        let Some(w) = self.win_index(id) else { return Ok(()) };
+        self.wins[w].bar.evaluate_script(script)?;
+        self.wins[w].overlay.evaluate_script(script)
     }
 
     fn focus_window(&self, id: WindowId) -> wry::Result<()> {
@@ -185,16 +253,42 @@ impl App {
 
     /// The window whose tabs are at `at`, and where that is in it, for a tab from window `w`. A private window's tabs stay among private ones.
     fn tabs_at(&self, at: PhysicalPosition<f64>, w: usize) -> Option<(WindowId, (f64, f64))> {
-        let moving = &self.wins[w];
-        self.wins.iter().filter(|win| win.id() != moving.id() && win.private == moving.private && !win.quitting).find_map(|win| {
+        self.wins.iter().filter(|win| win.private == self.wins[w].private && !win.quitting && !win.full).find_map(|win| {
             let (window, (width, height)) = (&win.host.window, win.host.size());
             let corner = window.inner_position().ok()?;
             let from = |a: f64, b: i32| (a - f64::from(b)) / window.scale_factor();
             let (x, y) = (from(at.x, corner.x), from(at.y, corner.y));
-            // The title row (34px, as in toolbar.css) or the sidebar.
-            let (right, bottom) = if win.on_top { (width, 34) } else { (win.sidebar_w(), height) };
-            let here = (0.0..f64::from(right)).contains(&x) && (0.0..f64::from(bottom)).contains(&y) && seen_at(window, at, &moving.host.window);
+            // The title row (34px, as in toolbar.css) or the sidebar, slid out or not.
+            let side = if win.overlay_mode == Overlay::Peek { SIDEBAR_W } else { win.sidebar_w() };
+            let (right, bottom) = if win.on_top { (width, 34) } else { (side, height) };
+            let here = (0.0..f64::from(right)).contains(&x) && (0.0..f64::from(bottom)).contains(&y) && seen_at(window, at);
             here.then_some((win.id(), (x, y)))
         })
     }
+}
+
+/// The copy of a tab that follows the pointer: `look` is what chip.js shows. Clicks go through it.
+fn chip(target: &EventLoopWindowTarget<Msg>, s: &mut Shared, at: PhysicalPosition<i32>, width: f64, look: &Value) -> wry::Result<(WebView, Host)> {
+    let size = LogicalSize::new(width + 2.0 * EDGE, CHIP_H + 2.0 * EDGE);
+    let window = WindowBuilder::new().with_title("Nook").with_inner_size(size).with_decorations(false).with_transparent(true).with_resizable(false);
+    let window = window.with_position(at).with_always_on_top(true).with_focused(false).with_focusable(false);
+    #[cfg(target_os = "windows")]
+    let window = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        window.with_skip_taskbar(true).with_undecorated_shadow(false)
+    };
+    #[cfg(target_os = "linux")]
+    let window = tao::platform::unix::WindowBuilderExtUnix::with_skip_taskbar(window, true);
+    #[cfg(target_os = "macos")]
+    let window = tao::platform::macos::WindowBuilderExtMacOS::with_has_shadow(window, false);
+    let window = window.build(target).map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
+    let _ = window.set_ignore_cursor_events(true);
+    let host = Host::of(window, theme(&s.settings.theme));
+    let page = WebViewBuilder::new_with_web_context(&mut s.context)
+        .with_bounds(Rect { position: LogicalPosition::new(0, 0).into(), size: size.into() })
+        .with_focused(false)
+        .with_transparent(true)
+        .with_initialization_script(format!("window.__nookTab = {look};"))
+        .with_html(asset!("ui/chip.html"));
+    Ok((host.build(page)?, host))
 }
