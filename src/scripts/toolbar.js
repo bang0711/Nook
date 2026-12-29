@@ -1414,6 +1414,19 @@ function lift(node, down, now) {
   if (!group && picks().includes(ids[0])) ids = [...new Set([ids[0], ...picks()])]; else unpick();
   const others = group ? [] : ids.slice(1).map((id) => rowById.get(id)).filter((n) => n?.isConnected); // those not in a folded section
   node.classList.remove('enter', 'fold-in');
+  const { copy, r, size } = copyOf(node, ids.length);
+  dragging = { node, ids, others, group, a, copy, size, from: r[a.lo], grab: down[a.at] - r[a.lo], across: down.clientX - r.left, pointer: now[a.at], home: [node.parentNode, near(node, 1)], next: null, done: false };
+  node.classList.add('lifted');
+  document.body.classList.add('dragging');
+  document.body.append(copy);
+  if (others.length) gather(others, r);
+  colourLift();
+  $('tabs').setPointerCapture(now.pointerId);
+  dragFrame();
+}
+// The copy of a row or a group (of `count` tabs) that follows the pointer, where that is now and how long along the list.
+function copyOf(node, count) {
+  const a = axis(), group = node.matches('.gbox');
   // On top a group has no box of its own (display: contents), only its chip and tabs.
   const parts = group && state.top ? [...node.children].filter((n) => !n.inert) : [node];
   const rects = parts.map((n) => n.getBoundingClientRect()), r = rects[0], size = rects.at(-1)[a.hi] - r[a.lo];
@@ -1425,15 +1438,8 @@ function lift(node, down, now) {
   }));
   Object.assign(copy.style, { left: r.left + 'px', top: r.top + 'px', width: (state.top ? size : r.width) + 'px', height: r.height + 'px' });
   if (state.top && !group) node.style.cssText = `flex: none; min-width: 0; max-width: none; width: ${size}px`; // the same slot anywhere in the row
-  if (ids.length > 1 && !group) copy.append(el('span', { className: 'many', textContent: ids.length }));
-  dragging = { node, ids, others, group, a, copy, size, from: r[a.lo], grab: down[a.at] - r[a.lo], across: down.clientX - r.left, pointer: now[a.at], home: [node.parentNode, near(node, 1)], next: null, done: false };
-  node.classList.add('lifted');
-  document.body.classList.add('dragging');
-  document.body.append(copy);
-  if (others.length) gather(others, r);
-  colourLift();
-  $('tabs').setPointerCapture(now.pointerId);
-  dragFrame();
+  if (count > 1 && !group) copy.append(el('span', { className: 'many', textContent: count }));
+  return { copy, r, size };
 }
 // The row, header, box or line next to one in the list, if any.
 function near(n, by) {
@@ -1534,39 +1540,59 @@ function settle() {
   glide(() => render(s));
   if (flyout && !document.documentElement.matches(':hover')) drawer(RAIL, () => send('peek:0'));
 }
-// From Nook: another window's tab (or group, of that colour) is held here, at (x, y) (nothing: it left). An empty slot
-// goes where it would, as when one of these is dragged.
-function dropHere(x, y, color) {
+// From Nook: another window's tab is held here, at (x, y) (nothing: it left). It's dragged like one of these: a copy slides
+// along the list, and its slot goes where it would. `look`, when it comes in: its title, icon and url, how many tabs it is
+// and where on it the pointer is (grab); with a colour, it's a whole group, which shows folded. The title and icon are a
+// page's, so they only go into text and an image.
+function dropHere(x, y, look) {
   if (x === undefined) {
     if (!dragging?.guest) return;
-    const { node, next } = dragging;
+    const { node, copy, next } = dragging;
+    copy.remove();
     glide(() => node.remove());
     dragging = null;
     if (next) render(next);
     return;
   }
-  if (!dragging) {
+  if (!dragging && look) {
     shape = '';
     hidePreview();
-    const a = axis(), copy = el('div', {}, el('div')); // the one you see is Nook's
-    const node = color ? el('div', { className: 'gbox lifted g-' + color }, el('div', { className: 'section' }), el('div', { className: 'tab grouped' })) : el('div', { className: 'tab lifted' });
+    const { title, color, count, grab: [across, down] } = look, a = axis();
+    const node = color ? el('div', { className: 'gbox g-' + color }, section({ id: 'guest', name: title, color, collapsed: true }, count))
+      : el('div', { className: 'tab' }, el('button', { className: 'name' }, icon(look), el('span', { className: 'label', textContent: title })));
     if (color) node.dataset.group = 'guest'; else node.dataset.menu = 'guest';
     glide(() => $('new').before(node));
-    dragging = { node, group: !!color, a, copy, from: 0, pointer: state.top ? x : y, next: null, done: false, guest: true };
-    const [start, end] = span(node);
-    Object.assign(dragging, { size: end - start, grab: color ? 14 : (end - start) / 2 }); // a group by its header
+    const { copy, r, size } = copyOf(node, count);
+    copy.querySelector('.favicon')?.replaceWith(icon(look)); // a clone wouldn't turn into the letter when it fails to load
+    dragging = { node, group: !!color, a, copy, size, from: r[a.lo], grab: Math.min(state.top ? across : down, size), pointer: state.top ? x : y, next: null, done: false, guest: true };
+    node.classList.add('lifted');
+    document.body.append(copy);
+    colourLift();
     dragFrame();
+    // From the pointer onto the list.
+    if (!reduce.matches) copy.animate([{ transform: state.top ? `translateY(${y - down - r.top}px)` : `translateX(${x - across - r.left}px)` }, { transform: 'none' }], GLIDE);
   }
-  if (dragging.guest) dragging.pointer = state.top ? x : y;
+  if (dragging?.guest) dragging.pointer = state.top ? x : y;
 }
 // It was let go, and is one of these now (or several, or all of `group`): at the end, so on to its slot.
 function landTabs(ids, group) {
-  if (!dragging?.guest) return;
-  const { node } = dragging, place = placeOf(node);
-  dragging = null;
-  lastIds?.push(...ids); // no need to grow in: there's room for it
-  landing = fan(ids, node);
-  send(group ? 'group-move:' + [group, place[0]] : 'tab-drop:' + [...place, ...ids]);
+  const d = dragging;
+  if (!d?.guest) return;
+  const { node } = d, place = placeOf(node);
+  d.done = true;
+  putDown(d, () => {
+    landing = fan(ids, node);
+    clearLift(d);
+    lastIds?.push(...ids); // no need to grow in: there's room for it
+    send(group ? 'group-move:' + [group, place[0]] : 'tab-drop:' + [...place, ...ids]);
+  });
+}
+// The copy glides into its slot.
+function putDown({ node, group, copy }, end) {
+  if (reduce.matches) return end();
+  const to = (group && state.top ? node.firstElementChild : node).getBoundingClientRect(), left = parseFloat(copy.style.left), top = parseFloat(copy.style.top);
+  copy.classList.add('down');
+  copy.animate([{ translate: copy.style.translate }, { translate: `${to.left - left}px ${to.top - top}px` }], { ...GLIDE, fill: 'forwards' }).onfinish = end;
 }
 // Where a row is, as "tab-drop" takes it: the tab it's in front of, by id (none: it's the last one there), and its section.
 function placeOf(node) {
@@ -1581,7 +1607,7 @@ function drop(keep) {
   if (!d || d.done || d.guest) return;
   if (d.out) return untear(keep);
   d.done = true;
-  const { node, group, copy, ids, others, home: [parent, next] } = d;
+  const { node, group, ids, others, home: [parent, next] } = d;
   if (!keep) {
     glide(() => {
       if (next) next.before(node); else if (parent === $('tabs')) $('new').before(node); else parent.append(node);
@@ -1600,10 +1626,7 @@ function drop(keep) {
     if (moved) { landing = others.length ? fan(ids, node) : []; send(message); } else if (d.next) render(d.next);
     if (flyout && !document.documentElement.matches(':hover')) drawer(RAIL, () => send('peek:0')); // left meanwhile
   };
-  if (reduce.matches) return end();
-  const to = (group && state.top ? node.firstElementChild : node).getBoundingClientRect(), left = parseFloat(copy.style.left), top = parseFloat(copy.style.top);
-  copy.classList.add('down');
-  copy.animate([{ translate: copy.style.translate }, { translate: `${to.left - left}px ${to.top - top}px` }], { ...GLIDE, fill: 'forwards' }).onfinish = end;
+  putDown(d, end);
 }
 addEventListener('pointermove', (e) => {
   const d = dragging;

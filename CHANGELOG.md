@@ -2,6 +2,12 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 1.1.2
+
+### Changed
+- **Dragging a tab out of a maximized window shows what’s behind it**: the window steps out of the way while you hold the tab, so you can drop it into another window. It’s back when you let go or press Esc. A window whose only tab you drag does this at any size, and moves to where you let go.
+- Over another window’s sidebar or tabs, the tab you hold slides in among them with its icon and name, just like dragging one of that window’s own, and glides into its place when you let go. A whole group shows its name and colour.
+
 ## 1.1.1
 
 ### New

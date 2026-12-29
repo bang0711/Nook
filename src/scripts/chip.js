@@ -12,3 +12,5 @@ else {
 }
 many.textContent = count;
 many.hidden = count < 2;
+// From Nook: it's over another window's tabs, which show it themselves.
+function within(on) { document.documentElement.classList.toggle('within', on); }

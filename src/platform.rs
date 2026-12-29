@@ -1116,6 +1116,32 @@ pub(crate) fn cookie_policy(view: &WebView, choice: &str) {
     }
 }
 
+/// Makes a window invisible, or visible again, without hiding it: another one would come to the front, and the drag would no longer hear Esc.
+pub(crate) fn out_of_sight(window: &Window, on: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        use windows::Win32::{Foundation::HWND, Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute}};
+        let on = i32::from(on);
+        // SAFETY: our own window, and a BOOL as this attribute takes.
+        let done = unsafe { DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_CLOAK, (&raw const on).cast(), 4) };
+        done.unwrap_or_else(|e| eprintln!("nook: {e}"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::WindowExtMacOS;
+        // SAFETY: tao's own NSWindow, alive as long as `window`, on the main thread.
+        let ns = unsafe { &*window.ns_window().cast::<objc2_app_kit::NSWindow>() };
+        ns.setAlphaValue(if on { 0.0 } else { 1.0 });
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use gtk::prelude::WidgetExt;
+        use tao::platform::unix::WindowExtUnix;
+        window.gtk_window().set_opacity(if on { 0.0 } else { 1.0 });
+    }
+}
+
 /// Whether `window` is the one you see at `at`.
 #[cfg(target_os = "windows")]
 pub(crate) fn seen_at(window: &Window, at: tao::dpi::PhysicalPosition<f64>) -> bool {

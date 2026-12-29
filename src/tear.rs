@@ -1,5 +1,6 @@
-//! Dragging a tab out of its window, or several, or a group: a small copy of it follows the pointer, and nothing else happens until it's let go.
-//! Over another window's tabs, it joins them, where they made room for it; over nothing, it gets a window of its own there;
+//! Dragging a tab out of its window, or several, or a group: a small copy of it follows the pointer, and no tab moves until it's let go.
+//! A window that has nothing else to show, or hides the others, is out of sight meanwhile (steps_aside()).
+//! Over another window's tabs, it's dragged among those (dropHere() in toolbar.js), and joins them there; over nothing, it gets a window of its own there;
 //! back over its own, it's dragged among them again. The page moves along as it is, without loading again. toolbar.js says
 //! when ("tear", then "tear-move" and "tear-end" from the webview the drag began in, which keeps the mouse).
 use crate::*;
@@ -21,6 +22,10 @@ pub(crate) struct Tearing {
     /// Its copy, in a window of its own, and from that one's corner to the pointer, in CSS pixels. None: it couldn't be made.
     chip: Option<(WebView, Host)>,
     grab: (f64, f64),
+    /// What it looks like, for chip.js and the tabs it's held over.
+    look: Value,
+    /// Its window is out of sight, and whether that's because these are all its tabs.
+    aside: Option<bool>,
     /// The window whose tabs the pointer is over.
     over: Option<WindowId>,
 }
@@ -153,7 +158,7 @@ impl App {
         let host = store::origin(&url).unwrap_or_default();
         let letter = host.split("://").nth(1).map_or(host.as_str(), |h| h.trim_start_matches("www.")).chars().next().unwrap_or('N');
         let title = if tab.title.is_empty() { display_url(&url) } else { tab.title.clone() };
-        let mut look = json!({ "title": if title.is_empty() { "New tab".into() } else { title }, "icon": tab.icon, "letter": letter.to_string(), "count": tabs.len(), "dark": win.private || win.host.window.theme() == Theme::Dark });
+        let mut look = json!({ "title": if title.is_empty() { "New tab".into() } else { title }, "icon": tab.icon, "letter": letter.to_string(), "url": url, "count": tabs.len(), "grab": [x, y], "dark": win.private || win.host.window.theme() == Theme::Dark });
         if let Some(g) = win.groups.iter().find(|g| Some(g.id) == group) {
             (look["title"], look["color"]) = (g.name.as_str().into(), g.color.into());
         }
@@ -161,8 +166,23 @@ impl App {
         let at = target.cursor_position().unwrap_or_default();
         let at = PhysicalPosition::new((at.x - grab.0 * scale) as i32, (at.y - grab.1 * scale) as i32);
         let chip = chip(target, &mut self.s, at, width, &look).inspect_err(|e| eprintln!("nook: {e}")).ok();
-        self.tearing = Some(Tearing { from, tabs, group, chip, grab, over: None });
+        let aside = self.steps_aside(w, &tabs);
+        self.tearing = Some(Tearing { from, tabs, group, chip, grab, look, aside, over: None });
+        if aside.is_some() {
+            out_of_sight(&self.wins[w].host.window, true);
+        }
         self.follow(target)
+    }
+
+    /// Whether window `w` goes out of sight while its tabs `ids` are held, as it would cover what's behind it: they're all it
+    /// shows (true), or it fills the screen and another window is there too (false).
+    fn steps_aside(&self, w: usize, ids: &[u32]) -> Option<bool> {
+        let (win, screen) = (&self.wins[w], |w: &Win| w.host.window.current_monitor());
+        if win.tabs[..win.here()].iter().all(|t| ids.contains(&t.id)) {
+            return Some(true);
+        }
+        let other = |o: &Win| o.id() != win.id() && o.private == win.private && !o.quitting && !o.full && !o.host.window.is_minimized() && screen(o) == screen(win);
+        (win.host.window.is_maximized() && self.wins.iter().any(other)).then_some(false)
     }
 
     /// The copy goes where the pointer is, and the tabs under it make room.
@@ -182,20 +202,35 @@ impl App {
         if let Some(w) = was.filter(|_| was != over).and_then(|id| self.win_index(id)) {
             self.wins[w].bar.evaluate_script("dropHere()")?;
         }
-        if let (Some(w), Some((x, y))) = (over.and_then(|id| self.win_index(id)), at) {
-            // The window it's from says what colour its group has: a drag can't change that.
-            let color = self.tearing.as_ref().and_then(|t| self.wins[self.win_index(from)?].groups.iter().find(|g| Some(g.id) == t.group)).map(|g| g.color);
-            self.wins[w].bar.evaluate_script(&format!("dropHere({x}, {y}, {})", json!(color)))?;
+        let Some(t) = &mut self.tearing else { return Ok(()) };
+        t.over = over;
+        if let Some((view, _)) = &t.chip {
+            view.evaluate_script(&format!("within({})", over.is_some()))?; // those tabs have a copy of their own
         }
-        if let Some(t) = &mut self.tearing {
-            t.over = over;
+        if let (Some(w), Some((x, y))) = (over.and_then(|id| self.win_index(id)), at) {
+            let look = if was == over { String::new() } else { format!(", {}", self.tearing.as_ref().map_or(&Value::Null, |t| &t.look)) };
+            self.wins[w].bar.evaluate_script(&format!("dropHere({x}, {y}{look})"))?;
         }
         Ok(())
     }
 
-    /// The end of a drag: what you held joins the tabs under the pointer, or gets a window there.
+    /// The end of a drag. Its window is back in sight once everything is in place.
     fn let_go(&mut self, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
         let Some(t) = self.tearing.take() else { return Ok(()) }; // its copy goes when this is done
+        let (from, aside) = (t.from, t.aside);
+        let done = self.put_down(t, target);
+        self.back_in_sight(from, aside);
+        done
+    }
+
+    fn back_in_sight(&self, from: WindowId, aside: Option<bool>) {
+        if let (Some(w), true) = (self.win_index(from), aside.is_some()) {
+            out_of_sight(&self.wins[w].host.window, false);
+        }
+    }
+
+    /// What you held joins the tabs under the pointer, or gets a window there.
+    fn put_down(&mut self, t: Tearing, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
         let Some(w) = self.win_index(t.from) else { return Ok(()) };
         let ids: Vec<_> = t.tabs.into_iter().filter(|id| self.wins[w].tabs.iter().any(|x| x.id == *id)).collect(); // a page can close itself
         if ids.is_empty() {
@@ -222,20 +257,17 @@ impl App {
         if win.tabs.len() > ids.len() {
             return self.own_window(w, &ids, t.group, at, target);
         }
-        // All its window has: that one moves there, unless you let go over it.
-        let (corner, size) = (window.outer_position().unwrap_or_default(), window.outer_size());
-        let inside = |p: f64, start: i32, len: u32| (0.0..f64::from(len)).contains(&(p - f64::from(start)));
-        if !(inside(pointer.x, corner.x, size.width) && inside(pointer.y, corner.y, size.height)) {
-            window.set_maximized(false);
-            window.set_outer_position(at);
-        }
+        // All its window has: that one moves there.
+        window.set_maximized(false);
+        window.set_outer_position(at);
         Ok(())
     }
 
     /// It stays where it was.
     pub(crate) fn cancel_tear(&mut self) -> wry::Result<()> {
-        let over = self.tearing.take().and_then(|t| t.over).and_then(|id| self.win_index(id));
-        over.map_or(Ok(()), |w| self.wins[w].bar.evaluate_script("dropHere()"))
+        let Some(t) = self.tearing.take() else { return Ok(()) };
+        self.back_in_sight(t.from, t.aside);
+        t.over.and_then(|id| self.win_index(id)).map_or(Ok(()), |w| self.wins[w].bar.evaluate_script("dropHere()"))
     }
 
     /// Runs `script` in both of a window's tab lists: the drag may have begun in either.
@@ -253,7 +285,11 @@ impl App {
 
     /// The window whose tabs are at `at`, and where that is in it, for a tab from window `w`. A private window's tabs stay among private ones.
     fn tabs_at(&self, at: PhysicalPosition<f64>, w: usize) -> Option<(WindowId, (f64, f64))> {
-        self.wins.iter().filter(|win| win.private == self.wins[w].private && !win.quitting && !win.full).find_map(|win| {
+        let (home, aside) = (self.wins[w].id(), self.tearing.as_ref().and_then(|t| t.aside));
+        // One that's out of sight comes last, and not at all when these are all its tabs: it goes where they go.
+        let own = self.wins.iter().filter(|win| win.id() == home && aside != Some(true));
+        let others = self.wins.iter().filter(|win| win.id() != home && win.private == self.wins[w].private && !win.quitting && !win.full);
+        others.chain(own).find_map(|win| {
             let (window, (width, height)) = (&win.host.window, win.host.size());
             let corner = window.inner_position().ok()?;
             let from = |a: f64, b: i32| (a - f64::from(b)) / window.scale_factor();
@@ -261,7 +297,7 @@ impl App {
             // The title row (34px, as in toolbar.css) or the sidebar, slid out or not.
             let side = if win.overlay_mode == Overlay::Peek { SIDEBAR_W } else { win.sidebar_w() };
             let (right, bottom) = if win.on_top { (width, 34) } else { (side, height) };
-            let here = (0.0..f64::from(right)).contains(&x) && (0.0..f64::from(bottom)).contains(&y) && seen_at(window, at);
+            let here = (0.0..f64::from(right)).contains(&x) && (0.0..f64::from(bottom)).contains(&y) && (seen_at(window, at) || (aside.is_some() && win.id() == home));
             here.then_some((win.id(), (x, y)))
         })
     }
