@@ -35,6 +35,11 @@ after Zen (tabs down the side) and the settings after Brave.
 - Always uses secure connections: sites open over https:// when they can, with a warning before one that can't; optional Safe Browsing (SmartScreen) on Windows, and a switch to turn off the JavaScript optimizer
 - Delete browsing data by time range, and choose how long history is kept
 
+**Extensions** (Windows)
+- Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus and Return YouTube Dislike in one click from their makers' GitHub releases, kept up to date; others from a `.zip` or `.crx` file (Manifest V3)
+- Nook says what each can do before adding it, and asks again if an update wants more
+- They can't reach Nook's own pages (passwords, history, settings) or its toolbar, and don't run in private windows
+
 **Everyday**
 - Bookmarks: the button left of the address bar or Ctrl+D, a bookmarks bar, a panel with all of them, and a Bookmarks page with your folders in a tree, like Chrome's: nest, drag, rename, sort, and undo
 - Import bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera or Firefox
@@ -173,6 +178,7 @@ named for its system.
 | `src/shields.rs` | Shields' page protections: script blocking and fingerprint randomizing |
 | `src/secure.rs` | "Always use secure connections": https:// first, a warning before http:// |
 | `src/passwords.rs` | Saved passwords and the system keystores that keep them |
+| `src/extensions.rs` | Browser extensions: getting, checking and updating them, their buttons and pop-ups (Windows) |
 | `src/translate.rs` | Page translation and the services it can use |
 | `src/packs.rs` | Translating on your computer: downloading, checking and removing languages |
 | `src/import.rs`, `src/sqlite.rs` | Importing from other browsers, and a tiny read-only SQLite reader for it |
@@ -180,8 +186,8 @@ named for its system.
 | `src/default.rs` | Being the default browser |
 | `src/platform.rs` | Windows, Linux and macOS specifics |
 | `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
-| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome, the insecure-site warning |
+| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, extensions, welcome, the insecure-site warning |
 | `src/styles/` | The CSS of `src/ui` and `src/pages`, one file per page; `base.css` is shared. The build puts it into the pages |
 | `src/scripts/` | The JavaScript of those pages, one file per page; put in the same way |
-| `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) |
+| `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) and to extensions' pop-ups |
 | `assets/` | Icons and logos |

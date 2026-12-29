@@ -1,6 +1,6 @@
 // A toolbar button whose menu is open closes it. Pressing the button already did (the menu lost the focus), so what
 // counts is what was open at the press: the message that opened it, without the button's place, which can shift.
-const OPENS = /^(site|shields|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch|heavy)(:|$)/;
+const OPENS = /^(site|shields|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch|heavy|ext)(:|$)/;
 const BUTTONS = { site: 'site', shields: 'shields', 'translate-menu': 'translate', bookmark: 'star', 'downloads-menu': 'dl', menu: 'more', tabsearch: 'tabsearch', heavy: 'heavy' };
 let asked = ['', 0], openMenu = '', pressed = '';
 function send(m) {
@@ -14,7 +14,7 @@ function send(m) {
 function menuIs(open) {
   openMenu = open && Date.now() - asked[1] < 1000 ? asked[0] : '';
   if (open) asked = ['', 0];
-  const [cmd] = openMenu.split(':'), id = cmd === 'marks-card' ? (openMenu.includes('"right"') ? 'all-marks' : 'marks-more') : BUTTONS[cmd];
+  const [cmd] = openMenu.split(':'), id = cmd === 'marks-card' ? (openMenu.includes('"right"') ? 'all-marks' : 'marks-more') : cmd === 'ext' ? openMenu : BUTTONS[cmd];
   for (const b of document.querySelectorAll(':is(#toolbar, #marks) button[aria-expanded=true]')) b.ariaExpanded = 'false';
   if (id && $(id)) $(id).ariaExpanded = 'true'; // lit (toolbar.css) while its menu is open; the bar's folders are by hold()
 }
@@ -1205,6 +1205,7 @@ function icon(t) {
 }
 
 const SVG = {
+  puzzle: '<path d="M6.2 4.2v-.6a1.5 1.5 0 0 1 3 0v.6h2.6v2.9h.6a1.5 1.5 0 0 1 0 3h-.6v3.2H3.4v-3.1h.5a1.5 1.5 0 0 0 0-3h-.5v-3z"/>',
   search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',
   lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
   open: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/>',
@@ -1987,6 +1988,17 @@ function drawList(s, now, groups, changed, pillWas) {
   }
 }
 
+// The buttons of browser extensions (extensions.rs): [{ id, name, icon }].
+function extensions(list) {
+  $('exts').replaceChildren(...list.map((e) => {
+    const right = () => Math.round(b.getBoundingClientRect().right);
+    const b = el('button', { className: 'icon', id: 'ext:' + e.id, title: e.name, ariaLabel: e.name, ariaHasPopup: 'dialog', onclick: () => send('ext:' + right() + ':' + e.id) });
+    if (e.icon) b.append(el('img', { src: e.icon, alt: '' })); else b.innerHTML = svg('puzzle');
+    b.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); send('ext-menu:' + right() + ':' + e.id); };
+    return b;
+  }));
+}
+
 function drawToolbar(s, toggled) {
   document.body.classList.toggle('rail', s.collapsed);
   if (toggled) followSidebar();
@@ -2093,4 +2105,4 @@ $('find-next').onclick = () => findStep(false);
 $('find-close').onclick = closeFind;
 
 if (!flyout) send('locale:' + navigator.language);
-send('ready:' + (reduce.matches ? 'reduce' : 'motion'));
+send('ready:' + (reduce.matches ? 'reduce' : 'motion') + (flyout ? '' : ',bar'));

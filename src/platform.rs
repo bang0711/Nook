@@ -502,13 +502,53 @@ pub(crate) fn do_not_track(view: &WebView) {
     };
 }
 
-/// Windows: serves Nook's own pages (http://nook.<name>/) in this webview. Not wry's with_custom_protocol: it also
-/// watches requests made by workers, and WebView2 (159) then freezes every shared worker a page starts after a
-/// reload, Nook's page or not. That left Facebook's encrypted chats loading for minutes.
+/// Windows: the engine every webview shares, started by the first with the switches `args`. wry would start one too, but
+/// can't tell it about nook://, which has to be known from the start, nor turn on extensions for all of them.
+#[cfg(target_os = "windows")]
+pub(crate) fn engine(args: String) -> wry::Result<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment> {
+    use webview2_com::{CoreWebView2CustomSchemeRegistration, CoreWebView2EnvironmentOptions, CreateCoreWebView2EnvironmentCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+    use windows::{Win32::{Foundation::{E_POINTER, E_UNEXPECTED}, Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES}}, core::{Error, HSTRING, PCWSTR}};
+    thread_local!(static ENGINE: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) });
+    if let Some(env) = ENGINE.with_borrow(Clone::clone) {
+        return Ok(env);
+    }
+    let folder = store::config_dir().map(|dir| HSTRING::from(dir.join("web").as_path())).unwrap_or_default();
+    let (options, scheme) = (CoreWebView2EnvironmentOptions::default(), CoreWebView2CustomSchemeRegistration::new("nook".into()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    // SAFETY: plain values into our own option objects, before WebView2 sees them; then COM calls on this, the UI thread.
+    unsafe {
+        scheme.set_has_authority_component(true);
+        scheme.set_treat_as_secure(true);
+        options.set_scheme_registrations(vec![Some(scheme.into())]);
+        options.set_additional_browser_arguments(args);
+        options.set_are_browser_extensions_enabled(true);
+        options.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
+        let mut lang = [0; 85]; // LOCALE_NAME_MAX_LENGTH
+        let n = LCIDToLocaleName(GetUserDefaultUILanguage().into(), Some(&mut lang), LOCALE_ALLOW_NEUTRAL_NAMES);
+        options.set_language(String::from_utf16_lossy(&lang[..(n as usize).saturating_sub(1)]));
+        let done = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
+            tx.send(result.and_then(|_| env.ok_or_else(|| Error::from(E_POINTER)))).map_err(|_| Error::from(E_UNEXPECTED))
+        }));
+        CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, &ICoreWebView2EnvironmentOptions::from(options), &done).map_err(|e| wry::Error::WebView2Error(e.into()))?;
+    }
+    let env = webview2_com::wait_with_pump(rx).and_then(|env| Ok(env?)).map_err(wry::Error::WebView2Error)?;
+    ENGINE.set(Some(env.clone()));
+    Ok(env)
+}
+
+/// Windows: serves Nook's own pages (nook://<name>/, see engine()) in this webview.
 #[cfg(target_os = "windows")]
 pub(crate) fn serve_pages(view: &WebView) {
+    serve(view, windows::core::w!("nook://*"), |uri| internal(uri).map(|_| nook_page(uri)));
+}
+
+/// Windows: answers this webview's requests for `what` itself. Not wry's with_custom_protocol, in any webview, the toolbar's
+/// too: it also watches requests made by workers, and WebView2 (159) then freezes every shared worker a page starts after a
+/// reload, in every tab. That left Facebook's encrypted chats loading for minutes.
+#[cfg(target_os = "windows")]
+pub(crate) fn serve(view: &WebView, what: windows::core::PCWSTR, answer: impl Fn(&str) -> Option<wry::http::Response<std::borrow::Cow<'static, [u8]>>> + 'static) {
     use webview2_com::{Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler, take_pwstr};
-    use windows::{Win32::UI::Shell::SHCreateMemStream, core::{HSTRING, PWSTR, w}};
+    use windows::{Win32::UI::Shell::SHCreateMemStream, core::{HSTRING, PWSTR}};
     use wry::WebViewExtWindows;
     let (webview, env, mut token) = (view.webview(), view.environment(), Default::default());
     let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
@@ -517,9 +557,7 @@ pub(crate) fn serve_pages(view: &WebView) {
         // SAFETY: COM calls on objects WebView2 handed us; `take_pwstr` frees the string, the stream copies the page.
         unsafe {
             args.Request()?.Uri(&mut uri)?;
-            let uri = take_pwstr(uri);
-            if internal(&uri).is_some() {
-                let page = nook_page(&uri);
+            if let Some(page) = answer(&take_pwstr(uri)) {
                 let headers: Vec<_> = page.headers().iter().map(|(k, v)| format!("{k}: {}", v.to_str().unwrap_or(""))).collect();
                 let status = page.status();
                 let reason = HSTRING::from(status.canonical_reason().unwrap_or(""));
@@ -529,9 +567,9 @@ pub(crate) fn serve_pages(view: &WebView) {
         Ok(())
     }));
     // SAFETY: COM calls on a live webview.
-    let result = unsafe { webview.AddWebResourceRequestedFilter(w!("http://nook.*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL).and_then(|_| webview.add_WebResourceRequested(&handler, &mut token)) };
+    let result = unsafe { webview.AddWebResourceRequestedFilter(what, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL).and_then(|_| webview.add_WebResourceRequested(&handler, &mut token)) };
     if let Err(e) = result {
-        eprintln!("nook: its own pages are unavailable: {e}");
+        eprintln!("nook: its own files are unavailable: {e}");
     }
 }
 
@@ -931,21 +969,38 @@ pub(crate) fn folder_dialog(dir: &std::path::Path) -> Option<PathBuf> {
 
 #[cfg(target_os = "windows")]
 fn file_dialog(path: &std::path::Path, folder: bool) -> Option<PathBuf> {
+    dialog(path, folder, None)
+}
+
+/// The system's dialog to pick a file of a kind (`name`, for the ones like `pattern`: "*.a;*.b"), starting in `dir`.
+#[cfg(target_os = "windows")]
+pub(crate) fn open_dialog(dir: &std::path::Path, name: &str, pattern: &str) -> Option<PathBuf> {
+    dialog(dir, false, Some((name, pattern)))
+}
+
+#[cfg(target_os = "windows")]
+fn dialog(path: &std::path::Path, folder: bool, kind: Option<(&str, &str)>) -> Option<PathBuf> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-    use windows::core::HSTRING;
-    let dir = if folder { path } else { path.parent()? };
+    use windows::core::{HSTRING, PCWSTR};
+    let open = folder || kind.is_some();
+    let dir = if open { path } else { path.parent()? };
     // SAFETY: COM calls on the UI thread, which WebView2 already set up as a COM apartment; the path string
     // the dialog returns is freed with CoTaskMemFree, as its documentation says.
     unsafe {
-        let dialog: IFileDialog = CoCreateInstance(if folder { &FileOpenDialog } else { &FileSaveDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
+        let dialog: IFileDialog = CoCreateInstance(if open { &FileOpenDialog } else { &FileSaveDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
         let options = dialog.GetOptions().ok()?;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | if folder { FOS_PICKFOLDERS } else { Default::default() }).ok()?;
+        if let Some((name, pattern)) = kind {
+            let (name, pattern) = (HSTRING::from(name), HSTRING::from(pattern));
+            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(pattern.as_ptr()) }]).ok()?;
+        }
         if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None) {
             let _ = dialog.SetFolder(&item);
         }
-        if let Some(name) = path.file_name().filter(|_| !folder) {
+        if let Some(name) = path.file_name().filter(|_| !open) {
             let _ = dialog.SetFileName(&HSTRING::from(name));
         }
         dialog.Show(Some(GetForegroundWindow())).ok()?;

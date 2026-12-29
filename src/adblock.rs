@@ -273,7 +273,7 @@ pub fn hide_script() -> Option<String> {
     if (all.is_empty() && youtube.is_empty()) || !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
-    // Nook's own pages (http://nook.settings/ and so on on Windows) aren't hidden from. One rule per selector:
+    // Nook's own pages aren't hidden from. One rule per selector:
     // a selector Edge can't parse then drops only its own rule. Adopted, so it needs no <head> to exist yet.
     let pages = crate::INTERNAL_PAGES.join("|");
     let (all, youtube) = (serde_json::Value::from(all.as_str()), serde_json::Value::from(youtube.as_str()));

@@ -64,6 +64,8 @@ pub(crate) enum Msg {
     Translated(u32, u32, u32, Result<Vec<translate::Placed>, String>),
     /// Languages being downloaded for translating on this computer got further, or finished (packs.rs).
     Packs,
+    /// About a browser extension (extensions.rs).
+    Extension(extensions::Event),
     /// Another `nook` was started: open its links here (or a new window if it had none).
     Links(Vec<String>),
     /// A tab started (true) or stopped playing sound (site.rs), and went quiet a moment ago (its Tab::sounds then).
@@ -157,7 +159,7 @@ impl App {
     }
 
     pub(crate) fn run(&mut self, w: usize, cmd: &str, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
-        if self.tear_command(w, cmd, arg, target)? || self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? || self.space_command(w, cmd, arg)? || self.heavy_command(w, cmd, arg)? {
+        if self.tear_command(w, cmd, arg, target)? || self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? || self.space_command(w, cmd, arg)? || self.heavy_command(w, cmd, arg)? || self.extension_command(w, cmd, arg)? {
             return Ok(());
         }
         match cmd {
@@ -396,7 +398,9 @@ impl App {
                     self.fetch_lists(w)?;
                     self.check_update(w, false)?;
                 }
+                self.extensions_tick();
             }
+            Msg::Extension(event) => self.extension_event(event)?,
             #[cfg(target_os = "windows")]
             Msg::Processes(now) => self.measured(&now)?,
             Msg::UpdateDone => self.update_changed()?,
@@ -623,11 +627,17 @@ impl App {
                 let win = &mut self.wins[w];
                 match cmd {
                     "ready" => {
-                        self.s.reduce_motion = arg == "reduce";
+                        self.s.reduce_motion = arg.starts_with("reduce");
                         win.render(&self.s)?;
                         win.show_bookmarks(&self.s)?;
+                        win.show_extensions(&self.s)?;
                         win.fit()?;
                         if !win.private {
+                            if arg.ends_with(",bar") {
+                                win.old_bar = None;
+                                self.ext_give_waiting();
+                            }
+                            self.extensions_start();
                             self.fetch_lists(w)?;
                         }
                     }
@@ -711,7 +721,9 @@ impl App {
                     "maximize" => win.host.window.set_maximized(!win.host.window.is_maximized()),
                     "quit" => self.close_window(w),
                     "update-info" | "install-update" | "relaunch" => {
-                        win.hide_overlay()?;
+                        if cmd != "update-info" { // nobody clicked that: a menu that's open stays
+                            win.hide_overlay()?;
+                        }
                         self.internal_message(w, 0, cmd, arg)?;
                     }
                     _ => self.run(w, cmd, arg, target)?,
@@ -972,6 +984,7 @@ impl App {
             // Settings › Get started › Default browser, which asks again when you come back to it.
             "translate-keys" => self.translate_keys(arg)?,
             "packs" | "pack-add" | "pack-remove" | "pack-cancel" => self.packs_message(cmd, arg)?,
+            cmd if cmd.starts_with("ext-") => self.extension_message(w, cmd, arg)?,
             "default-browser" | "make-default" => {
                 if cmd == "make-default" {
                     default::make();
@@ -1048,11 +1061,12 @@ impl App {
                     self.downloads_changed()?;
                 }
                 let (cookies, cache) = (what.contains('c'), what.contains('k'));
-                // The profile is shared, so any normal webview clears it (the settings page itself is one).
-                if (cookies || cache)
-                    && let Some(view) = self.wins.iter().filter(|w| !w.private).flat_map(|w| &w.tabs).find_map(|t| t.view.as_ref())
-                {
-                    clear_site_data(view, cookies, cache, secs);
+                // The profile is shared, so any normal webview clears it (the settings page itself is one). The toolbar's (apart())
+                // keeps the sites' icons.
+                if cookies || cache {
+                    let normal = || self.wins.iter().filter(|w| !w.private);
+                    let views = [normal().flat_map(|w| &w.tabs).find_map(|t| t.view.as_ref()), normal().map(|w| &w.bar).next().filter(|_| cfg!(target_os = "windows"))];
+                    views.into_iter().flatten().for_each(|view| clear_site_data(view, cookies, cache, secs));
                 }
             }
             "set" => {
@@ -1189,7 +1203,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
                 }
                 continue;
             }
-            let mut tab = Tab { zoom: s.settings.zoom(), ..Tab::new(s.next_tab, url) };
+            let mut tab = Tab { zoom: s.settings.zoom(), ..Tab::new(s.next_tab, &moved(url)) };
             s.next_tab += 1;
             tab.title = t["title"].as_str().unwrap_or_default().into();
             tab.icon = t["icon"].as_str().filter(|i| valid_icon(i)).unwrap_or_default().into();

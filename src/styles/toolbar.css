@@ -114,6 +114,12 @@ body.bar #marks { display: flex; }
 :is(#translate, #reader, #pip) { width: 26px; height: 26px; flex: none; justify-content: center; border-radius: 13px; color: var(--muted); }
 :is(#translate, #reader, #pip) svg { width: 16px; height: 16px; }
 :is(#translate, #reader).on { color: var(--ring); }
+/* Extensions' buttons (extensions.rs). */
+#exts { display: flex; gap: 2px; }
+#exts:empty { display: none; }
+#exts .icon { color: var(--text); }
+#exts :is(img, svg) { width: 18px; height: 18px; }
+#exts .icon[aria-expanded=true] { background: var(--pick); }
 /* Background tabs that use a lot (heavy.rs). */
 #toolbar .tools > #heavy { color: var(--warn); }
 #translate.busy { color: var(--ring); animation: waiting 1.2s ease-in-out infinite alternate; }

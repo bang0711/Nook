@@ -1,6 +1,6 @@
 [package]
 name = "nook"
-version = "1.1.2"
+version = "2.0.0"
 edition = "2024"
 
 [dependencies]
@@ -32,7 +32,7 @@ block2 = "0.6"
 [target.'cfg(target_os = "windows")'.dependencies]
 # Already pulled in by wry; used directly for ad blocking.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com_StructuredStorage", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_Security"] } # rounded menus, foreground check, tab pictures, saved passwords (DPAPI), file dialogs, installed version, one Nook at a time (named pipe)
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com_StructuredStorage", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_Security"] } # rounded menus, foreground check, tab pictures, saved passwords (DPAPI), file dialogs, installed version, one Nook at a time (named pipe)
 
 # Debug builds keep only file:line for panics, not full debugger info: target/ held ~45-80 MB per build of nook.
 [profile.dev]

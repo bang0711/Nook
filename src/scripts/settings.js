@@ -324,7 +324,15 @@ function route() {
   const id = sections.some((s) => s.id === location.hash.slice(1)) ? location.hash.slice(1) : 'startup';
   for (const s of sections) s.classList.toggle('on', s.id === id);
   const parent = document.getElementById(id).dataset.parent || id; // a sub-page lights up its section in the menu
-  for (const a of document.querySelectorAll('.side a')) a.toggleAttribute('aria-current', a.hash === '#' + parent);
+  const was = document.querySelector('.side [aria-current]'), next = document.querySelector(`.side a[href="#${parent}"]`);
+  if (was === next) return;
+  // The highlight slides over from where it is now, even halfway.
+  const from = was && was.offsetTop + new DOMMatrix(getComputedStyle(was, '::before').transform).m42;
+  was?.removeAttribute('aria-current');
+  next.setAttribute('aria-current', 'page');
+  if (was && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    next.animate([{ transform: `translateY(${from - next.offsetTop}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)', pseudoElement: '::before' }); // as the tabs' does
+  }
 }
 addEventListener('hashchange', route);
 for (const a of document.querySelectorAll('.side a')) a.addEventListener('click', () => { $('q').value = ''; search(); });

@@ -132,6 +132,7 @@ impl Win {
 
     pub(crate) fn hide_overlay(&mut self) -> wry::Result<()> {
         self.let_go()?;
+        self.close_popup()?;
         if self.overlay_mode == Overlay::Peek || self.over_peek.is_some() {
             self.overlay.evaluate_script("document.body.classList.remove('open')")?; // see peeked()
         }
@@ -541,12 +542,14 @@ impl Win {
             item("bookmarks", "Bookmarks", "bookmarks", format!("{m}Shift+O")),
             item("key", "Passwords", "passwords", String::new()),
             item("download", "Downloads", "downloads", format!("{m}J")),
+            item("puzzle", "Extensions", "extensions", String::new()),
             item("settings", "Settings", "settings", format!("{m},")),
             item("fullscreen", "Full screen", "fullscreen", if cfg!(target_os = "macos") { String::new() } else { "F11".into() }),
             item("devtools", "Developer tools", "devtools", "F12".into()),
         ]]
         .concat();
         items.retain(|it| !self.private || it["cmd"] != "space-new");
+        items.retain(|it| cfg!(target_os = "windows") || it["cmd"] != "extensions");
         let (w, _) = self.host.size();
         let spec = json!({ "items": items, "origin": "top right", "sub": { "items": self.history_items(s) } });
         self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 260), self.rows() - 6, 260)

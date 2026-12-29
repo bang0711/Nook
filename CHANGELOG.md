@@ -2,6 +2,23 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.0.0
+
+### New
+- **Browser extensions, on Windows** (⋯ › Extensions). Get Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus or Return YouTube Dislike with one click, straight from their makers on GitHub, or add another from its .zip or .crx file. There’s no button for Google’s store: its terms don’t let other browsers fetch from it.
+  - Before anything is added, Nook says what it will be able to do. The ones from GitHub update by themselves, unless the new version wants to do more than you agreed to: then it asks.
+  - Each has its button in the toolbar with its pop-up. Right-click it for its options or to hide it.
+  - Extensions can’t see or change Nook’s own pages, such as your passwords, history and settings, nor its toolbar, and they don’t run in private windows.
+  - Without any, Nook uses as much memory as before. Each one you add takes about 30 to 75 MB.
+  - What doesn’t work yet: numbers on their buttons, their items in right-click menus and their keyboard shortcuts.
+
+### Changed
+- In Settings, the menu’s highlight slides to the section you pick, like the active tab’s does.
+
+### Fixed
+- Windows: Facebook’s encrypted chats, and other sites that share a worker between tabs, could stop loading after a reload. This was back since 1.0.6.
+- An open menu no longer closes by itself when Nook checks for an update.
+
 ## 1.1.2
 
 ### Changed

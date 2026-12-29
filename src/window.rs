@@ -1,6 +1,7 @@
 //! A browser window: its tabs, the sidebar/toolbar webview, page layout and the commands they run.
 
 use crate::*;
+use std::sync::atomic::AtomicBool;
 
 pub(crate) const SIDEBAR_W: u32 = 240; // must match --sidebar in toolbar.css
 pub(crate) const RAIL_W: u32 = 52; // collapsed sidebar; must match --rail in toolbar.css
@@ -291,17 +292,14 @@ impl Host {
             }
             Ok(view)
         }
-        // Windows: Edge's thin overlay scrollbars instead of the classic ones with arrow buttons. Every webview
-        // shares one data folder, so all of them must use the same style, which is why it's set here.
-        // The engine switches are shared for the same reason, and only read when the first window starts it.
-        // They replace wry's own, so its defaults (msWebOOUI, msPdfOOUI, msSmartScreenProtection, autoplay) are repeated here.
+        // Windows: the engine switches, only read when the first window starts it (engine()). wry's own defaults (msWebOOUI, msPdfOOUI, msSmartScreenProtection, autoplay) are repeated here.
         // BackForwardCache: a tab no longer keeps the page you left alive for Back; Back reloads it instead.
         // force-gpu-mem-available-mb: each page keeps at most this much already drawn (Chromium's own is 512+).
         // force-webrtc-ip-handling-policy, secure DNS, SmartScreen (msSmartScreenProtection, off unless Safe Browsing
         // is on) and jitless (no JavaScript optimization): settings as Nook started (STARTUP).
         #[cfg(target_os = "windows")]
         let builder = {
-            use wry::{ScrollBarStyle, WebViewBuilderExtWindows};
+            use wry::WebViewBuilderExtWindows;
             let start = STARTUP.get();
             let smartscreen = if start.is_some_and(|s| s.safe_browsing) { "" } else { ",msSmartScreenProtection" };
             let mut args = format!(
@@ -323,7 +321,7 @@ impl Host {
                     args += &format!(" {dns}");
                 }
             }
-            builder.with_scroll_bar_style(ScrollBarStyle::FluentOverlay).with_additional_browser_args(&args).with_theme(webview_theme(self.theme))
+            builder.with_environment(engine(args)?).with_theme(webview_theme(self.theme))
         };
         #[cfg(not(target_os = "linux"))]
         builder.build_as_child(&self.window)
@@ -422,6 +420,7 @@ pub(crate) struct Shared {
     pub(crate) closed: Vec<Closed>,
     /// Background tabs that use a lot (heavy.rs).
     pub(crate) heavy: heavy::Heavy,
+    pub(crate) extensions: extensions::Extensions,
     /// Private windows' version of Settings::permissions: only in memory, gone when the last one closes.
     pub(crate) private_permissions: store::Permissions,
     pub(crate) next_tab: u32,
@@ -474,6 +473,8 @@ impl Late {
 pub(crate) struct Win {
     pub(crate) host: Host,
     pub(crate) bar: WebView,
+    /// See rebuild().
+    pub(crate) old_bar: Option<WebView>,
     pub(crate) overlay: Late,
     pub(crate) overlay_mode: Overlay,
     /// A menu drawn while parked, waiting for toolbar.js's "shown:N" to come in: N, then its x, y, w, h.
@@ -526,6 +527,8 @@ pub(crate) struct Win {
     pub(crate) bar_empty: bool,
     /// Where the open menu is, and its width (menus.rs's resize_menu).
     pub(crate) menu_at: (u32, u32, u32, u32),
+    /// An extension's pop-up is open (extensions.rs).
+    pub(crate) popup: Option<extensions::Popup>,
     /// A right-click menu is open over the bookmarks panel (menu_over).
     pub(crate) over_panel: bool,
     /// Private windows: no history, no saved session, and site data that's forgotten when they close.
@@ -554,9 +557,26 @@ fn bar_glass(s: &Shared) -> bool {
     s.settings.toolbar_glass && !cfg!(target_os = "macos")
 }
 
+/// There are extensions (extensions.rs), so what isn't a page has a profile of its own. Without any it hasn't: that takes 8 MB.
+pub(crate) static APART: AtomicBool = AtomicBool::new(false);
+
+/// Windows: the profile for what isn't a page. Extensions belong to the tabs' profile: they'd see these as tabs too, and
+/// could send one, which Nook trusts, to another address. A private window has its own, which they aren't in.
+pub(crate) fn apart(builder: WebViewBuilder, private: bool) -> WebViewBuilder {
+    #[cfg(target_os = "windows")]
+    let builder = match builder.with_incognito(private) {
+        builder if APART.load(std::sync::atomic::Ordering::Relaxed) && !private => wry::WebViewBuilderExtWindows::with_profile_name(builder, "ui"),
+        builder => builder,
+    };
+    #[cfg(not(target_os = "windows"))]
+    let _ = private;
+    builder
+}
+
 /// Loads toolbar.html. On Windows a short page writes it: given to WebView2 to load, a text this long costs its main process
 /// about 11 MB for as long as Nook runs.
-fn toolbar(builder: WebViewBuilder) -> WebViewBuilder {
+fn toolbar(builder: WebViewBuilder, private: bool) -> WebViewBuilder {
+    let builder = apart(builder, private);
     let html = asset!("ui/toolbar.html");
     if cfg!(not(target_os = "windows")) {
         return builder.with_html(html);
@@ -570,20 +590,26 @@ impl Win {
         let on_top = s.settings.tab_layout == "horizontal";
         #[cfg(target_os = "macos")]
         host.place_buttons(on_top);
+        let bar = Win::bar(&host, s, private, torn.is_none())?;
+        let space = s.settings.space(0);
+        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
+    }
+
+    fn bar(host: &Host, s: &mut Shared, private: bool, focused: bool) -> wry::Result<WebView> {
         let id = host.window.id();
         let (w, h) = host.size();
         let flags = format!("window.__nookPrivate = {private};");
         let ui = s.proxy.clone();
         // WebKitGTK registers a scheme once, for every webview: packs::serve looks at which one asks.
-        let packs = cfg!(not(target_os = "linux")) || !s.context.is_custom_protocol_registered(packs::SCHEME);
-        let mut builder = WebViewBuilder::new_with_web_context(&mut s.context).with_id(packs::BAR);
-        if packs {
-            builder = builder.with_custom_protocol(packs::SCHEME.into(), |view, req| packs::serve(view, &req.uri().to_string()));
-        }
+        #[cfg(not(target_os = "windows"))]
+        let packs = cfg!(target_os = "macos") || !s.context.is_custom_protocol_registered(packs::SCHEME);
+        let builder = WebViewBuilder::new_with_web_context(&mut s.context).with_id(packs::BAR);
+        #[cfg(not(target_os = "windows"))]
+        let builder = if packs { builder.with_custom_protocol(packs::SCHEME.into(), |view, req| packs::serve(view, &req.uri().to_string())) } else { builder };
         let bar = host.build(
-            toolbar(downloads(builder, &s.proxy))
+            toolbar(downloads(builder, &s.proxy), private)
                 .with_bounds(rect(0, 0, w, h))
-                .with_focused(torn.is_none())
+                .with_focused(focused)
                 .with_initialization_script(&flags)
                 .with_initialization_script(SHORTCUTS_JS)
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
@@ -593,15 +619,26 @@ impl Win {
             let key = s.proxy.clone();
             watch_f11(&bar, move || drop(key.send_event(Msg::Ui(id, "fullscreen".into()))));
         }
-        let space = s.settings.space(0);
-        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
+        #[cfg(target_os = "windows")]
+        serve(&bar, windows::core::w!("http://nookpacks.get/*"), |uri| Some(packs::serve(packs::BAR, uri))); // packs::SCHEME, as translate.rs asks for it
+        Ok(bar)
+    }
+
+    /// Its toolbar and overlay again, for APART. The old toolbar stays over the new one until that's ready (see there).
+    pub(crate) fn rebuild(&mut self, s: &mut Shared) -> wry::Result<()> {
+        self.hide_overlay()?;
+        let bar = Win::bar(&self.host, s, self.private, false)?;
+        stack_under(&bar, &self.bar);
+        self.old_bar = Some(std::mem::replace(&mut self.bar, bar));
+        self.sent.replace(String::new());
+        self.finish(s)
     }
 
     /// Builds the overlay, over the window's first page, which is on its way by now: it shows that much sooner.
     pub(crate) fn finish(&mut self, s: &mut Shared) -> wry::Result<()> {
         let (ui, id, h) = (s.proxy.clone(), self.id(), self.host.size().1);
         let overlay = self.host.build(
-            toolbar(downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy))
+            toolbar(downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy), self.private)
                 .with_bounds(parked(SIDEBAR_W, h.saturating_sub(ROW_H)))
                 .with_focused(false)
                 // See-through, so menus can have round corners and fade in over the page. WebView2 can't show
@@ -1627,6 +1664,7 @@ impl Win {
             }
             "menu" => self.main_menu(s)?,
             "menu-close" => {
+                self.close_popup()?;
                 if self.overlay_mode == Overlay::Menu {
                     // Reached with the keys from a login field: back to it. Or the page's own menu, closed with the
                     // keyboard still in it ("here"), not by a click elsewhere.

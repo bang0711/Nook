@@ -165,7 +165,7 @@ impl App {
         let (grab, scale) = ((x.clamp(0.0, width) + EDGE, y.clamp(0.0, CHIP_H) + EDGE), win.host.window.scale_factor());
         let at = target.cursor_position().unwrap_or_default();
         let at = PhysicalPosition::new((at.x - grab.0 * scale) as i32, (at.y - grab.1 * scale) as i32);
-        let chip = chip(target, &mut self.s, at, width, &look).inspect_err(|e| eprintln!("nook: {e}")).ok();
+        let chip = chip(target, &mut self.s, self.wins[w].private, at, width, &look).inspect_err(|e| eprintln!("nook: {e}")).ok();
         let aside = self.steps_aside(w, &tabs);
         self.tearing = Some(Tearing { from, tabs, group, chip, grab, look, aside, over: None });
         if aside.is_some() {
@@ -304,7 +304,7 @@ impl App {
 }
 
 /// The copy of a tab that follows the pointer: `look` is what chip.js shows. Clicks go through it.
-fn chip(target: &EventLoopWindowTarget<Msg>, s: &mut Shared, at: PhysicalPosition<i32>, width: f64, look: &Value) -> wry::Result<(WebView, Host)> {
+fn chip(target: &EventLoopWindowTarget<Msg>, s: &mut Shared, private: bool, at: PhysicalPosition<i32>, width: f64, look: &Value) -> wry::Result<(WebView, Host)> {
     let size = LogicalSize::new(width + 2.0 * EDGE, CHIP_H + 2.0 * EDGE);
     let window = WindowBuilder::new().with_title("Nook").with_inner_size(size).with_decorations(false).with_transparent(true).with_resizable(false);
     let window = window.with_position(at).with_always_on_top(true).with_focused(false).with_focusable(false);
@@ -320,7 +320,7 @@ fn chip(target: &EventLoopWindowTarget<Msg>, s: &mut Shared, at: PhysicalPositio
     let window = window.build(target).map_err(|e| wry::Error::Io(std::io::Error::other(e)))?;
     let _ = window.set_ignore_cursor_events(true);
     let host = Host::of(window, theme(&s.settings.theme));
-    let page = WebViewBuilder::new_with_web_context(&mut s.context)
+    let page = apart(WebViewBuilder::new_with_web_context(&mut s.context), private)
         .with_bounds(Rect { position: LogicalPosition::new(0, 0).into(), size: size.into() })
         .with_focused(false)
         .with_transparent(true)

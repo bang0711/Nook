@@ -15,6 +15,7 @@ mod bookmarks;
 mod default;
 mod dialogs;
 mod downloads;
+mod extensions;
 mod heavy;
 mod import;
 mod menus;
@@ -117,6 +118,7 @@ fn main() -> wry::Result<()> {
         locale: String::new(),
         closed: Vec::new(),
         heavy: heavy::Heavy::default(),
+        extensions: extensions::Extensions::load(),
         private_permissions: store::Permissions::new(),
         next_tab: 0,
         reduce_motion: false,

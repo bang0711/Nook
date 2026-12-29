@@ -2,17 +2,23 @@
 
 use crate::*;
 
-/// Nook's own pages (newtab.html, settings.html, history.html), served by Nook itself. Custom schemes are
-/// `nook://` on Linux and macOS; WebView2 serves them as `http://nook.<name>/` instead.
+/// Nook's own pages (newtab.html, settings.html, history.html), served by Nook itself at an address websites can't have and
+/// extensions can't reach: they may only touch http, https and file.
 pub(crate) fn page(name: &str) -> String {
-    if cfg!(target_os = "windows") { format!("http://nook.{name}/") } else { format!("nook://{name}/") }
+    format!("nook://{name}/")
+}
+
+/// Windows had them at http://nook.<name>/ until 2.0: a session saved by an older Nook.
+pub(crate) fn moved(url: &str) -> String {
+    let new = url.replacen("http://nook.", "nook://", 1);
+    if internal(&new).is_some() { new } else { url.to_string() }
 }
 
 /// Which of Nook's pages a URL is, if any.
-pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "insecure"];
+pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "extensions", "insecure"];
 
 pub(crate) fn internal(url: &str) -> Option<&'static str> {
-    let rest = url.strip_prefix(if cfg!(target_os = "windows") { "http://nook." } else { "nook://" })?;
+    let rest = url.strip_prefix("nook://")?;
     let name = rest.split(['/', '?', '#']).next()?;
     INTERNAL_PAGES.iter().copied().find(|p| *p == name)
 }
@@ -94,8 +100,7 @@ const BASE_LINK: &str = r#"<link rel="stylesheet" href="../styles/base.css">"#;
 pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
     let data = |v: Value| v.to_string().replace('<', "\\u003c");
     let list = |name: &str| store::file(name).map(|p| store::read_list(&p)).unwrap_or_default();
-    // Both forms, on every system: http://nook.<page>/ and nook://<page>/.
-    let html = match internal(uri).or_else(|| internal(&uri.replacen("nook://", "http://nook.", 1))) {
+    let html = match internal(uri) {
         Some("settings") => {
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
             let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
@@ -127,6 +132,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         }
         // Its logins come after it loads ("pw-list"), so the page's source never holds a password.
         Some("passwords") => asset!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
+        Some("extensions") => asset!("pages/extensions.html").to_string(), // its list comes after it loads ("ext-list")
         Some("insecure") => asset!("pages/insecure.html").to_string(),
         Some("welcome") => {
             let sources: Vec<_> = import::sources().iter().map(|s| json!({ "id": s.id, "name": s.name, "logo": browser_logo(s.id) })).collect();
@@ -144,6 +150,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
     let html = html.replacen(BASE_LINK, &format!("<style>\n{}</style>", asset!("styles/base.css")), 1);
     wry::http::Response::builder()
         .header("Content-Type", "text/html; charset=utf-8")
+        .header("Content-Security-Policy", "frame-ancestors 'none'") // no website or extension shows one inside its own page
         .body(std::borrow::Cow::Owned(html.into_bytes()))
         .expect("static headers are valid")
 }
@@ -186,6 +193,8 @@ mod tests {
         assert_eq!(internal(&format!("{}#x", page("history"))), Some("history"));
         assert_eq!(internal(&page("evil")), None, "only Nook's own pages");
         assert_eq!(internal("https://example.com/"), None);
+        assert_eq!(internal("http://nook.settings/"), None, "an address on the web isn't ours");
+        assert_eq!((moved("http://nook.settings/#dns").as_str(), moved("http://nook.example/").as_str()), ("nook://settings/#dns", "http://nook.example/"));
         assert_eq!(display_url(&page("newtab")), "");
         assert_eq!(display_url(&page("settings")), "nook://settings");
         assert_eq!(display_url("https://a.com/"), "https://a.com/");
@@ -201,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn every_page_is_served_from_both_address_forms() {
+    fn every_page_is_served() {
         for (uri, marker) in [("nook://settings/", "<title>Settings"), ("nook://history/", "<title>History"), ("nook://downloads/", "<title>Downloads"), (page("downloads").as_str(), "<title>Downloads"), ("nook://bookmarks/", "<title>Bookmarks")] {
             let body = nook_page(uri).into_body();
             let html = std::str::from_utf8(&body).unwrap().to_string();
