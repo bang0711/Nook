@@ -22,7 +22,7 @@ fn the_taskbar_knows_the_installed_app() {
         windows::Win32::System::Com::CoTaskMemFree(Some(text.0.cast()));
         id
     };
-    assert!(include_str!("../Cargo.toml").contains(&format!("\nidentifier = \"{id}\"\n")), "{id}: the shortcuts have this one");
+    assert!(include_str!("../Cargo.toml").lines().any(|l| l == format!("identifier = \"{id}\"")), "{id}: the shortcuts have this one");
 }
 
 /// Windows: clips the overlay's window to rounded rectangles (`panels`: logical x, y, width, height), or back to
