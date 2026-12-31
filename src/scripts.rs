@@ -39,6 +39,9 @@ pub(crate) const TRANSLATE_JS: &str = asset!("js/translate.js");
 /// Reader mode (see the file). Main frame only.
 pub(crate) const READER_JS: &str = asset!("js/reader.js");
 
+/// Peek: a link opened over its page (see the file). Main frame only.
+pub(crate) const PEEK_JS: &str = asset!("js/peek.js");
+
 /// Picture in picture, run when asked for (platform::pip).
 #[cfg(target_os = "windows")]
 pub(crate) const PIP_JS: &str = asset!("js/pip.js");
@@ -55,6 +58,10 @@ pub(crate) const ICON_JS: &str = asset!("js/icon.js");
 /// YouTube's video ads (see the file). Every frame, so embeds on other sites are covered; it returns at once
 /// anywhere but YouTube.
 pub(crate) const YOUTUBE_JS: &str = asset!("js/youtube.js");
+
+/// The Chrome Web Store's own "Add" button (see the file).
+#[cfg(target_os = "windows")]
+pub(crate) const STORE_JS: &str = asset!("js/store.js");
 
 /// "Auto-redirect AMP pages" (see the file).
 pub(crate) const AMP_JS: &str = asset!("js/amp.js");

@@ -15,7 +15,7 @@ for pair in aarch64-apple-darwin:arm64 x86_64-apple-darwin:x86_64; do
   name=${pair##*:}
   echo "== macOS $name"
   rustup target add "$target" >/dev/null # no-op once installed; Intel is cross-built on Apple Silicon and back
-  RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort" cargo +nightly build --profile dist -Z build-std=std,panic_abort --target "$target"
+  RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none" cargo +nightly build --profile dist -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --target "$target"
   cp "target/$target/dist/nook" "$OUT/nook-macos-$name"
   if command -v cargo-packager >/dev/null; then
     rm -rf target/packages

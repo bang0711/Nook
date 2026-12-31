@@ -28,7 +28,11 @@ fn main() {
         for entry in fs::read_dir(Path::new("src").join(dir)).expect("src/ui, src/pages, src/js and src/styles exist") {
             let path = entry.expect("readable directory").path();
             let text = fs::read_to_string(&path).expect("pages and scripts are UTF-8");
-            fs::write(Path::new(&out).join(dir).join(path.file_name().unwrap()), inline(&minify(&text))).expect("OUT_DIR is writable");
+            let text = inline(&minify(&text));
+            let to = Path::new(&out).join(dir).join(path.file_name().unwrap());
+            // Pages are packed (page! in main.rs). The scripts for websites stay as they are: they're small, and always in use.
+            fs::write(to.with_added_extension("z"), miniz_oxide::deflate::compress_to_vec(text.as_bytes(), 10)).expect("OUT_DIR is writable");
+            fs::write(to, text).expect("OUT_DIR is writable");
         }
     }
 }

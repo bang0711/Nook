@@ -45,8 +45,8 @@ jobs:
       # Panics abort with no message: about 18% smaller. The installers below package this same binary.
       - name: Build
         env:
-          RUSTFLAGS: -Zunstable-options -Cpanic=immediate-abort
-        run: cargo +nightly-2026-12-22 build --locked --profile dist -Z build-std=std,panic_abort --target ${{ matrix.target }}
+          RUSTFLAGS: -Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none
+        run: cargo +nightly-2026-12-22 build --locked --profile dist -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --target ${{ matrix.target }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -99,8 +99,8 @@ jobs:
 
       - name: Build
         env:
-          RUSTFLAGS: -Zunstable-options -Cpanic=immediate-abort
-        run: cargo +nightly-2026-12-22 build --locked --profile dist -Z build-std=std,panic_abort --target aarch64-apple-darwin --target x86_64-apple-darwin
+          RUSTFLAGS: -Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none
+        run: cargo +nightly-2026-12-22 build --locked --profile dist -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --target aarch64-apple-darwin --target x86_64-apple-darwin
 
       - name: Installers
         run: |

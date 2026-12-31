@@ -108,7 +108,7 @@ impl Win {
         };
         #[cfg(target_os = "linux")]
         let (picture, (x, y, w, h)) = {
-            let ((left, w), top) = (self.page_span(), self.top());
+            let ((left, w), top) = (self.page_span(), self.page_top());
             (self.active_view().and_then(still), (left, top, w + GAP, self.host.size().1.saturating_sub(top)))
         };
         #[cfg(target_os = "macos")]

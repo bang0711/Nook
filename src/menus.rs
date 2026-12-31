@@ -309,7 +309,7 @@ impl Win {
         let sep = json!({ "sep": true });
         let mut items = Vec::new();
         if let Some(link) = web("link") {
-            items.extend([item("external", "Open link in new tab", format!("open:{link}")), item("split", "Open link in split view", format!("split-link:{link}")), copy("Copy link address", &link), sep.clone()]);
+            items.extend([item("external", "Open link in new tab", format!("open:{link}")), item("peek", "Peek at link", format!("peek-link:{link}")), item("split", "Open link in split view", format!("split-link:{link}")), copy("Copy link address", &link), sep.clone()]);
         }
         if let Some(image) = web("image") {
             items.extend([item("image", "Open image in new tab", format!("open:{image}")), copy("Copy image address", &image), sep.clone()]);
@@ -351,7 +351,7 @@ impl Win {
         // The page's coordinates are CSS pixels inside the page, which sits at the sidebar's edge and is zoomed.
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
-        let (x, y) = (at("x", self.page_span().0), at("y", self.top()));
+        let (x, y) = (at("x", self.page_span().0), at("y", self.page_top()));
         self.menu(Overlay::Menu, json!({ "items": items }), x, y, 280)?;
         self.page_menu = c["n"].as_u64();
         Ok(())
@@ -551,7 +551,7 @@ impl Win {
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
         let width = (c["w"].as_f64().unwrap_or(0.0) * zoom).clamp(260.0, 420.0) as u32;
         self.typing.2.clear(); // late address suggestions mustn't replace these
-        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true }), at("x", self.page_span().0), at("y", self.top()) + 4, width)?;
+        self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true }), at("x", self.page_span().0), at("y", self.page_top()) + 4, width)?;
         self.logins = true;
         Ok(())
     }

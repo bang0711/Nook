@@ -25,7 +25,7 @@ impl Win {
         let i = self.active;
         let Some(tab) = self.tabs.get(i) else { return Vec::new() };
         let web = is_web(&tab.url());
-        let split = self.partner().is_some();
+        let split = self.pair(self.active).is_some();
         let all = [
             (true, ("moon", "Dark theme", "set:theme=dark".into(), "dark|dark mode|dark theme|night mode|theme")),
             (true, ("sun", "Light theme", "set:theme=light".into(), "light|light mode|light theme|theme")),

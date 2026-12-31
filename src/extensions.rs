@@ -656,9 +656,14 @@ impl App {
             "ext-store" => {
                 let win = &self.wins[w];
                 let url = win.tabs.get(win.active).map(Tab::url).unwrap_or_default();
-                let (Some(id), Some(state), false) = (store_id(&url), self.s.extensions.store_button(&url), win.private) else { return Ok(true) };
+                let private = win.private;
+                let (Some(id), Some(state)) = (store_id(&url), self.s.extensions.store_button(&url)) else { return Ok(true) };
                 self.wins[w].open_page(&mut self.s, "extensions")?;
-                if state == "add" {
+                if private {
+                    // Only the store's own button gets here: the address bar's isn't shown.
+                    self.s.extensions.error = Some("Open the store in a normal window to add this: private windows have no extensions.".into());
+                    self.tell_extensions()?;
+                } else if state == "add" {
                     self.extension_message(w, "ext-get", &format!("store-{id}"))?;
                 }
             }

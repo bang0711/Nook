@@ -1,6 +1,6 @@
 [package]
 name = "nook"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2024"
 
 [dependencies]
@@ -14,7 +14,11 @@ sha2 = { version = "0.11", default-features = false }
 tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
 wry = { version = "0.58.2", default-features = false, features = ["os-webview", "devtools"] }
 
+# Unpacks Nook's own pages, which build.rs packs: they were a fifth of the program.
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
 [build-dependencies]
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 # Windows only (see build.rs): the app icon inside nook.exe.
 embed-resource = "3"
 
@@ -40,8 +44,8 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalizati
 [profile.dev]
 debug = "line-tables-only"
 
-# Small builds: `cargo build --profile dist` (about 1.3 MB on Linux, 1.15 MB on Windows; releases use
-# scripts/tiny.sh on top, about 0.93 MB on both).
+# Small builds: `cargo build --profile dist` (releases use
+# scripts/tiny.sh on top, about 1.6 MB).
 # Slower to compile (~50s), so day-to-day `cargo run --release` stays on the fast release profile.
 [profile.dist]
 inherits = "release"

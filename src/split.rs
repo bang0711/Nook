@@ -1,9 +1,12 @@
 //! Split view: two tabs side by side. The pair stays one: picking either tab shows both, any other tab shows alone.
+//! And Peek: a link opened in a tab that floats over the one it came from, whenever it's the active one.
 
 use crate::*;
 
 /// The least of the page's room each side gets.
 const LEAST: f64 = 0.2;
+/// The room around a peek: at its sides (the buttons are in the right one) at least, above and below.
+const PEEK: (u32, u32) = (72, 28);
 
 impl Win {
     /// The tabs side by side with tab `i` in it: left, right.
@@ -14,8 +17,18 @@ impl Win {
         Some((at(left)?, at(right)?))
     }
 
-    /// The tab on screen next to the active one.
+    /// The tab the active one floats over.
+    /// shortcut: alone, also if it's in split view itself, until the peek closes; place all three if that bothers someone.
+    pub(crate) fn under(&self) -> Option<usize> {
+        let tab = self.tabs.get(self.active).filter(|t| t.peek)?;
+        self.tabs.iter().position(|t| Some(t.id) == tab.opener && t.space == tab.space)
+    }
+
+    /// The tab on screen next to the active one, or under it.
     pub(crate) fn partner(&self) -> Option<usize> {
+        if let Some(under) = self.under() {
+            return Some(under);
+        }
         self.pair(self.active).map(|(l, r)| if l == self.active { r } else { l })
     }
 
@@ -31,6 +44,10 @@ impl Win {
         }
         let gap = if self.full { 0 } else { GAP };
         let all = w.saturating_sub(left + gap);
+        if self.under().is_some() {
+            let side = if i == self.active { PEEK.0.max(all / 12) } else { 0 };
+            return (left + side, all.saturating_sub(side * 2));
+        }
         let Some((l, _)) = self.pair(i) else { return (left, all) };
         let both = all.saturating_sub(gap);
         let first = (f64::from(both) * self.split_at).round() as u32;
@@ -42,24 +59,41 @@ impl Win {
         self.span(self.active, self.sidebar_w())
     }
 
+    /// And how far down.
+    pub(crate) fn page_top(&self) -> u32 {
+        self.top() + if self.under().is_some() && !self.solo() { PEEK.1 } else { 0 }
+    }
+
     /// Puts tab `i`'s page in its place beside a sidebar that's `left` px wide, including its rounded-corner layer.
     /// `sliding`: only moves it, while the sidebar's animation runs: it keeps its widest (rail) size, so the site lays
     /// out once instead of every frame. Its right edge briefly runs past the window.
     pub(crate) fn place_tab(&self, i: usize, left: u32, sliding: bool) -> wry::Result<()> {
         let Some(view) = self.tabs.get(i).and_then(|t| t.view.as_ref()) else { return Ok(()) };
-        let ((w, h), top) = (self.host.size(), if self.full { 0 } else { self.top() });
+        let ((w, h), room) = (self.host.size(), if self.full { 0 } else { self.top() });
+        let under = self.under().filter(|_| !self.solo());
+        let above = if under.is_some() { PEEK.1 } else { 0 };
+        let inset = if i == self.active { above } else { 0 };
+        let (top, tall) = (room + inset, h.saturating_sub(room + inset * 2 + if self.full { 0 } else { GAP }));
         let (mut x, width) = self.span(i, if sliding { RAIL_W } else { left });
         if sliding {
             x += left - RAIL_W;
         }
-        self.set_page_bounds(view, rect(x, top, width, h.saturating_sub(top + if self.full { 0 } else { GAP })))?;
+        self.set_page_bounds(view, rect(x, top, width, tall))?;
         if sliding {
             return view.evaluate_script(&format!("window.__nookLayout?.({x}, {top})"));
         }
+        let peek = match under {
+            Some(_) if i == self.active => json!(true),
+            Some(u) if i == u => {
+                let ((over, wide), from) = (self.span(self.active, left), x);
+                json!({ "x": over - from, "y": above, "w": wide, "h": tall.saturating_sub(above * 2), "zoom": self.tabs[i].zoom })
+            }
+            _ => Value::Null,
+        };
         // The glass's colours are the whole page area's: a side's inner corners have none.
-        let inner = self.pair(i).map(|(l, _)| if i == l { [1, 3] } else { [0, 2] });
+        let inner = self.pair(i).filter(|_| under.is_none()).map(|(l, _)| if i == l { [1, 3] } else { [0, 2] });
         let corners: Vec<_> = self.corners.iter().enumerate().map(|(k, c)| c.filter(|_| inner.is_none_or(|n| !n.contains(&k)))).collect();
-        view.evaluate_script(&format!("window.__nookLayout?.({x}, {top}, {}, {}); window.__nookCorners?.({})", w.saturating_sub(x + width), self.full, json!(corners)))
+        view.evaluate_script(&format!("window.__nookLayout?.({x}, {top}, {}, {}); window.__nookCorners?.({}); window.__nookPeek?.({peek})", w.saturating_sub(x + width), self.full || peek == true, json!(corners)))
     }
 
     /// The same for what's on screen: one tab, or two.
@@ -88,6 +122,30 @@ impl Win {
         self.pairs.push((left, right));
         self.select(s, self.active)?;
         self.layout()
+    }
+
+    /// A link to look at over the page you're on, and what to do with the one that's there.
+    pub(crate) fn peek_command(&mut self, s: &mut Shared, cmd: &str, arg: &str) -> wry::Result<()> {
+        let (here, under) = (self.tabs[self.active].id, self.under().map(|u| self.tabs[u].id));
+        match (cmd, under) {
+            // From the peek itself: there.
+            ("peek-link", Some(_)) if is_web(arg) => self.active_view().map_or(Ok(()), |v| v.load_url(arg))?,
+            ("peek-link", None) if is_web(arg) => {
+                self.open_as(s, Some(here), arg, true)?;
+                self.active_view().map_or(Ok(()), |v| v.focus())?;
+            }
+            ("peek-close", Some(_)) => drop(self.close(s, self.active)?),
+            ("peek-tab", Some(_)) => {
+                self.tabs[self.active].peek = false;
+                self.select(s, self.active)?;
+            }
+            ("peek-split", Some(under)) => {
+                self.tabs[self.active].peek = false;
+                self.join_pair(s, under, here)?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     pub(crate) fn split_command(&mut self, s: &mut Shared, cmd: &str, arg: &str) -> wry::Result<()> {

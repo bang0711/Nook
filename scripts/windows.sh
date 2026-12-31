@@ -13,8 +13,8 @@ OUT="/mnt/c/Users/$USER/AppData/Local/nook-target"
 mkdir -p "$OUT"
 case "$1" in
   tiny)
-    export WSLENV=RUSTFLAGS/w RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort"
-    "$CARGO" +nightly build --profile dist -Z build-std=std,panic_abort --target $TARGET --target-dir "$(wslpath -w "$OUT/tiny")"
+    export WSLENV=RUSTFLAGS/w RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none"
+    "$CARGO" +nightly build --profile dist -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --target $TARGET --target-dir "$(wslpath -w "$OUT/tiny")"
     BUILT="$OUT/tiny/$TARGET/dist/nook.exe" EXE=target/tiny/$TARGET/dist/nook.exe ;;
   setup) # the installer of the tiny build, into target/packages (used by scripts/release.sh; needs cargo-packager.exe)
     WSLENV="CARGO_TARGET_DIR/p${WSLENV:+:$WSLENV}" CARGO_TARGET_DIR="$OUT/tiny" "$CARGO" packager --profile dist --target $TARGET --formats nsis

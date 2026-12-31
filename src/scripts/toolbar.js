@@ -1302,6 +1302,7 @@ const SVG = {
   copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
   back: '<path d="M10 3 5 8l5 5"/>',
   forward: '<path d="m6 3 5 5-5 5"/>',
+  peek: '<rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="5" y="5.5" width="6" height="5" rx="1"/>',
   external: '<path d="M9 2.5h4.5V7m0-4.5L8 8m3.5 1.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>',
   image: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><circle cx="6" cy="6.5" r="1.2"/><path d="m3 12 3.5-3.5 2.5 2.5 2-2 2.5 2.5"/>',
   qr: '<rect x="2.5" y="2.5" width="4" height="4" rx=".5"/><rect x="9.5" y="2.5" width="4" height="4" rx=".5"/><rect x="2.5" y="9.5" width="4" height="4" rx=".5"/><path d="M9.5 9.5h1.5v1.5M13.5 9.5v4h-4M11 13.5"/>',

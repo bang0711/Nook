@@ -325,6 +325,6 @@ fn chip(target: &EventLoopWindowTarget<Msg>, s: &mut Shared, private: bool, at: 
         .with_focused(false)
         .with_transparent(true)
         .with_initialization_script(format!("window.__nookTab = {look};"))
-        .with_html(asset!("ui/chip.html"));
+        .with_html(page!("ui/chip.html"));
     Ok((host.build(page)?, host))
 }

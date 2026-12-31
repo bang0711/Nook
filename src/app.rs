@@ -663,6 +663,9 @@ impl App {
                     }
                     win.apply_site(&self.s, i); // it may have come from another site
                     win.apply_zoom(&self.s, i)?;
+                    if i == win.active && win.under().is_some() {
+                        win.place_tab(i, win.sidebar_w(), false)?; // Esc closes it from the start
+                    }
                     // The bookmarks bar comes or goes with the start page.
                     if i == win.active && win.bar_when == "newtab" {
                         win.place_pages(win.sidebar_w(), false)?;
@@ -716,7 +719,7 @@ impl App {
                 if let Some((w, _)) = self.find_tab(tab) {
                     self.wins[w].bar_keys = false;
                 }
-                if let Some((w, i)) = self.find_tab(tab).filter(|&(w, i)| self.wins[w].partner() == Some(i)) {
+                if let Some((w, i)) = self.find_tab(tab).filter(|&(w, i)| self.wins[w].partner() == Some(i) && self.wins[w].under().is_none()) {
                     self.wins[w].select(&mut self.s, i)?;
                 }
             }
@@ -912,6 +915,16 @@ impl App {
             let win = &mut self.wins[w];
             if let (true, Ok(c)) = (i == win.active && in_use(&win.host.window), serde_json::from_str::<Value>(arg)) {
                 win.context_menu(&self.s, &c)?;
+            }
+        } else if matches!(cmd, "peek-link" | "peek-close" | "peek-tab" | "peek-split") {
+            // PEEK_JS, in the page on top or the one under it.
+            if self.wins[w].on_screen(i) && in_use(&self.wins[w].host.window) {
+                self.wins[w].peek_command(&mut self.s, cmd, arg)?;
+            }
+        } else if cmd == "ext-store" {
+            // STORE_JS. Any page can post this; extension_command looks at the tab's address itself.
+            if i == self.wins[w].active && in_use(&self.wins[w].host.window) {
+                self.extension_command(w, cmd, "")?;
             }
         } else if cmd == "sourcetext" {
             // The reply to "source", from the tab that was asked, once.

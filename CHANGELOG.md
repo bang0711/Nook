@@ -2,6 +2,19 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.3.0
+
+### New
+- **Peek at a link**: Shift+click one, or right-click it and choose “Peek at link”, and it opens over the page you’re on. Esc or a click beside it closes it; its buttons make it a tab or put the two side by side.
+- **Stronger ad blocking**: Shields now also uses the lists’ finer rules, about 30,000 more. They stop ads that come from the site itself or from addresses it shares with other things, and hide the empty boxes ads leave on particular sites. On Windows, tabs that ads open are blocked too. If a site stops working, put Shields down there with its button.
+
+### Changed
+- Nook is about 14% smaller.
+- Windows: the Chrome Web Store’s own button now opens Nook’s window, as “Add to Nook” does, instead of Microsoft Edge’s “Allow extensions from other stores”.
+
+### Fixed
+- Windows: following a link to a site on the ad lists, a statistics service’s own page say, showed an error instead of the page.
+
 ## 2.2.0
 
 ### New

@@ -1,12 +1,13 @@
-//! Ad and tracker blocking, the lean half of what Brave does: EasyList and EasyPrivacy's whole-domain rules
-//! (`||ads.example^`, ~95k) block requests, and their page-wide hiding rules (`##.ad-banner`, ~14k) hide the
-//! empty ad slots left behind. Each engine does the work: WebKit content rules on Linux and macOS (compiled
-//! once, cached on disk by WebKit), a request filter and a stylesheet on Windows.
+//! Ad and tracker blocking, like Brave's: EasyList and EasyPrivacy's whole-domain rules (`||ads.example^`, ~100k) and
+//! finer ones (filters.rs, ~21k) block requests, and their hiding rules, for every page (`##.ad-banner`, ~14k) or
+//! one site (`news.example##.promo`, ~11k), hide the empty ad slots left behind. Each engine does the work: WebKit
+//! content rules on Linux and macOS (compiled once, cached on disk by WebKit), a request filter and stylesheets on Windows.
 //!
 //! Nook has no HTTP client of its own, so the toolbar page downloads the lists with fetch() (their servers
 //! allow it), every few days. Until the first download, the short built-in list below is used.
-// shortcut: whole-domain and page-wide rules only, no path rules (/ads/*.js, $script) or per-site hiding, so
-// ads a site serves from its own domain (YouTube's) still show. Upgrade to the adblock crate (+2.3 MB) for those.
+// shortcut: no rules that look at what a box says (`#?#…:has-text(Sponsored)`, ~300) or that run a script on the page
+// (`#$#`). Upgrade to the adblock crate (+2.3 MB) for those.
+use crate::filters::{self, Filters};
 use std::path::Path;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,18 +72,21 @@ pub fn configure(s: &crate::store::Settings) -> bool {
     AGGRESSIVE.swap(s.aggressive, Ordering::Relaxed) != s.aggressive
 }
 
-/// The downloaded lists, kept as two files in Nook's adblock folder, one rule per line, sorted.
+/// The downloaded lists, kept as files in Nook's adblock folder, one rule per line, sorted.
+#[derive(Default)]
 pub struct Rules {
     pub domains: Vec<String>,
+    /// The finer blocking rules and the exceptions (filters.rs), in lower case.
+    pub net: Vec<String>,
     pub hide: Vec<String>,
-    /// Hiding rules for YouTube only (EasyList's `youtube.com##…`): its ad cards and shopping shelves.
-    pub youtube: Vec<String>,
+    /// Hiding rules for some sites (`a.example,b.example##.promo`), and what stays on show there (`#@#`).
+    pub sites: Vec<String>,
 }
 
 /// Picks the rules Nook uses out of Adblock Plus filter lists; None unless every list looks like one.
 pub fn parse(lists: &[String]) -> Option<Rules> {
     use std::collections::BTreeSet;
-    let (mut block, mut allow, mut hide, mut unhide, mut youtube) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let (mut block, mut net, mut hide, mut unhide, mut sites) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for (i, list) in lists.iter().enumerate() {
         if !list.starts_with("[Adblock Plus") {
             if i < LISTS.len() {
@@ -90,27 +94,30 @@ pub fn parse(lists: &[String]) -> Option<Rules> {
             }
             continue; // an optional list that didn't download right doesn't hold up the others
         }
-        for line in list.lines().map(str::trim) {
-            if let Some(rest) = line.strip_prefix("@@||") {
-                // An exception for a domain, on any terms: never block it whole.
-                allow.extend(rest.split('^').next().filter(|d| valid_domain(d)));
-            } else if let Some(domain) = line.strip_prefix("||").and_then(|r| r.strip_suffix('^')) {
-                block.extend(Some(domain).filter(|d| valid_domain(d)));
+        for line in list.lines().map(str::trim).filter(|l| !l.starts_with(['!', '['])) {
+            if let Some(domain) = line.strip_prefix("||").and_then(|r| r.strip_suffix('^')).filter(|d| valid_domain(d)) {
+                block.insert(domain);
             } else if let Some(selector) = line.strip_prefix("##") {
                 hide.extend(Some(selector).filter(|s| valid_selector(s)));
-            } else if let Some((_, selector)) = line.split_once("#@#") {
-                unhide.insert(selector); // shown on some site: not hidden anywhere
-            } else if let Some((sites, selector)) = line.split_once("##") {
-                if sites.split(',').any(|s| s == "youtube.com" || s.ends_with(".youtube.com")) && !sites.contains('~') && valid_selector(selector) {
-                    youtube.insert(selector);
+            } else if let Some((on, selector)) = line.split_once("#@#") {
+                unhide.insert(selector); // shown on some site: not hidden on every page
+                sites.extend(Some(line).filter(|_| !on.is_empty() && valid_selector(selector)));
+            } else if let Some((on, selector)) = line.split_once("##") {
+                // Only for sites it names: "everywhere but there" isn't worth the risk.
+                sites.extend(Some(line).filter(|_| on.split(',').any(|s| !s.starts_with('~')) && valid_selector(selector)));
+            } else if !["#?#", "#$#", "#@?#", "#@$#"].iter().any(|mark| line.contains(mark)) {
+                let line = line.to_ascii_lowercase();
+                if filters::parse(&line).is_some() || filters::shows_all(&line).is_some_and(valid_domain) {
+                    net.insert(line);
                 }
             }
         }
     }
     let rules = Rules {
-        domains: block.difference(&allow).map(|d| d.to_string()).collect(),
+        domains: block.into_iter().map(String::from).collect(),
+        net: net.into_iter().collect(),
         hide: hide.difference(&unhide).map(|s| s.to_string()).collect(),
-        youtube: youtube.difference(&unhide).map(|s| s.to_string()).collect(),
+        sites: sites.into_iter().map(String::from).collect(),
     };
     (rules.domains.len() > 1000).then_some(rules) // a truncated download isn't worth swapping in
 }
@@ -130,7 +137,7 @@ fn read_lines(dir: &Path, name: &str) -> Vec<String> {
 
 /// The lists last downloaded, from the adblock folder (empty before the first download).
 fn saved_rules(dir: &Path) -> Rules {
-    Rules { domains: read_lines(dir, "domains.txt"), hide: read_lines(dir, "hide.txt"), youtube: read_lines(dir, "youtube.txt") }
+    Rules { domains: read_lines(dir, "domains.txt"), net: read_lines(dir, "net.txt"), hide: read_lines(dir, "hide.txt"), sites: read_lines(dir, "sites.txt") }
 }
 
 /// Saves freshly downloaded lists (`lists`: the JSON array of their texts, from toolbar.js's fetchLists) and
@@ -145,7 +152,8 @@ pub fn update(dir: &Path, lists: &str, wanted: &[&str], ready: Box<dyn FnOnce()>
         std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&tmp, lines.join("\n"))).and_then(|_| std::fs::rename(&tmp, &path))
     };
     let sources = wanted.iter().map(|u| u.to_string()).collect::<Vec<_>>();
-    if let Err(e) = save("hide.txt", &rules.hide).and_then(|_| save("youtube.txt", &rules.youtube)).and_then(|_| save("domains.txt", &rules.domains)).and_then(|_| save("lists.txt", &sources)) {
+    let files = [("hide.txt", &rules.hide), ("sites.txt", &rules.sites), ("net.txt", &rules.net), ("domains.txt", &rules.domains), ("lists.txt", &sources)];
+    if let Err(e) = files.into_iter().try_for_each(|(name, lines)| save(name, lines)) {
         eprintln!("nook: could not save ad blocking lists: {e}");
         return;
     }
@@ -165,7 +173,8 @@ pub fn should_fetch(dir: &Path, wanted: &[&str]) -> bool {
         return false;
     }
     NEXT_FETCH.set(Some(now + RETRY));
-    if read_lines(dir, "lists.txt") != wanted {
+    // Nook before 2.3 didn't keep net.txt.
+    if read_lines(dir, "lists.txt") != wanted || !dir.join("net.txt").exists() {
         return true;
     }
     let modified = std::fs::metadata(dir.join("domains.txt")).and_then(|m| m.modified());
@@ -229,9 +238,12 @@ impl Domains {
 /// The downloaded domains, for the Windows request filter.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 static LIST: RwLock<Domains> = RwLock::new(Domains::new());
-/// The downloaded hiding selectors, one per line, for the Windows stylesheet: page-wide, and YouTube's.
+/// The finer rules, for the same.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-static HIDE: RwLock<(String, String)> = RwLock::new((String::new(), String::new()));
+static NET: RwLock<Filters> = RwLock::new(Filters::new());
+/// The hiding rules for the Windows stylesheets: every page's selectors, the sites that don't get those, and each site's.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+static HIDE: RwLock<(String, Vec<String>, String)> = RwLock::new((String::new(), Vec::new(), String::new()));
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))] // used by the Windows filter and the tests
 pub fn blocked(url: &str) -> bool {
@@ -240,14 +252,31 @@ pub fn blocked(url: &str) -> bool {
     in_builtin(&host) || LIST.read().is_ok_and(|list| list.blocks(&host))
 }
 
-/// Whether the Windows filter blocks a request `url` made by the page at `page`: never with Shields down there,
-/// and in Standard mode only other sites' requests (the page's own site may use its listed domains), but for WALL.
+/// Whether the Windows filter blocks a request for `url`, of a `kind` in filters.rs, by the page at `page`, or by `from`: the frame in it
+/// that asks. Never with Shields down there. In Standard mode the page's own site may use its listed domains; the finer rules say
+/// themselves whose requests they're about.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-pub fn blocks(page: &str, url: &str) -> bool {
-    if DOWN.read().is_ok_and(|down| crate::store::listed(&down, page)) {
+pub fn blocks(page: &str, from: &str, url: &str, kind: u16) -> bool {
+    if !ENABLED.load(Ordering::Relaxed) || DOWN.read().is_ok_and(|down| crate::store::listed(&down, page)) {
         return false;
     }
-    url.split(['?', '#']).next().is_some_and(|u| u.contains(WALL)) || blocked(url) && (AGGRESSIVE.load(Ordering::Relaxed) || !crate::store::same_site(page, url))
+    if url.split(['?', '#']).next().is_some_and(|u| u.contains(WALL)) {
+        return true;
+    }
+    let host = crate::store::host(from).unwrap_or_default().to_ascii_lowercase();
+    let verdict = NET.read().ok().and_then(|net| net.verdict(url, &host, !crate::store::same_site(from, url), kind));
+    // A new tab is only for the finer rules: a link to a listed site is still yours to follow.
+    verdict.unwrap_or_else(|| kind != filters::POPUP && blocked(url) && (AGGRESSIVE.load(Ordering::Relaxed) || !crate::store::same_site(page, url)))
+}
+
+/// The selectors `rules` (Rules::sites) hide on `host`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn hidden_on<'a>(rules: &'a str, host: &str) -> Vec<&'a str> {
+    let on = |mark: &str| rules.lines().filter_map(|l| l.split_once(mark)).filter(|(sites, _)| filters::lists_site(sites.split(','), host)).map(|r| r.1).collect::<Vec<_>>();
+    let shown = on("#@#");
+    let mut hide = on("##");
+    hide.retain(|s| !shown.contains(s));
+    hide
 }
 
 /// The rules as WebKit content rules (the format Safari content blockers use), in lists of at most 50,000
@@ -265,34 +294,57 @@ pub fn webkit_rules(rules: &Rules, aggressive: bool) -> Vec<String> {
         let filter = format!("^[^:]+://+([^:/]+\\.)?{}[:/]", d.replace('.', "\\."));
         format!(r#"{{"trigger":{{"url-filter":{}{party}}},"action":{{"type":"block"}}}}"#, text(&filter))
     });
-    let wall = std::iter::once(format!(r#"{{"trigger":{{"url-filter":"^https?://[^?#]+{WALL}"}},"action":{{"type":"block"}}}}"#));
+    let (except, finer): (Vec<_>, Vec<_>) = rules.net.iter().filter_map(|l| filters::parse(l)).partition(|r| r.except);
+    let mut except: Vec<_> = except.iter().flat_map(|r| r.webkit()).collect();
+    except.push(format!(r#"{{"trigger":{{"url-filter":"^https?://[^?#]+{WALL}"}},"action":{{"type":"block"}}}}"#)); // no exception to this one
     // Web pages only, not Nook's own. WebKit skips any selector it can't parse, one rule each.
-    let hide = rules.hide.iter().map(|s| format!(r#"{{"trigger":{{"url-filter":"^https?://"}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s)));
-    let youtube = rules.youtube.iter().map(|s| format!(r#"{{"trigger":{{"url-filter":".*","if-domain":["*youtube.com"]}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s)));
-    let all: Vec<String> = block.chain(wall).chain(hide).chain(youtube).collect();
-    all.chunks(50_000).map(|chunk| format!("[{}]", chunk.join(","))).collect()
+    let hide = |s: &str, on: &str| format!(r#"{{"trigger":{{"url-filter":"^https?://"{on}}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s));
+    let all_shown: Vec<_> = rules.net.iter().filter_map(|l| filters::shows_all(l)).map(|d| format!("*{d}")).collect();
+    let but = if all_shown.is_empty() { Vec::new() } else { vec![format!(r#"{{"trigger":{{"url-filter":".*","if-domain":{}}},"action":{{"type":"ignore-previous-rules"}}}}"#, serde_json::json!(all_shown))] };
+    // shortcut: a site's own "#@#" is left out, as WebKit can't show one thing again; such a rule for the same site is rare.
+    let sites = rules.sites.iter().filter(|l| !l.contains("#@#")).filter_map(|l| l.split_once("##")).filter_map(|(on, selector)| {
+        let on: Vec<_> = on.split(',').filter(|d| !d.is_empty() && !d.ends_with(".*")).collect();
+        let named = !on.is_empty() && on.iter().all(|d| !d.starts_with('~')); // WebKit can't have both
+        named.then(|| hide(selector, &format!(r#","if-domain":{}"#, serde_json::json!(on.iter().map(|d| format!("*{d}")).collect::<Vec<_>>()))))
+    });
+    // An exception only undoes what's in the same list as it, so each gets them all.
+    let lists = |rules: Vec<String>, last: &[String]| rules.chunks(50_000 - last.len()).map(|chunk| format!("[{}]", chunk.iter().chain(last).map(String::as_str).collect::<Vec<_>>().join(","))).collect::<Vec<_>>();
+    let mut out = lists(block.chain(finer.iter().flat_map(|r| r.webkit())).collect(), &except);
+    out.extend(lists(rules.hide.iter().map(|s| hide(s, "")).collect(), &but));
+    out.extend(lists(sites.collect(), &[]));
+    out
 }
 
-/// The Windows stylesheet, as a script for each new tab; None until the lists have downloaded, or when off.
+/// The Windows stylesheet for every page, as a script for each new tab; None until the lists have downloaded, or when off.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn hide_script() -> Option<String> {
     let hide = HIDE.read().ok()?;
-    let (all, youtube) = &*hide;
-    if (all.is_empty() && youtube.is_empty()) || !ENABLED.load(Ordering::Relaxed) {
+    let (all, but, _) = &*hide;
+    if all.is_empty() || !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
-    // Nook's own pages aren't hidden from. One rule per selector:
-    // a selector Edge can't parse then drops only its own rule. Adopted, so it needs no <head> to exist yet.
+    // Nook's own pages aren't hidden from.
     let pages = crate::INTERNAL_PAGES.join("|");
-    let (all, youtube) = (serde_json::Value::from(all.as_str()), serde_json::Value::from(youtube.as_str()));
     // Not on sites with Shields down (as they were when the tab opened: the Shields switch reopens its tab).
-    let down = serde_json::Value::from(DOWN.read().ok()?.clone());
-    Some(format!(
-        "(() => {{ const h = location.hostname; if (/^nook\\.({pages})$/.test(h) || {down}.some((s) => h === s || h.endsWith('.' + s))) return; \
-         const list = (/(^|\\.)youtube\\.com$/.test(h) ? {all} + '\\n' + {youtube} : {all}).split('\\n').filter(Boolean); \
-         const s = new CSSStyleSheet(); s.replaceSync(list.map((x) => x + '{{display:none!important}}').join('')); \
-         document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }})()"
-    ))
+    let down = serde_json::json!(DOWN.read().ok()?.iter().chain(but).collect::<Vec<_>>());
+    Some(format!("(() => {{ const h = location.hostname; if (/^nook\\.({pages})$/.test(h) || {down}.some((s) => h === s || h.endsWith('.' + s))) return; {} }})()", style(all)))
+}
+
+/// The same for what's hidden on the site at `url` only, run as its page starts.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn site_script(url: &str) -> Option<String> {
+    let host = crate::store::host(url).filter(|_| crate::is_web(url) && crate::internal(url).is_none())?.to_ascii_lowercase();
+    let hide = HIDE.read().ok()?;
+    let hide = hidden_on(&hide.2, &host);
+    (!hide.is_empty()).then(|| format!("(() => {{ {} }})()", style(&hide.join("\n"))))
+}
+
+/// One rule per selector: one Edge can't parse then drops only its own rule. Adopted, so it needs no <head> to exist yet.
+fn style(selectors: &str) -> String {
+    format!(
+        "const s = new CSSStyleSheet(); s.replaceSync({}.split('\\n').map((x) => x + '{{display:none!important}}').join('')); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s];",
+        serde_json::Value::from(selectors)
+    )
 }
 
 /// Linux and macOS: WebKit caches the compiled lists on disk (as nook-ads-0, -1…), so they're compiled only
@@ -345,7 +397,7 @@ mod cached {
 
     pub fn rebuild(dir: &Path, rules: Rules, ready: Box<dyn FnOnce()>) {
         let _ = std::fs::remove_file(dir.join(STAMP)); // out of date until the new lists have compiled
-        let fallback = !rules.domains.is_empty() || !rules.hide.is_empty() || !rules.youtube.is_empty();
+        let fallback = !rules.domains.is_empty();
         let lists = RefCell::new(webkit_rules(&rules, AGGRESSIVE.load(Ordering::Relaxed)));
         drop(rules);
         let n = lists.borrow().len();
@@ -357,7 +409,7 @@ mod cached {
                 ready();
             } else if fallback {
                 eprintln!("nook: ad blocking lists failed to compile; using the built-in list");
-                rebuild(&dir, Rules { domains: Vec::new(), hide: Vec::new(), youtube: Vec::new() }, ready);
+                rebuild(&dir, Rules::default(), ready);
             } else {
                 eprintln!("nook: ad blocking rules failed to compile");
             }
@@ -550,9 +602,10 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    use super::{Domains, HIDE, LIST, Rules};
-    use std::path::Path;
-    use webview2_com::{Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler, take_pwstr};
+    use super::{Domains, HIDE, LIST, NET, Rules};
+    use crate::filters::{self, Filters};
+    use std::{cell::RefCell, path::Path, rc::Rc};
+    use webview2_com::{Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler, WebResourceRequestedEventHandler, take_pwstr};
     use windows::core::{PWSTR, w};
     use wry::{WebView, WebViewExtWindows};
 
@@ -561,28 +614,64 @@ mod platform {
     }
 
     pub fn rebuild(_dir: &Path, rules: Rules, ready: Box<dyn FnOnce()>) {
-        if let (Ok(mut list), Ok(mut hide)) = (LIST.write(), HIDE.write()) {
+        let but = rules.net.iter().filter_map(|l| filters::shows_all(l)).map(String::from).collect();
+        let net = Filters::of(rules.net.join("\n"));
+        if let (Ok(mut list), Ok(mut hide), Ok(mut finer)) = (LIST.write(), HIDE.write(), NET.write()) {
             *list = Domains::from_sorted(rules.domains.join("\n"));
-            *hide = (rules.hide.join("\n"), rules.youtube.join("\n"));
+            *hide = (rules.hide.join("\n"), but, rules.sites.join("\n"));
+            *finer = net;
         }
         ready();
+    }
+
+    fn kind(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> u16 {
+        match context {
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => filters::FRAME,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => filters::STYLE,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => filters::IMAGE,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_TEXT_TRACK => filters::MEDIA,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => filters::FONT,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => filters::SCRIPT,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_EVENT_SOURCE => filters::FETCH,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => filters::SOCKET,
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => filters::PING,
+            _ => filters::OTHER,
+        }
     }
 
     /// Installs the request filter once per webview; ENABLED decides per request, so `on` isn't needed here.
     /// `blocked` runs for each request it blocks (the Shields button's count).
     pub fn install(view: &WebView, blocked: impl Fn() + 'static) {
         let (webview, env) = (view.webview(), view.environment());
+        // Where the tab itself is going: that isn't blocked, only what pages ask for.
+        let going = Rc::new(RefCell::new(String::new()));
+        let to = going.clone();
+        let starts = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            let mut uri = PWSTR::null();
+            // SAFETY: as below.
+            unsafe { args.map_or(Ok(()), |a| a.Uri(&mut uri))? };
+            to.replace(take_pwstr(uri));
+            Ok(())
+        }));
         let handler = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
             let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
             if !super::ENABLED.load(super::Ordering::Relaxed) {
                 return Ok(());
             }
-            let (mut uri, mut page) = (PWSTR::null(), PWSTR::null());
+            let (mut uri, mut page, mut from, mut context) = (PWSTR::null(), PWSTR::null(), PWSTR::null(), Default::default());
             // SAFETY: COM calls on objects WebView2 handed us; `take_pwstr` frees the strings.
             unsafe {
-                args.Request()?.Uri(&mut uri)?;
+                let request = args.Request()?;
+                request.Uri(&mut uri)?;
+                args.ResourceContext(&mut context)?;
                 sender.Source(&mut page)?; // the top page's address, whichever frame asked
-                if super::blocks(&take_pwstr(page), &take_pwstr(uri)) {
+                let _ = request.Headers()?.GetHeader(w!("Referer"), &mut from); // the frame's, unless its site keeps it to itself
+                let (uri, page, from) = (take_pwstr(uri), take_pwstr(page), take_pwstr(from));
+                let kind = kind(context);
+                if kind == filters::FRAME && *going.borrow() == uri {
+                    return Ok(());
+                }
+                if super::blocks(&page, if from.is_empty() { &page } else { &from }, &uri, kind) {
                     args.SetResponse(&env.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?)?;
                     blocked();
                 }
@@ -595,21 +684,34 @@ mod platform {
             webview
                 .AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
                 .and_then(|_| webview.add_WebResourceRequested(&handler, &mut token))
+                .and_then(|_| webview.add_NavigationStarting(&starts, &mut token))
         };
         if let Err(e) = result {
             eprintln!("nook: ad blocking unavailable: {e}");
         }
     }
 
-    pub fn apply(_view: &WebView, _on: bool) {}
+    /// Whether the new window or tab a page wants is an ad's.
+    pub fn blocks_popup(opener: &ICoreWebView2, url: &str) -> bool {
+        let mut page = PWSTR::null();
+        // SAFETY: a COM call on the live webview that asks; `take_pwstr` frees the string.
+        let page = unsafe { opener.Source(&mut page) }.map(|_| take_pwstr(page)).unwrap_or_default();
+        super::blocks(&page, &page, url, filters::POPUP)
+    }
+
+    /// A page starts: what the lists hide on its site. (The rest is in each page already: hide_script.)
+    pub fn apply(view: &WebView, on: bool) {
+        if let Some(js) = view.url().ok().filter(|_| on).and_then(|url| super::site_script(&url)) {
+            let _ = view.evaluate_script(&js);
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
 pub use cached::{rebuild, recompile, start};
 pub use platform::apply;
 #[cfg(target_os = "windows")]
-pub use platform::{install, rebuild, start};
-
+pub use platform::{blocks_popup, install, rebuild, start};
 
 #[cfg(test)]
 mod tests {
@@ -622,30 +724,39 @@ mod tests {
         assert!(!blocked("https://notdoubleclick.net/"), "not a subdomain");
         assert!(!blocked("https://github.com/doubleclick.net"), "path doesn't count");
         let quoted = r#"a[title="x\y"]"#;
-        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules { domains: Vec::new(), hide: vec![".ad".into(), quoted.into()], youtube: vec!["#masthead-ad".into()] }, true)[0]).unwrap();
+        let lists = webkit_rules(&Rules { hide: vec![".ad".into(), quoted.into()], sites: vec!["youtube.com,~m.youtube.com##.no".into(), "youtube.com###masthead-ad".into(), "youtube.com#@#.x".into()], net: vec!["@@||a.example^$generichide".into(), "/ads/*.js$script".into(), "@@/ads/ok.js".into()], ..Rules::default() }, true);
+        assert_eq!(lists.len(), 3);
+        let [rules, hide, sites]: [serde_json::Value; 3] = std::array::from_fn(|i| serde_json::from_str(&lists[i]).unwrap());
         assert_eq!(rules[0]["trigger"]["url-filter"], "^[^:]+://+([^:/]+\\.)?33across\\.com[:/]");
         assert_eq!(rules[0]["action"]["type"], "block");
         let rules = rules.as_array().unwrap();
-        assert_eq!(rules[rules.len() - 3]["action"]["selector"], ".ad");
-        assert_eq!(rules[rules.len() - 2]["action"]["selector"], quoted, "escaped");
-        assert_eq!(rules[rules.len() - 2]["trigger"]["url-filter"], "^https?://");
-        assert_eq!(rules[rules.len() - 1]["trigger"]["if-domain"][0], "*youtube.com", "YouTube's only on YouTube");
+        let last: Vec<_> = rules[rules.len() - 3..].iter().map(|r| r["action"]["type"].as_str().unwrap()).collect();
+        assert_eq!(last, ["block", "ignore-previous-rules", "block"], "the finer rules, their exceptions, then WALL");
+        assert_eq!((&hide[0]["action"]["selector"], &hide[1]["action"]["selector"]), (&".ad".into(), &quoted.into()), "escaped");
+        assert_eq!(hide[1]["trigger"]["url-filter"], "^https?://");
+        assert_eq!((&hide[2]["action"]["type"], &hide[2]["trigger"]["if-domain"][0]), (&"ignore-previous-rules".into(), &"*a.example".into()));
+        assert_eq!(sites.as_array().unwrap().len(), 1);
+        assert_eq!(sites[0]["trigger"]["if-domain"][0], "*youtube.com", "YouTube's only on YouTube");
     }
 
     #[test]
-    fn parses_whole_domain_and_page_wide_rules_only() {
-        let mut list = String::from("[Adblock Plus 2.0]\n! comment\n||ads.example.com^\n||tracker.example^\n||safe.example^\n@@||safe.example^$document\n");
+    fn sorts_a_lists_rules() {
+        let mut list = String::from("[Adblock Plus 2.0]\n! comment\n||ads.example.com^\n||tracker.example^\n||safe.example^\n@@||safe.example/ok^\n@@||safe.example^$document\n/banner/*$image\n/^ads?[0-9]/\n");
         list += "||path.example/ads/\n||opts.example^$third-party\n||UPPER.example^\n||*.wild^\n";
         list += "##.ad-banner\n##div[id^=\"ad_\"]\n##.shown-somewhere\nsite.example#@#.shown-somewhere\nsite.example##.only-here\n##x{}\n##a;b\n";
-        list += "youtube.com###masthead-ad\nm.youtube.com,youtube.com##ytd-ad-slot-renderer\nexample.com,~youtube.com##.no\nyoutube.com#@#.shown-somewhere\n";
+        list += "youtube.com###masthead-ad\nm.youtube.com,youtube.com##ytd-ad-slot-renderer\nexample.com,~youtube.com##.no\na.example.com##.too\nexample.com#?#.x:has-text(Ad)\n~a.example##.everywhere-else\nyoutube.com#@#.shown-somewhere\n";
         list += &(0..1000).map(|i| format!("||filler{i}.example^\n")).collect::<String>();
         let rules = parse(&[list]).unwrap();
         assert!(rules.domains.contains(&"ads.example.com".into()) && rules.domains.contains(&"tracker.example".into()));
-        for gone in ["safe.example", "path.example", "opts.example", "UPPER.example", "*.wild"] {
-            assert!(!rules.domains.iter().any(|d| d.contains(gone)), "{gone}");
+        for finer in ["path.example", "opts.example", "UPPER.example", "*.wild"] {
+            assert!(!rules.domains.iter().any(|d| d.contains(finer)), "{finer}");
         }
+        assert_eq!(rules.net, ["/banner/*$image", "@@||safe.example/ok^", "||*.wild^", "||opts.example^$third-party", "||path.example/ads/", "||upper.example^"]);
         assert_eq!(rules.hide, ["##.ad-banner", "##div[id^=\"ad_\"]"].map(|s| s[2..].to_string()));
-        assert_eq!(rules.youtube, ["#masthead-ad", "ytd-ad-slot-renderer"], "YouTube's own, not other sites'");
+        let sites = rules.sites.join("\n");
+        assert_eq!(hidden_on(&sites, "www.youtube.com"), ["ytd-ad-slot-renderer", "#masthead-ad"], "YouTube's own, not other sites'");
+        assert_eq!((hidden_on(&sites, "site.example"), hidden_on(&sites, "notsite.example")), (vec![".only-here"], vec![]));
+        assert_eq!((hidden_on(&sites, "a.example.com"), hidden_on(&sites, "example.com")), (vec![".too", ".no"], vec![".no"]));
         assert!(rules.domains.windows(2).all(|w| w[0] < w[1]), "sorted, for Domains");
         assert!(parse(&["<html>".into()]).is_none(), "an error page isn't a list");
         assert!(parse(&["[Adblock Plus 2.0]\n||a.example^".into()]).is_none(), "a cut-off download isn't swapped in");
@@ -653,12 +764,12 @@ mod tests {
 
     #[test]
     fn standard_blocks_other_sites_only() {
-        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules { domains: Vec::new(), hide: Vec::new(), youtube: Vec::new() }, false)[0]).unwrap();
+        let rules: serde_json::Value = serde_json::from_str(&webkit_rules(&Rules::default(), false)[0]).unwrap();
         assert_eq!(rules[0]["trigger"]["load-type"][0], "third-party");
-        assert!(blocks("https://news.example/", "https://doubleclick.net/ad.js"));
-        assert!(!blocks("https://www.doubleclick.net/", "https://stats.doubleclick.net/x"), "the site's own, in Standard");
-        assert!(blocks("https://news.example/", "https://news.example/wp-json/navy/v1/tag?pid=1"), "the ad block wall, even from the site itself");
-        assert!(!blocks("https://news.example/", "https://news.example/wp-json/wp/v2/posts?from=/wp-json/navy/"), "the rest of WordPress isn't");
+        assert!(blocks("https://news.example/", "https://news.example/", "https://doubleclick.net/ad.js", filters::SCRIPT));
+        assert!(!blocks("https://www.doubleclick.net/", "https://www.doubleclick.net/", "https://stats.doubleclick.net/x", filters::SCRIPT), "the site's own, in Standard");
+        assert!(blocks("https://news.example/", "https://news.example/", "https://news.example/wp-json/navy/v1/tag?pid=1", filters::SCRIPT), "the ad block wall, even from the site itself");
+        assert!(!blocks("https://news.example/", "https://news.example/", "https://news.example/wp-json/wp/v2/posts?from=/wp-json/navy/", filters::SCRIPT), "the rest of WordPress isn't");
         let wall = rules.as_array().unwrap().last().unwrap();
         assert_eq!(wall["trigger"]["url-filter"], "^https?://[^?#]+/wp-json/navy/");
         assert!(wall["trigger"]["load-type"].is_null(), "the site's own too");
@@ -678,9 +789,11 @@ mod tests {
     #[test]
     fn rules_split_into_lists_webkit_accepts() {
         let domains = (0..60_000).map(|i| format!("d{i:05}.example")).collect();
-        let lists = webkit_rules(&Rules { domains, hide: Vec::new(), youtube: Vec::new() }, false);
-        assert_eq!(lists.len(), 2);
+        let lists = webkit_rules(&Rules { domains, ..Rules::default() }, false);
+        assert_eq!(lists.len(), 2, "{:?}", lists.iter().map(String::len).collect::<Vec<_>>());
         let first: serde_json::Value = serde_json::from_str(&lists[0]).unwrap();
         assert_eq!(first.as_array().unwrap().len(), 50_000);
+        let second: serde_json::Value = serde_json::from_str(&lists[1]).unwrap();
+        assert_eq!(second.as_array().unwrap().last(), first.as_array().unwrap().last(), "the exceptions are in both");
     }
 }

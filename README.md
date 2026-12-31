@@ -22,13 +22,14 @@ after Zen (tabs down the side) and the settings after Brave.
 - Workspaces: separate sets of tabs, for work and personal say, each with a name and colour
 - A sidebar as wide as you like: drag its edge
 - Split view: two tabs side by side, with a line between them to drag
+- Peek: Shift+click a link to open it over the page you're on, then close it, keep it as a tab or put the two side by side
 - A warning when a tab in the background keeps your processor busy or takes a lot of memory, with a way to unload it (Windows)
 - Memory saver, like Chrome's (off until you turn it on): tabs you haven't used for 15 minutes (or 1 or 4 hours) unload to free memory and reload when you go back. Pinned tabs, tabs playing sound and sites you choose stay active, so chats and mail keep notifying
 - A speaker on tabs playing sound (click it to mute), and mute for a tab or a whole site
 - Reopens your tabs from last time; private windows are never saved
 
 **Privacy** (Shields)
-- Shields, like Brave's: blocks ads and trackers with EasyList and EasyPrivacy (updated every few days, plus optional annoyance and regional lists), skips YouTube's video ads, stops many “turn off your ad blocker” walls, blocks third-party cookies and fingerprinting, can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
+- Shields, like Brave's: blocks ads and trackers and hides the boxes they leave, with EasyList and EasyPrivacy (updated every few days, plus optional annoyance and regional lists), skips YouTube's video ads, stops many “turn off your ad blocker” walls, blocks third-party cookies and fingerprinting, can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
 - Site permissions under the address bar's lock: location, camera, microphone, notifications, clipboard and sound (macOS: camera, microphone and sound; Linux: all but the clipboard)
 - Skips click-tracking redirects (Google, Facebook, YouTube and others) and AMP pages
 - Sites only see your main language, to make you harder to fingerprint
@@ -37,7 +38,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - Delete browsing data by time range, and choose how long history is kept
 
 **Extensions** (Windows)
-- Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus and Return YouTube Dislike in one click from their makers' GitHub releases, kept up to date; others with “Add to Nook” on their page in the Chrome Web Store, or from a `.zip` or `.crx` file (Manifest V3)
+- Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus and Return YouTube Dislike in one click from their makers' GitHub releases, kept up to date; others with “Add to Nook”, or the store’s own button, on their page in the Chrome Web Store, or from a `.zip` or `.crx` file (Manifest V3)
 - Nook says what each can do before adding it, and asks again if an update wants more. Nothing comes from the Chrome store without your click, so you check for new versions of those yourself
 - They can't reach Nook's own pages (passwords, history, settings) or its toolbar, and don't run in private windows
 
@@ -105,6 +106,7 @@ On macOS, use ⌘ for Ctrl. Settings › Keyboard shortcuts lists them and lets 
 | Ctrl+N / Ctrl+Shift+N | New window / new private window |
 | Ctrl+L | Search or type an address |
 | Ctrl+Tab, Ctrl+1…9 | Next tab, go to a tab |
+| Shift+click on a link | Peek at it over the page |
 | Ctrl+click, Shift+click on a tab | Pick several tabs, to drag, group, move or close together |
 | Alt+← / Alt+→ | Back / forward |
 | Ctrl+D | Bookmark the page |
@@ -137,7 +139,7 @@ cargo test
 
 The `dist` profile optimizes for size (`opt-level = "z"`, LTO, `panic = "abort"`, stripped), so it takes longer to
 compile. Releases go one step further with `scripts/tiny.sh`: nightly Rust rebuilds the standard library with the same
-settings and drops panic messages, for a binary about 18% smaller
+settings and drops panic messages, for a binary about a fifth smaller
 (`rustup toolchain install nightly --component rust-src` once).
 
 Scripts in `scripts/` cover the rest:
@@ -180,7 +182,7 @@ update itself any more, and everyone has to download the next version by hand.
 | `src/app.rs`, `src/window.rs` | The browser: windows, tabs, commands |
 | `src/tear.rs` | Dragging a tab, several or a group out into its own window, or into another one |
 | `src/picks.rs` | Several tabs picked at once: their menu and what it does |
-| `src/spaces.rs`, `src/split.rs` | Workspaces and split view |
+| `src/spaces.rs`, `src/split.rs` | Workspaces, and two tabs on screen: split view and Peek |
 | `src/heavy.rs` | Finding background tabs that use a lot |
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
 | `src/actions.rs` | What the address bar can do besides opening pages, and the tabs it switches to |
@@ -188,7 +190,7 @@ update itself any more, and everyone has to download the next version by hand.
 | `src/start.rs` | The start page as you arranged it |
 | `src/store.rs` | Settings, history and other saved data |
 | `src/bookmarks.rs` | Bookmarks and their folders |
-| `src/adblock.rs` | Ad and tracker blocking |
+| `src/adblock.rs`, `src/filters.rs` | Ad and tracker blocking, and matching the lists' finer rules |
 | `src/site.rs` | Site permissions, muting and the tabs' speaker |
 | `src/shields.rs` | Shields' page protections: script blocking and fingerprint randomizing |
 | `src/secure.rs` | "Always use secure connections": https:// first, a warning before http:// |

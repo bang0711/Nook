@@ -50,6 +50,8 @@ pub(crate) struct Tab {
     pub(crate) reader: u8,
     /// The tab whose page it was opened from (see beside()).
     pub(crate) opener: Option<u32>,
+    /// It floats over its opener (split.rs), until you make it a tab like the others.
+    pub(crate) peek: bool,
     pub(crate) loading: bool,
     /// Its page put something, a video say, in full screen (platform::watch_fullscreen).
     pub(crate) full: bool,
@@ -165,7 +167,7 @@ fn beside(tabs: &[Tab], opener: u32) -> usize {
 
 impl Tab {
     pub(crate) fn new(id: u32, url: &str) -> Tab {
-        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), titled: Default::default(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, space: 0, reader: 0, opener: None, loading: false, full: false, going: None, zoom: 1.0, blocked: Blocked::default(), translation: Default::default(), #[cfg(not(target_os = "macos"))] history: Default::default() }
+        Tab { id, view: None, url: url.into(), title: String::new(), icon: String::new(), last_used: Instant::now(), titled: Default::default(), playing: false, speaker: false, sounds: 0, muted: false, loud: None, pinned: false, group: None, space: 0, reader: 0, opener: None, peek: false, loading: false, full: false, going: None, zoom: 1.0, blocked: Blocked::default(), translation: Default::default(), #[cfg(not(target_os = "macos"))] history: Default::default() }
     }
 
     /// Whether there's a page to go back and forward to, for the toolbar's buttons.
@@ -601,7 +603,7 @@ pub(crate) fn apart(builder: WebViewBuilder, private: bool) -> WebViewBuilder {
 /// about 11 MB for as long as Nook runs.
 fn toolbar(builder: WebViewBuilder, private: bool) -> WebViewBuilder {
     let builder = apart(builder, private);
-    let html = asset!("ui/toolbar.html");
+    let html = page!("ui/toolbar.html");
     if cfg!(not(target_os = "windows")) {
         return builder.with_html(html);
     }
@@ -853,8 +855,13 @@ impl Win {
 
     /// The same for a link and the like in tab `opener`: next to that tab, and in its group.
     pub(crate) fn open_from(&mut self, s: &mut Shared, opener: Option<u32>, url: &str) -> wry::Result<()> {
+        self.open_as(s, opener, url, false)
+    }
+
+    /// The same, or with `peek` over that tab.
+    pub(crate) fn open_as(&mut self, s: &mut Shared, opener: Option<u32>, url: &str, peek: bool) -> wry::Result<()> {
         let (group, space) = self.tabs.iter().find(|t| Some(t.id) == opener).map_or((None, self.space), |t| (t.group, t.space));
-        let mut tab = Tab { zoom: s.zoom(self.private, url), opener, group, space, ..Tab::new(s.next_tab, url) };
+        let mut tab = Tab { zoom: s.zoom(self.private, url), opener, peek, group, space, ..Tab::new(s.next_tab, url) };
         let id = tab.id;
         s.next_tab += 1;
         tab.view = Some(self.build_view(s, id, url, tab.zoom, tab.blocked.clone())?);
@@ -883,6 +890,10 @@ impl Win {
         #[cfg(target_os = "windows")]
         if let Some(js) = adblock::hide_script() {
             builder = builder.with_initialization_script(js);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            builder = builder.with_initialization_script(STORE_JS);
         }
         // shortcut: set when the tab opens, so switching these reaches open tabs only once they reopen.
         // Shields' page protections, in every frame (shields.rs).
@@ -934,6 +945,7 @@ impl Win {
                 .with_initialization_script(PASSWORDS_JS)
                 .with_initialization_script(TRANSLATE_JS)
                 .with_initialization_script(READER_JS)
+                .with_initialization_script(PEEK_JS)
                 .with_ipc_handler(move |req| drop(p4.send_event(Msg::Page(id, req.into_body()))))
                 // "Auto-redirect tracking URLs" and Google's AMP viewer: go straight to where the link leads.
                 // Then "Always use secure connections" (secure.rs).
@@ -946,6 +958,10 @@ impl Win {
                 // Sign-in popups (window.open with a size) open as real popups, so they can talk back to the
                 // page that opened them. Links that ask for a new window get a new tab instead.
                 .with_new_window_req_handler(move |url, features| {
+                    #[cfg(target_os = "windows")]
+                    if adblock::blocks_popup(&features.opener.webview, &url) {
+                        return NewWindowResponse::Deny;
+                    }
                     if features.size.is_some() {
                         return NewWindowResponse::Allow;
                     }
@@ -1029,7 +1045,7 @@ impl Win {
             self.reorder(|_, _| {});
             i = self.tabs.iter().position(|t| t.id == id).unwrap_or(0);
         }
-        if self.partner() == Some(i) && self.tabs[i].view.is_some() {
+        if self.partner() == Some(i) && self.under().is_none() && self.tabs[i].view.is_some() {
             return self.cross(s, i); // it's on screen already
         }
         let now = Instant::now();
@@ -1118,6 +1134,11 @@ impl Win {
             }
         }
         self.leaving = None;
+        if let (Some(over), Some(under)) = (self.active_view(), self.under().and_then(|u| self.tabs[u].view.as_ref())) {
+            stack_under(under, over);
+            #[cfg(not(target_os = "windows"))]
+            [Some(over), self.overlay.get()].into_iter().flatten().try_for_each(|v| self.host.raise(v))?;
+        }
         Ok(())
     }
 
@@ -1316,6 +1337,7 @@ impl Win {
         let (id, view) = (tab.id, unload(&mut tab));
         let back = if i == self.active { back_to(&self.tabs, &tab, i) } else { None };
         if internal(&tab.url) != Some("newtab") {
+            tab.peek = false; // it comes back as a tab
             tabs.push((i, tab));
         }
         if self.tabs.is_empty() {
@@ -1975,6 +1997,7 @@ impl Win {
                 self.reorder(|tabs, _| tabs[i].pinned = !tabs[i].pinned);
                 self.render(s)?;
             }
+            "peek-link" | "peek-close" | "peek-tab" | "peek-split" => self.peek_command(s, cmd, arg)?,
             "split" | "split-link" | "unsplit" | "split-at" | "split-done" => self.split_command(s, cmd, arg)?,
             "reader" => self.active_view().map_or(Ok(()), |v| {
                 v.focus()?; // so Esc and the arrow keys reach it

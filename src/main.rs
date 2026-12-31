@@ -1,11 +1,16 @@
 // Release builds on Windows: no console window next to the browser. Debug builds keep it for error output.
 #![recursion_limit = "256"] // Settings::to_json's json! has more keys than the default allows
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-/// A page (src/ui, src/pages, with its CSS and JavaScript in it), src/styles/base.css or a script from src/js, as
-/// build.rs made it: no comments or indentation.
+/// A script from src/js, or a style sheet, as build.rs made it: no comments or indentation.
 macro_rules! asset {
     ($path:literal) => {
         include_str!(concat!(env!("OUT_DIR"), "/", $path))
+    };
+}
+/// The same for a page (src/ui, src/pages, with its CSS and JavaScript in it) or base.css, which are packed: a String.
+macro_rules! page {
+    ($path:literal) => {
+        crate::pages::unpack(include_bytes!(concat!(env!("OUT_DIR"), "/", $path, ".z")))
     };
 }
 
@@ -17,6 +22,7 @@ mod default;
 mod dialogs;
 mod downloads;
 mod extensions;
+mod filters;
 mod heavy;
 mod import;
 mod keys;

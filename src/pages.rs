@@ -106,10 +106,15 @@ pub(crate) fn paint(accent: &str) -> String {
     format!("document.documentElement.dataset.accent = {}", json!(accent))
 }
 
+/// What page! packed (build.rs).
+pub(crate) fn unpack(packed: &[u8]) -> String {
+    miniz_oxide::inflate::decompress_to_vec(packed).ok().and_then(|text| String::from_utf8(text).ok()).unwrap_or_default()
+}
+
 /// `html`, one of Nook's pages, with the look they share.
 fn dress(html: &str) -> String {
     let accent = ACCENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let html = html.replacen(BASE_LINK, &format!("<style>\n{}</style>", asset!("styles/base.css")), 1);
+    let html = html.replacen(BASE_LINK, &format!("<style>\n{}</style>", page!("styles/base.css")), 1);
     html.replacen("<html>", &format!("<html data-accent=\"{accent}\">"), 1).replacen("</head>", &format!("<style>\n{}</style>\n</head>", asset!("styles/accent.css")), 1)
 }
 
@@ -117,7 +122,7 @@ fn dress(html: &str) -> String {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn failed_page(url: &str, why: &str) -> String {
     let state = json!({ "url": url, "why": why }).to_string().replace('<', "\\u003c");
-    dress(asset!("pages/failed.html")).replacen("/*STATE*/{}", &state, 1)
+    dress(&page!("pages/failed.html")).replacen("/*STATE*/{}", &state, 1)
 }
 
 /// How a page asks for the look they share; build.rs has put its own CSS in already.
@@ -146,38 +151,38 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
                 // The first three lists are annoyances, the rest regional (store::FILTERS' order).
                 "filters": store::FILTERS.iter().enumerate().map(|(i, f)| json!({ "id": f.0, "name": f.1, "about": f.2, "regional": i >= 3 })).collect::<Vec<_>>(), "folder": store::config_dir(), "download_place": downloads::place(&settings), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
             });
-            asset!("pages/settings.html").replacen("/*STATE*/{}", &data(state), 1)
+            page!("pages/settings.html").replacen("/*STATE*/{}", &data(state), 1)
         }
         Some("source") => {
             let (url, text) = SOURCE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            asset!("pages/source.html").replacen("/*SOURCE*/{}", &data(json!({ "url": url, "text": text })), 1)
+            page!("pages/source.html").replacen("/*SOURCE*/{}", &data(json!({ "url": url, "text": text })), 1)
         }
-        Some("downloads") => asset!("pages/downloads.html").replacen("/*DOWNLOADS*/[]", &data(Value::Array(list("downloads.json"))), 1),
+        Some("downloads") => page!("pages/downloads.html").replacen("/*DOWNLOADS*/[]", &data(Value::Array(list("downloads.json"))), 1),
         Some("history") => {
             // History keeps few icons; the start page's sites list has one per site.
-            asset!("pages/history.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1).replacen("/*HISTORY*/[]", &data(Value::Array(list("history.json"))), 1)
+            page!("pages/history.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1).replacen("/*HISTORY*/[]", &data(Value::Array(list("history.json"))), 1)
         }
         Some("bookmarks") => {
             let mut marks = list("bookmarks.json");
             bookmarks::tidy(&mut marks);
-            asset!("pages/bookmarks.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1).replacen("/*BOOKMARKS*/[]", &data(Value::Array(marks)), 1)
+            page!("pages/bookmarks.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1).replacen("/*BOOKMARKS*/[]", &data(Value::Array(marks)), 1)
         }
         // Its logins come after it loads ("pw-list"), so the page's source never holds a password.
-        Some("passwords") => asset!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
-        Some("extensions") => asset!("pages/extensions.html").to_string(), // its list comes after it loads ("ext-list")
-        Some("insecure") => asset!("pages/insecure.html").to_string(),
-        Some("crashed") => asset!("pages/crashed.html").to_string(),
+        Some("passwords") => page!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
+        Some("extensions") => page!("pages/extensions.html"), // its list comes after it loads ("ext-list")
+        Some("insecure") => page!("pages/insecure.html"),
+        Some("crashed") => page!("pages/crashed.html"),
         Some("welcome") => {
             let sources: Vec<_> = import::sources().iter().map(|s| json!({ "id": s.id, "name": s.name, "logo": browser_logo(s.id) })).collect();
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
             let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
             let state = json!({ "sources": sources, "engines": engines, "search": settings.search });
-            asset!("pages/welcome.html").replacen("/*STATE*/{}", &data(state), 1)
+            page!("pages/welcome.html").replacen("/*STATE*/{}", &data(state), 1)
         }
         _ => {
             let start = start::read(&store::file("start.json").map(|p| store::read(&p)).unwrap_or_default());
             let state = json!({ "tiles": start::tiles(&start, &list("sites.json")), "background": start["background"], "most": start["most"], "picture": start::picture() });
-            asset!("pages/newtab.html").replacen("/*STATE*/{}", &data(state), 1)
+            page!("pages/newtab.html").replacen("/*STATE*/{}", &data(state), 1)
         }
     };
     let html = dress(&html);
