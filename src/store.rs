@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 pub const MAX_SITES: usize = 100;
 /// The newest history entries, in history.json: rewritten per page visit and read for each suggestion, so it stays small.
 /// The ones before them move to older_file(), which only grows by a line.
-/// shortcut: address bar suggestions only know these; search the older ones too if that's missed.
 pub const MAX_HISTORY: usize = 1000;
 
 /// The config folder: XDG_CONFIG_HOME, APPDATA, ~/Library/Application Support on macOS, or ~/.config.
@@ -69,12 +68,44 @@ pub const SUGGEST: &[(&str, &str)] = &[
     ("ecosia", "https://ac.ecosia.org/autocomplete?type=list&q="),
 ];
 
+/// Search shortcuts a new Nook has: [what's typed first, name, address with %s for the words].
+const SEARCH_KEYS: &[[&str; 3]] = &[
+    ["w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search=%s"],
+    ["yt", "YouTube", "https://www.youtube.com/results?search_query=%s"],
+    ["gh", "GitHub", "https://github.com/search?q=%s"],
+    ["rd", "Reddit", "https://www.reddit.com/search/?q=%s"],
+    ["maps", "Google Maps", "https://www.google.com/maps/search/%s"],
+];
+
+/// The search shortcuts among `list`: valid ones only, each once, at most 100. The settings page checks the same.
+fn search_keys(list: &Value) -> Vec<[String; 3]> {
+    let mut keys: Vec<[String; 3]> = Vec::new();
+    for item in list.as_array().into_iter().flatten() {
+        let [key, name, url] = [0, 1, 2].map(|i| item[i].as_str().unwrap_or("").trim().to_string());
+        let key = key.to_lowercase();
+        let ok = (1..=20).contains(&key.chars().count()) && (1..=60).contains(&name.chars().count()) && url.len() <= 500 && url.contains("%s") && origin(&url).is_some();
+        if ok && !(key.contains(char::is_whitespace) || url.contains(char::is_whitespace) || keys.iter().any(|k| k[0] == key)) {
+            keys.push([key, name, url]);
+        }
+    }
+    keys.truncate(100);
+    keys
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
     pub sidebar_collapsed: bool,
+    /// How wide the full sidebar is, in CSS pixels: within SIDEBAR.
+    pub sidebar_width: u32,
     /// An id from ENGINES, for normal windows and for private ones.
     pub search: String,
     pub search_private: String,
+    /// "w cats" searches Wikipedia for cats (see SEARCH_KEYS).
+    pub search_keys: Vec<[String; 3]>,
+    /// Sites with a zoom of their own (zoom_site).
+    pub zooms: BTreeMap<String, f64>,
+    /// Keyboard shortcuts you changed (keys.rs): command -> its keys, "" for none.
+    pub keys: BTreeMap<String, String>,
     pub block_ads: bool,
     /// Shields. Aggressive: ads and trackers are blocked on a site's own domains too, not only on others'.
     pub aggressive: bool,
@@ -134,6 +165,9 @@ pub struct Settings {
     pub download_show: bool,
     /// Appearance: one of THEMES ("system" follows the computer's light or dark mode).
     pub theme: String,
+    /// The colour of highlights, buttons and links: one of window::GROUP_COLORS. Instead, the workspace's, with `accent_space`.
+    pub accent: String,
+    pub accent_space: bool,
     /// One of TAB_LAYOUTS: tabs in the sidebar, or in a row at the top of the window.
     pub tab_layout: String,
     /// One of BOOKMARKS_BARS: when the bookmarks bar shows.
@@ -301,6 +335,9 @@ pub const SECURE: &[&str] = &["off", "public", "all"];
 /// Settings › Appearance › Theme.
 pub const THEMES: &[&str] = &["system", "light", "dark"];
 
+/// The sidebar's narrowest and widest, and MIN and MAX in toolbar.js's grip.
+pub const SIDEBAR: std::ops::RangeInclusive<u32> = 180..=400;
+
 /// Settings › Appearance › Tab layout.
 pub const TAB_LAYOUTS: &[&str] = &["vertical", "horizontal"];
 /// When the bookmarks bar shows: always, only on the start page, or never.
@@ -386,8 +423,12 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             sidebar_collapsed: false,
+            sidebar_width: crate::window::SIDEBAR_W,
             search: "duckduckgo".into(),
             search_private: "duckduckgo".into(),
+            search_keys: SEARCH_KEYS.iter().map(|k| k.map(String::from)).collect(),
+            zooms: BTreeMap::new(),
+            keys: BTreeMap::new(),
             block_ads: true,
             aggressive: false,
             block_scripts: false,
@@ -418,6 +459,8 @@ impl Default for Settings {
             js_optimize: true,
             download_show: true,
             theme: "system".into(),
+            accent: crate::window::GROUP_COLORS[0].into(),
+            accent_space: false,
             tab_layout: "vertical".into(),
             bookmarks_bar: "always".into(),
             home_button: false,
@@ -446,8 +489,12 @@ impl Settings {
         let engine = |key: &str| v[key].as_str().filter(|s| ENGINES.iter().any(|e| e.0 == *s)).map(String::from);
         Settings {
             sidebar_collapsed: v["sidebar_collapsed"].as_bool().unwrap_or(d.sidebar_collapsed),
+            sidebar_width: v["sidebar_width"].as_u64().map(|n| n as u32).filter(|n| SIDEBAR.contains(n)).unwrap_or(d.sidebar_width),
             search: engine("search").unwrap_or(d.search),
             search_private: engine("search_private").unwrap_or(d.search_private),
+            search_keys: if v["search_keys"].is_array() { search_keys(&v["search_keys"]) } else { d.search_keys },
+            zooms: v["zooms"].as_object().into_iter().flatten().filter_map(|(site, z)| Some((site.clone(), z.as_f64().filter(|z| (0.25..=5.0).contains(z))?))).collect(),
+            keys: crate::keys::read(&v["keys"]),
             block_ads: v["block_ads"].as_bool().unwrap_or(d.block_ads),
             aggressive: v["aggressive"].as_bool().unwrap_or(d.aggressive),
             block_scripts: v["block_scripts"].as_bool().unwrap_or(d.block_scripts),
@@ -478,6 +525,8 @@ impl Settings {
             js_optimize: v["js_optimize"].as_bool().unwrap_or(d.js_optimize),
             download_show: v["download_show"].as_bool().unwrap_or(d.download_show),
             theme: v["theme"].as_str().filter(|t| THEMES.contains(t)).map_or(d.theme, String::from),
+            accent: v["accent"].as_str().filter(|c| crate::window::GROUP_COLORS.contains(c)).map_or(d.accent, String::from),
+            accent_space: v["accent_space"].as_bool().unwrap_or(d.accent_space),
             tab_layout: v["tab_layout"].as_str().filter(|t| TAB_LAYOUTS.contains(t)).map_or(d.tab_layout, String::from),
             bookmarks_bar: v["bookmarks_bar"].as_str().filter(|t| BOOKMARKS_BARS.contains(t)).map_or(d.bookmarks_bar, String::from),
             hidden_buttons: v["hidden_buttons"].as_array().map_or(d.hidden_buttons, |a| buttons(a.iter().filter_map(Value::as_str))),
@@ -529,7 +578,7 @@ impl Settings {
 
     pub fn to_json(&self) -> Value {
         json!({
-            "sidebar_collapsed": self.sidebar_collapsed, "search": self.search, "search_private": self.search_private, "block_ads": self.block_ads, "restore": self.restore,
+            "sidebar_collapsed": self.sidebar_collapsed, "sidebar_width": self.sidebar_width, "keys": self.keys, "search": self.search, "search_private": self.search_private, "search_keys": self.search_keys, "zooms": self.zooms, "block_ads": self.block_ads, "restore": self.restore,
             "history_days": self.history_days, "webrtc": self.webrtc, "amp": self.amp, "debounce": self.debounce,
             "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "memory_saver": self.memory_saver, "sleep_minutes": self.sleep_minutes, "keep_active": self.keep_active, "heavy_tabs": self.heavy_tabs, "spaces": crate::spaces::json(&self.spaces),
             "aggressive": self.aggressive, "block_scripts": self.block_scripts, "fingerprinting": self.fingerprinting, "cookies": self.cookies,
@@ -537,7 +586,7 @@ impl Settings {
             "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
             "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
             "translate_with": self.translate_with, "translate_to": self.translate_to, "translate_server": self.translate_server, "translate_offer": self.translate_offer,
-            "theme": self.theme, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "toolbar_glass": self.toolbar_glass, "page_zoom": self.page_zoom,
+            "theme": self.theme, "accent": self.accent, "accent_space": self.accent_space, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "toolbar_glass": self.toolbar_glass, "page_zoom": self.page_zoom,
         })
     }
 
@@ -546,6 +595,15 @@ impl Settings {
         match key {
             "search" if ENGINES.iter().any(|e| e.0 == value) => self.search = value.into(),
             "search_private" if ENGINES.iter().any(|e| e.0 == value) => self.search_private = value.into(),
+            // The whole list, as JSON.
+            "search_keys" => match serde_json::from_str::<Value>(value) {
+                Ok(list) if list.is_array() => self.search_keys = search_keys(&list),
+                _ => return false,
+            },
+            "keys" => match serde_json::from_str::<Value>(value) { // the whole list too
+                Ok(list) if list.is_object() => self.keys = crate::keys::read(&list),
+                _ => return false,
+            },
             "block_ads" => self.block_ads = value == "1",
             "trackers" => match value {
                 "off" => self.block_ads = false,
@@ -580,6 +638,8 @@ impl Settings {
             },
             "dnt" => self.dnt = value == "1",
             "theme" if THEMES.contains(&value) => self.theme = value.into(),
+            "accent" if crate::window::GROUP_COLORS.contains(&value) => self.accent = value.into(),
+            "accent_space" => self.accent_space = value == "1",
             "tab_layout" if TAB_LAYOUTS.contains(&value) => self.tab_layout = value.into(),
             "bookmarks_bar" if BOOKMARKS_BARS.contains(&value) => self.bookmarks_bar = value.into(),
             "hidden_buttons" => self.hidden_buttons = buttons(value.split(',')), // the whole list, comma-separated
@@ -617,6 +677,19 @@ impl Settings {
 
     pub fn search_url(&self, private: bool) -> &'static str {
         self.engine(private).2
+    }
+
+    /// Where a search shortcut and some words ("w cats") lead: [the words, the shortcut's name, the address].
+    pub fn keyed(&self, input: &str) -> Option<[String; 3]> {
+        let (key, words) = input.trim().split_once(char::is_whitespace)?;
+        let [_, name, url] = self.search_keys.iter().find(|k| k[0] == key.to_lowercase())?;
+        let words = words.trim();
+        Some([words.into(), name.clone(), url.replace("%s", &encode_query(words).replace('+', "%20"))]) // %20 works in a path too
+    }
+
+    /// Where the address bar goes for what was typed in it.
+    pub fn go_url(&self, input: &str, private: bool) -> String {
+        self.keyed(input).map_or_else(|| to_url(input, self.search_url(private)), |[.., url]| url)
     }
 }
 
@@ -679,6 +752,12 @@ pub fn encode_query(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+/// What a page's zoom is kept under: its host. Your own files share one ("file").
+pub fn zoom_site(url: &str) -> Option<String> {
+    let host = host(url).or(url.split_once(':').map(|u| u.0))?.to_ascii_lowercase();
+    Some(host.strip_prefix("www.").unwrap_or(&host).to_string())
 }
 
 /// The site a page belongs to, as `https://host/`. None for anything but web pages.
@@ -919,6 +998,30 @@ pub fn suggest(history: &[Value], query: &str, limit: usize) -> Vec<Value> {
         .collect()
 }
 
+/// The same from the entries older than history.json's, one per URL. There can be very many, so only lines with the words
+/// in them are parsed. For a thread: it still takes a moment.
+pub fn suggest_older(history: &Path, query: &str, limit: usize, now: u64, keep_days: u32) -> Vec<Value> {
+    // As they are in the file: in JSON, with a backslash before quotes.
+    let words: Vec<String> = query.to_lowercase().split_whitespace().map(|w| Value::from(w).to_string().trim_matches('"').to_string()).collect();
+    let cutoff = history_cutoff(now, keep_days);
+    let text = std::fs::read(older_file(history)).unwrap_or_default();
+    let mut found: Vec<Value> = Vec::new();
+    for line in String::from_utf8_lossy(&text).lines().rev() {
+        if found.len() == limit {
+            break;
+        }
+        let lower = line.to_lowercase();
+        if !words.iter().all(|w| lower.contains(w.as_str())) {
+            continue;
+        }
+        let Ok(e) = serde_json::from_str::<Value>(line) else { continue };
+        if time(&e) >= cutoff && !found.iter().any(|f| f["url"] == e["url"]) {
+            found.extend(suggest(&[e], query, 1)); // the words may have been in the line's other parts
+        }
+    }
+    found
+}
+
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -983,6 +1086,28 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// The bytes of that; None if it isn't.
+pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim_end_matches('=');
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    for chunk in text.as_bytes().chunks(4) {
+        let mut n = 0;
+        for (i, b) in chunk.iter().enumerate() {
+            let v = match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                _ => return None,
+            };
+            n |= u32::from(v) << (18 - 6 * i);
+        }
+        out.extend_from_slice(&n.to_be_bytes()[1..chunk.len()]);
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -1125,6 +1250,10 @@ mod tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+        for bytes in [&b""[..], b"f", b"fo", b"foo", &[0xff, 0xfe, 0x00, 0x10]] {
+            assert_eq!(unbase64(&base64(bytes)).as_deref(), Some(bytes));
+        }
+        assert_eq!(unbase64("a b="), None);
     }
 
     fn temp(name: &str) -> PathBuf {
@@ -1170,6 +1299,33 @@ mod tests {
         assert_eq!(to_url("a&b=c", ddg), "https://duckduckgo.com/?q=a%26b%3Dc");
         assert_eq!(to_url("javascript:alert(1)", ddg), "https://duckduckgo.com/?q=javascript%3Aalert%281%29");
         assert_eq!(to_url("rust", "https://www.google.com/search?q="), "https://www.google.com/search?q=rust");
+    }
+
+    #[test]
+    fn search_shortcuts() {
+        let mut s = Settings::default();
+        assert_eq!(s.go_url("w big cats & dogs", false), "https://en.wikipedia.org/w/index.php?search=big%20cats%20%26%20dogs");
+        assert_eq!(s.go_url(" YT  music ", true), "https://www.youtube.com/results?search_query=music", "any case, private too");
+        for plain in ["w", "w ", "web cats"] {
+            assert!(s.go_url(plain, false).starts_with(ENGINES[0].2), "{plain}: a normal search");
+        }
+        assert_eq!(s.go_url("example.com", false), "https://example.com");
+        let list = json!([["Docs", " Rust docs ", "https://docs.rs/%s"], ["docs", "twice", "https://a.example/%s"], ["a b", "space", "https://a.example/%s"], ["x", "no %s", "https://a.example/"], ["y", "not web", "javascript:%s"], ["z", "", "https://a.example/%s"], 3]);
+        assert!(s.set("search_keys", &list.to_string()));
+        assert_eq!(s.search_keys, [["docs", "Rust docs", "https://docs.rs/%s"]]);
+        assert_eq!(s.go_url("docs a+b", false), "https://docs.rs/a%2Bb");
+        assert!(!s.set("search_keys", "nope"));
+        s.zooms.insert("example.com".into(), 1.5);
+        let path = std::env::temp_dir().join(format!("nook-keys-{}.json", std::process::id()));
+        write(&path, &s.to_json());
+        assert_eq!(Settings::load(&path), s);
+        assert!(s.set("search_keys", "[]"));
+        write(&path, &s.to_json());
+        assert!(Settings::load(&path).search_keys.is_empty(), "all removed: they stay gone");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(zoom_site("https://WWW.Example.com:8080/a").as_deref(), Some("example.com"));
+        assert_eq!(zoom_site("file:///C:/a.pdf").as_deref(), Some("file"));
+        assert_eq!(zoom_site("https://m.example.com/").as_deref(), Some("m.example.com"));
     }
 
     #[test]
@@ -1266,6 +1422,10 @@ mod tests {
         let urls = |now, days| older_history(&path, now, days).iter().map(|e| e["url"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         let x = |n: usize| format!("https://x.com/{n}");
         assert_eq!(urls(0, 0)[..5], [x(4), x(3), x(2), x(1), x(0)], "none is lost");
+        let older = |query, limit, now, days| suggest_older(&path, query, limit, now, days).iter().map(|e| e["url"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(older("X.com x", 2, 0, 0), urls(0, 0)[..2], "the newest of them first");
+        assert!(older("title", 9, 0, 0).is_empty() && older("x.com nothere", 9, 0, 0).is_empty(), "words of the page, not of the file");
+        assert!(older("x.com", 9, 90 * 86_400, 30).is_empty(), "not past what Settings keeps");
         assert!(older_history(&path, 0, 0).iter().all(|e| e["icon"].as_str().is_none_or(|i| !i.starts_with("data:"))), "without the pictures");
         // Visited again: once, as a recent one; the next oldest makes room.
         record_history(&path, &x(3), "", 9_000, 0);

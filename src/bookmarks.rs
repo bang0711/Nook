@@ -336,9 +336,8 @@ impl Win {
         if undo {
             items.push(item("back", "Undo last change", "bookmark-undo".into()));
         }
-        let m = if cfg!(target_os = "macos") { "⌘⇧" } else { "Ctrl+Shift+" };
         let mut bar = item("window", if self.bar_on() { "Hide bookmarks bar" } else { "Show bookmarks bar" }, "marks-bar".into());
-        bar["kbd"] = format!("{m}B").into();
+        bar["kbd"] = s.settings.key("marks-bar").into();
         items.extend([sep, item("bookmarks", "Manage bookmarks", "bookmarks".into()), bar]);
         if v["over"] == true && self.overlay_mode == Overlay::Menu {
             return self.menu_over(items, x, y, 270);

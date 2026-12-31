@@ -20,6 +20,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - Pinned tabs, and tab groups you can name, fold and move
 - Drag a tab, several at once or a whole group out for a window of its own, or onto another window's tabs to put it there
 - Workspaces: separate sets of tabs, for work and personal say, each with a name and colour
+- A sidebar as wide as you like: drag its edge
 - Split view: two tabs side by side, with a line between them to drag
 - A warning when a tab in the background keeps your processor busy or takes a lot of memory, with a way to unload it (Windows)
 - Memory saver, like Chrome's (off until you turn it on): tabs you haven't used for 15 minutes (or 1 or 4 hours) unload to free memory and reload when you go back. Pinned tabs, tabs playing sound and sites you choose stay active, so chats and mail keep notifying
@@ -44,16 +45,19 @@ after Zen (tabs down the side) and the settings after Brave.
 - Bookmarks: the button left of the address bar or Ctrl+D, a bookmarks bar, a panel with all of them, and a Bookmarks page with your folders in a tree, like Chrome's: nest, drag, rename, sort, undo, and export to a file other browsers can import
 - Import bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera or Firefox
 - Saved passwords: Nook offers to save them when you sign in and fills them when you pick one; a Passwords page to see, edit, import and export them (CSV)
-- Address bar suggestions from your bookmarks and history, which stay on your computer, and a choice of seven search engines (their search suggestions are off unless you turn them on)
+- Address bar suggestions from your bookmarks and all of your history, which stay on your computer, and a choice of seven search engines (their search suggestions are off unless you turn them on)
 - History, for as long as you choose. A downloads page and a Brave-style downloads bubble, with progress, time left and Cancel (macOS: without those); choose where downloads go, or be asked each time
 - Translate pages on your computer (Firefox’s translator, with languages you download and remove in Settings), or with Google, DeepL (your key) or a LibreTranslate server; nothing is sent until you ask
 - Reader mode (F9): just the article, without the clutter
 - Picture in picture: a video in a small window while you use other tabs (Windows)
-- Find in page, zoom (and a default zoom for new tabs), a QR code for the page, view source, save and print
+- The address bar also switches to tabs you have open, and does things: `dark`, `split`, `clear history`, `private window`. Right-click it for “Paste and go”
+- A start page with your own sites, in your order, and a background or picture you choose
+- Search shortcuts in the address bar: `w cats` searches Wikipedia, and you can add your own sites
+- Find in page, zoom that’s remembered for each site (and a usual one for the rest), a QR code for the page, view source, save and print
 - Tab search (Ctrl+Shift+A) through your open and recently closed tabs
-- Light, dark or your computer's theme, and a toolbar with only the buttons you want (right-click it)
+- Light, dark or your computer's theme, an accent colour (or each workspace's own), and a toolbar with only the buttons you want (right-click it)
 - Can be your default browser (Settings › Get started); links from other apps open in the Nook that's running
-- A page that crashes says so and loads again with a click; its neighbours stay open
+- A page that crashes says so and loads again with a click; its neighbours stay open. One that can't be reached says why, and loads by itself once you're back online (macOS: without that)
 - Updates itself from GitHub Releases (Settings › About), only with files signed with Nook's key
 
 ## Install
@@ -92,7 +96,7 @@ downloads it from Mozilla and GitHub, with the languages you ask for, into the `
 
 ## Keyboard shortcuts
 
-On macOS, use ⌘ for Ctrl.
+On macOS, use ⌘ for Ctrl. Settings › Keyboard shortcuts lists them and lets you change them.
 
 | Keys | Does |
 |---|---|
@@ -179,6 +183,9 @@ update itself any more, and everyone has to download the next version by hand.
 | `src/spaces.rs`, `src/split.rs` | Workspaces and split view |
 | `src/heavy.rs` | Finding background tabs that use a lot |
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
+| `src/actions.rs` | What the address bar can do besides opening pages, and the tabs it switches to |
+| `src/keys.rs` | Keyboard shortcuts and the ones you changed |
+| `src/start.rs` | The start page as you arranged it |
 | `src/store.rs` | Settings, history and other saved data |
 | `src/bookmarks.rs` | Bookmarks and their folders |
 | `src/adblock.rs` | Ad and tracker blocking |
@@ -194,8 +201,8 @@ update itself any more, and everyone has to download the next version by hand.
 | `src/default.rs` | Being the default browser |
 | `src/platform.rs` | Windows, Linux and macOS specifics |
 | `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
-| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, extensions, welcome, the insecure-site warning |
-| `src/styles/` | The CSS of `src/ui` and `src/pages`, one file per page; `base.css` is shared. The build puts it into the pages |
+| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, extensions, welcome, the insecure-site warning, and what shows when a site can't be reached |
+| `src/styles/` | The CSS of `src/ui` and `src/pages`, one file per page; `base.css` and `accent.css` are shared. The build puts it into the pages |
 | `src/scripts/` | The JavaScript of those pages, one file per page; put in the same way |
 | `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) and to extensions' pop-ups |
 | `assets/` | Icons and logos |

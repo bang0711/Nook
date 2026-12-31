@@ -17,6 +17,7 @@
   <nav class="side" aria-label="Settings sections">
     <a href="#startup"><svg viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>Get started</a>
     <a href="#appearance"><svg viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 1 9-9c0 2-1.5 3-3 3h-2a2 2 0 0 0-1.5 3.3A1.6 1.6 0 0 1 12 21z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/></svg>Appearance</a>
+    <a href="#shortcuts"><svg viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h1.5M6 14h1.5M10 14h5M18 14h.01"/></svg>Keyboard shortcuts</a>
     <a href="#shields"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg>Shields</a>
     <a href="#search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search engine</a>
     <a href="#languages"><svg viewBox="0 0 24 24"><path d="M3 6h11M8.5 3.5V6m3 0c-1 4-4 7.5-8 9M6 9.5c1.4 2.4 3.5 4.2 6 5.2M12.5 20.5 16.7 11l4.200 9.500M14 17.500h5.400"/></svg>Languages</a>
@@ -58,8 +59,18 @@
           <select id="theme"><option value="system">Same as device</option><option value="light">Light</option><option value="dark">Dark</option></select>
         </div>
         <div class="row">
+          <div><span id="accent-title">Accent colour</span>
+            <p>For the open tab, buttons and links in Nook. Private windows stay purple, so you can tell them apart.</p></div>
+          <div class="accents" id="accents" role="radiogroup" aria-labelledby="accent-title"></div>
+        </div>
+        <label class="row">
+          <div>Use each workspace’s colour
+            <p>The accent changes with the workspace you’re in. Without workspaces, it’s the colour above.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="accent_space">
+        </label>
+        <div class="row">
           <div><label for="bookmarks_bar">Bookmarks bar</label>
-            <p>A row under the address bar for the bookmarks you use most. <span id="bar-keys"></span> shows or hides it. Without bookmarks, it stays hidden.</p></div>
+            <p>A row under the address bar for the bookmarks you use most. <span id="bar-keys"></span>Without bookmarks, it stays hidden.</p></div>
           <select id="bookmarks_bar"><option value="always">Always</option><option value="newtab">Only on new tabs</option><option value="never">Never</option></select>
         </div>
         <label class="row">
@@ -69,7 +80,7 @@
         </label>
         <label class="row">
           <div>Show tab search button
-            <p>At the left of the toolbar. It finds your open and recently closed tabs. <span id="ts-keys"></span> works either way.</p></div>
+            <p>At the left of the toolbar. It finds your open and recently closed tabs. <span id="ts-keys"></span></p></div>
           <input type="checkbox" class="switch" role="switch" id="tab_search_button">
         </label>
       </div>
@@ -114,6 +125,14 @@
           </select>
         </div>
       </div>
+    </section>
+
+    <section id="shortcuts">
+      <h2>Keyboard shortcuts</h2>
+      <p class="note lead" id="shortcuts-note">Click a shortcut and press the new keys. Backspace leaves it without any, Esc keeps the old ones.</p>
+      <p class="bad-line" id="shortcut-bad" role="alert"></p>
+      <div class="card" id="shortcut-list"></div>
+      <div class="actions"><button type="button" class="change" id="shortcuts-reset" hidden>Reset all</button></div>
     </section>
 
     <section id="shields">
@@ -187,6 +206,12 @@
             <p>Your search engine suggests searches as you type in the address bar, so what you type is sent to it. Never addresses, and never in private windows. Suggestions from your history and bookmarks stay on your computer either way.</p></div>
           <input type="checkbox" class="switch" role="switch" id="search_suggest">
         </label>
+        <div class="row keep">
+          <div>Search shortcuts
+            <p>Search a site straight from the address bar: type its shortcut, a space, then what you’re looking for, like <code>w cats</code>.</p></div>
+          <button type="button" class="change" id="key-add">Add</button>
+          <ul class="keep-list keep-box" id="keys" aria-label="Search shortcuts"></ul>
+        </div>
       </div>
     </section>
 
@@ -430,6 +455,20 @@
     <div class="actions">
       <button type="button" id="engines-cancel">Cancel</button>
       <button class="primary" value="set">Set as default</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="key-edit" aria-labelledby="key-title">
+  <form method="dialog" class="fields">
+    <h3 id="key-title">Search shortcut</h3>
+    <label>Name<input id="key-name" maxlength="60" placeholder="Wikipedia" spellcheck="false" autocomplete="off"></label>
+    <label>Shortcut<input id="key-key" maxlength="20" placeholder="w" spellcheck="false" autocomplete="off"></label>
+    <label>Search address<input id="key-url" maxlength="500" placeholder="https://en.wikipedia.org/w/index.php?search=%s" spellcheck="false" autocomplete="off"></label>
+    <p class="sub">Search for anything on the site, copy the address of the results, and put %s where your words are.</p>
+    <p class="bad" id="key-bad" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" id="key-cancel">Cancel</button>
+      <button class="primary" value="save">Save</button>
     </div>
   </form>
 </dialog>

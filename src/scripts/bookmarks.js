@@ -137,7 +137,7 @@ function showList() {
   $('new-folder').hidden = $('more').hidden = words.length > 0;
   $('empty').hidden = rows.length > 0;
   $('empty').replaceChildren(...words.length ? ['No bookmarks match that.'] : here ? ['Nothing in this folder yet. Drag bookmarks here, or add one from ⋮ above.']
-    : ['Bookmark a page with the button left of the address bar or Ctrl+D. ', el('a', { href: $('import').href, textContent: 'Bring yours from another browser' }), '.']);
+    : ['Bookmark a page with the button left of the address bar. ', el('a', { href: $('import').href, textContent: 'Bring yours from another browser' }), '.']);
 }
 
 // Changes. `did` is what the message with Undo says once Nook has made it.

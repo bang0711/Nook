@@ -198,6 +198,102 @@ pub(crate) fn watch_loading(view: &WebView, changed: impl Fn(bool) + 'static) {
     }
 }
 
+/// Shows Nook's own page (pages/failed.html) when a site can't be reached, at that site's address, so reload and Back
+/// work. Certificate errors stay the engine's: its page has the way on.
+/// shortcut: not on macOS, where wry keeps the moment to itself: the tab stays as it was. Take over the WKNavigationDelegate's didFailProvisionalNavigation if someone needs it.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn show_failed(view: &WebView) {
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::{Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler, take_pwstr};
+        use wry::WebViewExtWindows;
+        let handler = NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+            let (mut ok, mut status) = (windows::core::BOOL::default(), COREWEBVIEW2_WEB_ERROR_STATUS::default());
+            let mut url = windows::core::PWSTR::null();
+            // SAFETY: reads from the event WebView2 is raising and the webview it is about, on its thread.
+            unsafe {
+                args.IsSuccess(&mut ok)?;
+                args.WebErrorStatus(&mut status)?;
+                let why = match status {
+                    COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "name",
+                    COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "slow",
+                    COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "offline",
+                    COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE | COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "down",
+                    _ => return Ok(()),
+                };
+                if ok.as_bool() {
+                    return Ok(());
+                }
+                sender.Source(&mut url)?;
+                // Only into the engine's own error page: a site can answer with an error and a page of its own. And once: writing
+                // it ends the page before, which comes here again as an aborted one.
+                // That page allows no scripts of its own, so this one's runs from here.
+                let page = failed_page(&take_pwstr(url), why);
+                let (html, rest) = page.split_once("<script>").unwrap_or((&page, ""));
+                let script = format!("if (location.protocol === 'chrome-error:' && !window.__nookFailed) {{ window.__nookFailed = true; document.open(); document.write({}); document.close(); (() => {{ {} }})(); }}", json!(html), rest.split("</script>").next().unwrap_or(""));
+                sender.ExecuteScript(&windows::core::HSTRING::from(script), None)
+            }
+        }));
+        let mut token = Default::default();
+        // SAFETY: COM calls on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.webview().add_NavigationCompleted(&handler, &mut token) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::{NetworkError, WebViewExt, gio};
+        use wry::WebViewExtUnix;
+        view.webview().connect_load_failed(|view, _, url, error| {
+            let why = match error.kind::<gio::IOErrorEnum>() {
+                _ if error.is::<gio::ResolverError>() => "name",
+                _ if error.matches(NetworkError::Transport) => "down",
+                Some(gio::IOErrorEnum::HostNotFound) => "name",
+                Some(gio::IOErrorEnum::TimedOut) => "slow",
+                Some(gio::IOErrorEnum::NetworkUnreachable) => "offline",
+                Some(gio::IOErrorEnum::HostUnreachable | gio::IOErrorEnum::ConnectionRefused | gio::IOErrorEnum::BrokenPipe | gio::IOErrorEnum::PartialInput) => "down",
+                _ => return false, // stopped, or a download, or the engine knows better
+            };
+            view.load_alternate_html(&failed_page(url, why), url, None);
+            true
+        });
+    }
+}
+
+/// Gives `got` the text on the clipboard, "" when there's none.
+pub(crate) fn clipboard(got: impl FnOnce(String) + 'static) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::{Foundation::HGLOBAL, System::{DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard}, Memory::{GlobalLock, GlobalSize, GlobalUnlock}}};
+        const CF_UNICODETEXT: u32 = 13;
+        let mut text = String::new();
+        // SAFETY: the memory is the clipboard's, valid until it's closed; the read stops at its end or its first zero.
+        unsafe {
+            if OpenClipboard(None).is_ok() {
+                if let Ok(data) = GetClipboardData(CF_UNICODETEXT) {
+                    let memory = HGLOBAL(data.0);
+                    let start = GlobalLock(memory).cast::<u16>();
+                    if !start.is_null() {
+                        let all = std::slice::from_raw_parts(start, GlobalSize(memory) / 2);
+                        text = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or_default());
+                        let _ = GlobalUnlock(memory);
+                    }
+                }
+                let _ = CloseClipboard();
+            }
+        }
+        got(text);
+    }
+    #[cfg(target_os = "linux")]
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).request_text(|_, text| got(text.unwrap_or_default().to_string()));
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+        // SAFETY: a constant AppKit sets before any program runs.
+        let text = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString });
+        got(text.map_or(String::new(), |t| t.to_string()));
+    }
+}
+
 /// Stops loading, also a page the site hasn't answered for yet, which window.stop() in the page before can't.
 pub(crate) fn stop(view: &WebView) -> wry::Result<()> {
     #[cfg(target_os = "windows")]
@@ -360,7 +456,16 @@ fn used(pid: u32) -> Option<(u64, u64)> {
     Some((time(kernel) + time(user), memory.PrivateUsage as u64))
 }
 
-/// Tells `got` when the page gets the keyboard: you clicked in it, say. For two of them side by side (split.rs).
+/// Whether a mouse button is down: what it clicks gets the keyboard by itself.
+#[cfg(target_os = "windows")]
+pub(crate) fn clicking() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+    // SAFETY: a plain Win32 query. The top bit says it's down now.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0.into()) } < 0)
+}
+
+/// Tells `got` when the page gets the keyboard: you clicked in it, say. For two of them side by side (split.rs), and to
+/// know what had it last (Win::take_keys).
 /// shortcut: not on macOS, where wry has no such moment: there a click on the tab says which page you're in. Subclass becomeFirstResponder if someone needs it.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn watch_focus(view: &WebView, got: impl Fn() + 'static) {

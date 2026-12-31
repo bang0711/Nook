@@ -1,31 +1,46 @@
 /* Same palette as toolbar.css, so the start page reads as part of Nook rather than a website. */
 :root {
-  --text: #2b2633; --muted: #6f6878; --ring: #7c5cd6;
+  --text: #2b2633; --muted: #6f6878; --accent: 124 92 214; --ring: rgb(var(--accent));
   --chip: rgb(255 255 255 / .62); --chip-hover: rgb(255 255 255 / .9); --field: rgb(255 255 255 / .72);
   --shadow: 0 1px 2px rgb(40 20 60 / .06), 0 6px 20px rgb(40 20 60 / .08);
-  --sky:
-    radial-gradient(60% 50% at 18% 12%, rgb(205 186 240 / .75), transparent 70%),
-    radial-gradient(50% 45% at 85% 25%, rgb(250 210 190 / .7), transparent 70%),
-    radial-gradient(70% 55% at 55% 100%, rgb(244 196 214 / .55), transparent 70%),
-    linear-gradient(170deg, #efe8f8, #f8eee7);
+  --a: 205 186 240; --b: 250 210 190; --c: 244 196 214; --from: #efe8f8; --to: #f8eee7; --deep: .7; /* the sky */
+  --pop: 255 255 255; --edge: rgb(40 20 60 / .1);
   --base: #f3ebf0;
   --ease: cubic-bezier(.2, .7, .2, 1);
   font: 14px system-ui, sans-serif; color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --text: #ece8f1; --muted: #a59eb0; --ring: #b49cff;
+    --text: #ece8f1; --muted: #a59eb0; --accent: 180 156 255; --ring: rgb(var(--accent));
     --chip: rgb(255 255 255 / .07); --chip-hover: rgb(255 255 255 / .13); --field: rgb(255 255 255 / .08);
     --shadow: 0 1px 2px rgb(0 0 0 / .25), 0 8px 24px rgb(0 0 0 / .3);
-    --sky:
-      radial-gradient(60% 50% at 18% 12%, rgb(92 64 140 / .55), transparent 70%),
-      radial-gradient(50% 45% at 85% 25%, rgb(120 64 84 / .45), transparent 70%),
-      radial-gradient(70% 55% at 55% 100%, rgb(70 44 96 / .5), transparent 70%),
-      linear-gradient(170deg, #1d1926, #261d24);
+    --a: 92 64 140; --b: 120 64 84; --c: 70 44 96; --from: #1d1926; --to: #261d24; --deep: .5;
+    --pop: 44 37 49; --edge: rgb(255 255 255 / .1);
     --base: #211b25;
     color-scheme: dark;
   }
 }
+/* Backgrounds (newtab.js, start.rs), as skies: three lights over a slope. On <html>, and on the choices in the panel. */
+[data-bg=nook] { --a: 205 186 240; --b: 250 210 190; --c: 244 196 214; --from: #efe8f8; --to: #f8eee7; }
+[data-bg=plain] { --a: 243 240 245; --b: 243 240 245; --c: 243 240 245; --from: #f3f0f5; --to: #f3f0f5; --base: #f3f0f5; }
+[data-bg=ocean] { --a: 164 208 240; --b: 170 232 226; --c: 176 196 244; --from: #e6f1fa; --to: #e4f6f3; --base: #e8f3f8; }
+[data-bg=forest] { --a: 184 222 178; --b: 232 228 168; --c: 160 214 190; --from: #eaf4e6; --to: #f3f3e2; --base: #edf4e6; }
+[data-bg=sunset] { --a: 255 190 160; --b: 255 214 150; --c: 244 160 190; --from: #fdeae2; --to: #fdf0dc; --base: #fcece0; }
+@media (prefers-color-scheme: dark) {
+  [data-bg=nook] { --a: 92 64 140; --b: 120 64 84; --c: 70 44 96; --from: #1d1926; --to: #261d24; }
+  [data-bg=plain] { --a: 33 30 36; --b: 33 30 36; --c: 33 30 36; --from: #211e24; --to: #211e24; --base: #211e24; }
+  [data-bg=ocean] { --a: 24 78 122; --b: 16 98 104; --c: 38 58 124; --from: #111d29; --to: #12232a; --base: #13202a; }
+  [data-bg=forest] { --a: 40 92 58; --b: 92 90 36; --c: 22 84 72; --from: #141f18; --to: #1e2117; --base: #18211a; }
+  [data-bg=sunset] { --a: 146 62 48; --b: 142 92 34; --c: 118 40 84; --from: #26171a; --to: #2a1e15; --base: #281a19; }
+}
+/* These two are dark in the light theme too, and so is what's on them. */
+:root:is([data-bg=night], [data-bg=picture]) { --text: #f1eef5; --muted: #c4bdce; --ring: #f1eef5; --base: #0e1020; --chip: rgb(255 255 255 / .09); --chip-hover: rgb(255 255 255 / .17); --field: rgb(20 18 34 / .55);
+  --shadow: 0 1px 2px rgb(0 0 0 / .25), 0 8px 24px rgb(0 0 0 / .3); --pop: 34 32 46; --edge: rgb(255 255 255 / .12); color-scheme: dark; }
+[data-bg=night] { --a: 48 42 108; --b: 20 60 110; --c: 74 36 100; --from: #0b0d1c; --to: #151229; --deep: .6; }
+/* Here, not on <html>: the choices in the panel have colours of their own. */
+body, [data-bg] { --sky: radial-gradient(60% 50% at 18% 12%, rgb(var(--a) / var(--deep)), transparent 70%), radial-gradient(50% 45% at 85% 25%, rgb(var(--b) / var(--deep)), transparent 70%),
+  radial-gradient(70% 55% at 55% 100%, rgb(var(--c) / var(--deep)), transparent 70%), linear-gradient(170deg, var(--from), var(--to)); }
+:root[data-bg=picture] body, input[data-bg=picture] { --sky: linear-gradient(rgb(16 12 24 / .38), rgb(16 12 24 / .5)), var(--picture) center / cover; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 /* The sky is its own layer so it can settle in (scale + fade) without repainting the page; the base colour
@@ -55,12 +70,61 @@ body.private #brand { display: none; }
 .tile:hover .chip { background: var(--chip-hover); transform: translateY(-2px); }
 .tile:active .chip { transform: scale(.94); transition-duration: .06s; }
 .chip img { width: 26px; height: 26px; object-fit: contain; }
-.badge { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; background: var(--ring); color: #fff; font-weight: 600; text-transform: uppercase; }
+.badge { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; background: rgb(var(--accent)); color: #fff; font-weight: 600; text-transform: uppercase; }
 .name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--muted); }
 .tile:hover .name { color: var(--text); }
-.forget { position: absolute; top: 2px; right: 6px; width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--chip-hover); color: var(--muted); cursor: pointer; opacity: 0; box-shadow: var(--shadow); }
-.site:hover .forget, .forget:focus-visible { opacity: 1; }
-.forget:hover { color: var(--text); }
+/* Over a picture, whatever is in it. */
+:root[data-bg=picture] :is(.name, #empty) { padding: 1px 7px; border-radius: 8px; background: rgb(16 12 24 / .5); color: var(--text); }
+:root[data-bg=picture] :is(.chip, #customize) { background: rgb(16 12 24 / .45); }
+.settled .site { animation: none; }
+.site.held { z-index: 1; cursor: grabbing; }
+.site.held .chip { transform: scale(1.08); background: var(--chip-hover); }
+.site.held .tile { background: none; }
+.more { position: absolute; top: 2px; right: 6px; width: 24px; height: 24px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--chip-hover); color: var(--text); cursor: pointer; opacity: 0; box-shadow: var(--shadow); }
+.site:hover .more, .more:focus-visible, .more.open { opacity: 1; }
+.site.held .more { opacity: 0; }
+.more svg { stroke-width: 2.4; }
+#add { border: 0; background: none; font: inherit; cursor: pointer; animation: rise .45s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 35ms + 60ms); }
+.settled #add { animation: none; }
+#add .chip { color: var(--muted); }
+#add svg { width: 20px; height: 20px; }
+
+/* Glass, as in base.css: the ⋮ menu, "Customize" and the site's dialog. */
+.glass { border: 0; border-radius: 14px; color: var(--text); background: rgb(var(--pop) / .78); -webkit-backdrop-filter: blur(22px) saturate(1.6); backdrop-filter: blur(22px) saturate(1.6);
+  box-shadow: 0 0 0 1px var(--edge), 0 14px 36px rgb(0 0 0 / .28); animation: pop .16s cubic-bezier(.16, 1, .3, 1); }
+@keyframes pop { from { opacity: 0; transform: scale(.96); } }
+#menu { position: fixed; z-index: 3; width: 168px; padding: 6px; border-radius: 12px; }
+#menu button { width: 100%; height: 32px; display: block; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+#menu button:is(:hover, :focus-visible):enabled { background: rgb(var(--accent) / .16); outline: 0; }
+#menu button:disabled { opacity: .45; cursor: default; }
+[hidden] { display: none !important; }
+#customize { position: fixed; right: 18px; bottom: 18px; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 14px; border: 0; border-radius: 17px; background: var(--chip); color: var(--muted); font: inherit; cursor: pointer; box-shadow: var(--shadow); }
+#customize:is(:hover, [aria-expanded=true]) { background: var(--chip-hover); color: var(--text); }
+#customize svg { width: 14px; height: 14px; }
+#panel { position: fixed; z-index: 2; right: 18px; bottom: 62px; width: 296px; padding: 16px; transform-origin: bottom right; }
+.glass h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+#backgrounds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+#backgrounds input { appearance: none; width: 100%; height: 44px; margin: 0; border-radius: 10px; background: var(--sky); box-shadow: 0 0 0 1px var(--edge); cursor: pointer; }
+#backgrounds input:checked { box-shadow: 0 0 0 2px rgb(var(--pop)), 0 0 0 4px var(--ring); }
+#backgrounds input:focus-visible { outline: 2px solid var(--ring); outline-offset: 5px; }
+#panel button, .actions button { height: 34px; padding: 0 16px; border: 1px solid var(--edge); border-radius: 17px; background: var(--chip); color: inherit; font: inherit; cursor: pointer; }
+#panel button { width: 100%; margin-top: 14px; }
+:is(#panel, .actions) button:hover { background: var(--chip-hover); }
+#most-row { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; cursor: pointer; }
+#most { appearance: none; position: relative; width: 36px; height: 20px; margin: 0; flex: none; border-radius: 10px; background: rgb(128 118 140 / .5); cursor: pointer; transition: background .15s; }
+#most::before { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: transform .15s; }
+#most:checked { background: rgb(var(--accent)); }
+#most:checked::before { transform: translateX(16px); }
+#most:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+:is(#bad, #edit-bad) { margin: 10px 0 0; font-size: 13px; }
+#edit { width: min(400px, calc(100vw - 32px)); padding: 20px 22px 18px; background: rgb(var(--pop) / .9); }
+#edit::backdrop { background: rgb(0 0 0 / .35); }
+#edit label { display: block; margin-top: 12px; font-size: 13px; }
+#edit input { width: 100%; height: 36px; margin-top: 6px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 9px; background: var(--chip); color: var(--text); font: inherit; }
+#edit input::placeholder { color: var(--muted); }
+#edit input:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.actions .primary { border-color: transparent; background: var(--text); color: rgb(var(--pop)); font-weight: 600; }
 /* Private windows: what private does and doesn't do, instead of the most visited sites (those are from normal windows). */
 #private[hidden] { display: none; }
 #private { max-width: 460px; display: flex; flex-direction: column; align-items: center; text-align: center; animation: rise .45s var(--ease) .06s backwards; }
@@ -76,7 +140,6 @@ body.private #brand { display: none; }
 #q { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 15px; }
 #q::placeholder { color: var(--muted); }
 svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.forget svg { width: 12px; height: 12px; }
 :is(a, button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {

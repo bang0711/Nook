@@ -1,8 +1,8 @@
 /* Shared by settings, history and downloads (pages.rs puts it where each page says BASE). Brave's layout: a top bar
    with the title and a centred search, a side menu on the left, and the content in cards. Palette as newtab.css. */
 :root {
-  --text: #2b2633; --muted: #6f6878; --ring: #7c5cd6; --base: #f5f0f4; --on-ring: #fff;
-  --card: rgb(255 255 255 / .75); --line: rgb(40 20 60 / .08); --hover: rgb(124 92 214 / .07); --tint: rgb(124 92 214 / .12);
+  --text: #2b2633; --muted: #6f6878; --accent: 124 92 214; --ring: rgb(var(--accent)); --base: #f5f0f4; --on-ring: #fff;
+  --card: rgb(255 255 255 / .75); --line: rgb(40 20 60 / .08); --hover: rgb(var(--accent) / .07); --tint: rgb(var(--accent) / .12);
   --off: rgb(40 20 60 / .18); --warn: #b4412f; --pop: #fff;
   --shadow: 0 1px 2px rgb(40 20 60 / .06), 0 6px 20px rgb(40 20 60 / .06);
   --side: 276px; --sheet: rgb(255 255 255 / .5); --shine: rgb(255 255 255 / .9); --light: 150 112 255; --light2: 255 140 190; --glow: .34; /* the side menu's glass */
@@ -10,8 +10,8 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --text: #ece8f1; --muted: #a59eb0; --ring: #b49cff; --base: #211b25; --on-ring: #1b1520;
-    --card: rgb(255 255 255 / .05); --line: rgb(255 255 255 / .07); --hover: rgb(255 255 255 / .05); --tint: rgb(180 156 255 / .14);
+    --text: #ece8f1; --muted: #a59eb0; --accent: 180 156 255; --ring: rgb(var(--accent)); --base: #211b25; --on-ring: #1b1520;
+    --card: rgb(255 255 255 / .05); --line: rgb(255 255 255 / .07); --hover: rgb(255 255 255 / .05); --tint: rgb(var(--accent) / .14);
     --off: rgb(255 255 255 / .2); --warn: #f08b78; --pop: #2c2531;
     --shadow: 0 1px 2px rgb(0 0 0 / .25), 0 8px 24px rgb(0 0 0 / .25);
     --sheet: rgb(255 255 255 / .045); --shine: rgb(255 255 255 / .09); --light: 150 112 255; --light2: 226 92 158; --glow: .19;

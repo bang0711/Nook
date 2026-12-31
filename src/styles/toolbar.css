@@ -1,4 +1,4 @@
-/* --sidebar, --rail, --gap and --top must match SIDEBAR_W, RAIL_W, GAP and ROW_H in window.rs:
+/* --sidebar (to start with), --rail, --gap and --top must match SIDEBAR_W, RAIL_W, GAP and ROW_H in window.rs:
    the page webview floats in the space they leave. --top is the toolbar (48, or 72 with the tabs on top), and the bookmarks bar (34) while it shows. */
 :root {
   --sidebar: 240px; --rail: 52px; --gap: 8px; --top: 48px; --preview-w: 300px; /* PREVIEW_W in menus.rs */
@@ -8,8 +8,8 @@
   --glass: rgb(255 255 255 / .55); --glass-edge: rgb(255 255 255 / .75); --glass-hi: rgb(255 255 255 / .9);
   --text: #2b2633; --muted: #6f6878;
   --hover: rgb(255 255 255 / .45); --active: rgb(255 255 255 / .85);
-  --field: rgb(255 255 255 / .6); --ring: #7c5cd6; --well: rgb(255 255 255 / .82);
-  --panel: #fbf8fd; --pick: rgb(124 92 214 / .12);
+  --field: rgb(255 255 255 / .6); --accent: 124 92 214; --ring: rgb(var(--accent)); --well: rgb(255 255 255 / .82);
+  --panel: #fbf8fd; --pick: rgb(var(--accent) / .12);
   --tint: 251 248 253; --muted-glass: #5a5363; /* .frost's tint, and text that stays readable on it */
   --shadow: 0 1px 2px rgb(40 20 60 / .08), 0 4px 16px rgb(40 20 60 / .10);
   --edge: rgb(40 20 60 / .10); --warn: #b4412f;
@@ -22,8 +22,8 @@
     --glass: rgb(255 255 255 / .06); --glass-edge: rgb(255 255 255 / .1); --glass-hi: rgb(255 255 255 / .07);
     --text: #ece8f1; --muted: #a59eb0;
     --hover: rgb(255 255 255 / .06); --active: rgb(255 255 255 / .12);
-    --field: rgb(255 255 255 / .07); --ring: #b49cff; --well: rgb(0 0 0 / .24);
-    --panel: #2a2431; --pick: rgb(180 156 255 / .16);
+    --field: rgb(255 255 255 / .07); --accent: 180 156 255; --ring: rgb(var(--accent)); --well: rgb(0 0 0 / .24);
+    --panel: #2a2431; --pick: rgb(var(--accent) / .16);
     --tint: 38 32 45; --muted-glass: #d3cddb;
     --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 6px 20px rgb(0 0 0 / .35);
     --edge: rgb(255 255 255 / .08); --warn: #f08b78;
@@ -36,8 +36,8 @@ body.private {
   --glass: rgb(255 255 255 / .07); --glass-edge: rgb(255 255 255 / .11); --glass-hi: rgb(255 255 255 / .08);
   --text: #ece8f1; --muted: #b0a6c2;
   --hover: rgb(255 255 255 / .07); --active: rgb(255 255 255 / .13);
-  --field: rgb(255 255 255 / .08); --ring: #b49cff; --well: rgb(0 0 0 / .24);
-  --panel: #2c2438; --pick: rgb(180 156 255 / .18);
+  --field: rgb(255 255 255 / .08); --accent: 180 156 255; --ring: rgb(var(--accent)); --well: rgb(0 0 0 / .24);
+  --panel: #2c2438; --pick: rgb(var(--accent) / .18);
   --tint: 42 34 54; --muted-glass: #d3cddb;
   --edge: rgb(255 255 255 / .09); --warn: #f08b78;
   color-scheme: dark;
@@ -309,6 +309,13 @@ body.split.on-left #card, body.split:not(.on-left) #card2 { box-shadow: 0 0 0 2p
 body.split:not(.flyout) #divide { display: grid; place-items: center; position: fixed; left: calc(var(--from) + var(--half)); width: var(--gap); top: var(--top); bottom: var(--gap); cursor: col-resize; touch-action: none; }
 #divide::before { content: ''; width: 3px; height: 36px; border-radius: 2px; background: var(--muted); opacity: .5; }
 #divide:hover::before { background: var(--ring); opacity: 1; }
+
+/* The sidebar's right edge, dragged to resize it (toolbar.js). In its padding: the page beside it is a view of its own. */
+#grip { position: fixed; z-index: 1; left: calc(var(--sidebar) - 6px); top: var(--top); bottom: var(--gap); width: 6px; display: grid; place-items: center; cursor: col-resize; touch-action: none; outline: 0; }
+#grip::before { content: ''; width: 3px; height: 36px; border-radius: 2px; background: var(--ring); opacity: 0; transition: opacity .15s ease; }
+#grip:is(:hover, :focus-visible, .on)::before { opacity: 1; }
+body:is(.rail, .top, .flyout) #grip { display: none; }
+body.resizing :is(#sidebar, #card, #progress) { transition: none; }
 
 /* Collapsed: a rail of favicons. */
 body.rail #sidebar { width: var(--rail); }

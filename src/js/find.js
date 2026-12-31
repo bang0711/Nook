@@ -10,22 +10,58 @@
   const reader = () => document.querySelector('nook-reader')?.shadowRoot?.querySelector('main');
   const scrolled = () => reader()?.scrollTop ?? scrollY;
 
+  // Any case, and spaces and line breaks in a row are one space, as the page shows them.
+  const fold = (s) => s.toLowerCase().replace(/ς/g, 'σ').replace(/\s+/g, ' ');
+
   function collect() {
-    const out = [], needle = query.toLowerCase();
+    const out = [], needle = fold(query), top = scrolled(); // once: reader() looks through the whole page
     const skip = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA)$/;
-    const walk = document.createTreeWalker(reader() || document.body || document.documentElement, NodeFilter.SHOW_TEXT,
-      { acceptNode: (n) => skip.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
-    // shortcut: matches within one text node only, and toLowerCase can shift offsets for a few letters (İ); fine for find.
-    for (let n; out.length < LIMIT && (n = walk.nextNode());) {
-      const text = n.data.toLowerCase();
+    // The closest element around some text that isn't part of a line (bold, a link…), or null for hidden text.
+    const blocks = new Map();
+    const block = (e) => {
+      if (!e || !blocks.has(e)) {
+        const display = e ? getComputedStyle(e).display : '';
+        const found = !e ? document : display === 'none' ? null : display === 'inline' || display === 'contents' ? block(e.parentElement) : e;
+        blocks.set(e, found);
+      }
+      return blocks.get(e);
+    };
+    // Text nodes that follow each other in one block are searched as one text: a phrase can be partly bold or a link.
+    let run = [], within;
+    const search = () => {
+      const nodes = run;
+      run = [];
+      if (!fold(nodes.map((n) => n.data).join('')).includes(needle)) return;
+      // The same text again, with where each letter of it is on the page.
+      let text = '';
+      const from = [];
+      for (const n of nodes) {
+        for (let i = 0; i < n.data.length; i++) {
+          const c = fold(n.data[i]);
+          if (c === ' ' && text.endsWith(' ')) { from[from.length - 1].end = [n, i + 1]; continue; }
+          text += c;
+          for (let k = 0; k < c.length; k++) from.push({ start: [n, i], end: [n, i + 1] });
+        }
+      }
       for (let i = text.indexOf(needle); i >= 0 && out.length < LIMIT; i = text.indexOf(needle, i + needle.length)) {
         const range = new Range();
-        range.setStart(n, i);
-        range.setEnd(n, i + needle.length);
+        range.setStart(...from[i].start);
+        range.setEnd(...from[i + needle.length - 1].end);
         const box = range.getBoundingClientRect();
-        if (box.width || box.height) out.push({ range, y: box.top + scrolled() }); // skips hidden text
+        if (box.width || box.height) out.push({ range, y: box.top + top }); // skips hidden text
       }
+    };
+    const walk = document.createTreeWalker(reader() || document.body || document.documentElement, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+      { acceptNode: (n) => skip.test(n.nodeName) ? NodeFilter.FILTER_REJECT : n.nodeType === 3 || n.nodeName === 'BR' ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP });
+    for (let n; out.length < LIMIT && (n = walk.nextNode());) {
+      if (n.nodeName === 'BR') { search(); continue; }
+      const b = block(n.parentElement);
+      if (!b) continue;
+      if (b !== within) search();
+      within = b;
+      run.push(n);
     }
+    search();
     return out;
   }
 
@@ -73,7 +109,8 @@
       query = q;
       hits = q ? collect() : [];
       // Start at the first match on screen or below, like other browsers.
-      at = hits.length ? Math.max(0, hits.findIndex((h) => h.y >= scrolled())) : -1;
+      const top = scrolled();
+      at = hits.length ? Math.max(0, hits.findIndex((h) => h.y >= top)) : -1;
       if (at < 0) { paint(); return report(); }
       return go(at);
     }

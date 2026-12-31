@@ -29,6 +29,9 @@ pub(crate) enum Msg {
     /// A tab's page got the keyboard (platform::watch_focus).
     #[cfg(not(target_os = "macos"))]
     Front(u32),
+    /// A window's toolbar did.
+    #[cfg(target_os = "windows")]
+    BarFront(WindowId),
     /// What the engine's processes use (heavy.rs).
     #[cfg(target_os = "windows")]
     Processes(Vec<heavy::Process>),
@@ -68,6 +71,8 @@ pub(crate) enum Msg {
     Imported(&'static str, Result<import::Imported, String>),
     /// The search engine's suggestions for what was typed in a window's address field (suggest.rs).
     Hints(WindowId, String, Vec<String>),
+    /// Pages for it from the older history (store::suggest_older).
+    Older(WindowId, String, Vec<Value>),
     /// An update finished downloading, or failed (update::install).
     UpdateDone,
     /// The saved passwords, read from the system keystore (passwords::load), or why they couldn't be.
@@ -87,6 +92,8 @@ pub(crate) enum Msg {
     /// Windows: what the engine lets a tab's site do, for its card (site.rs).
     #[cfg(target_os = "windows")]
     Site(u32, std::collections::BTreeMap<String, bool>),
+    /// The text on the clipboard, for the address bar's right-click menu (what toolbar.js sent for it).
+    Clipboard(WindowId, Value, String),
     /// A picture of the page for the glass of the menu over it: the window, the menu's number, a data: URL.
     Frost(WindowId, String, String),
     /// A page's alert(), confirm()... (dialogs.rs).
@@ -177,6 +184,38 @@ impl App {
             return Ok(());
         }
         match cmd {
+            // The address bar's list (menus.rs's suggest, actions.rs).
+            "suggest" => self.list_others(w),
+            "goto-tab" => return arg.parse().map_or(Ok(()), |id| self.go_to_tab(w, id)),
+            "act" => return self.act(w, arg, target),
+            // Enter on what you typed yourself.
+            "typed" => {
+                return match self.wins[w].action(&self.s, arg) {
+                    Some(inner) => self.act(w, &inner, target),
+                    None => self.run(w, "go", arg, target),
+                };
+            }
+            // The address bar's right-click menu says what's on the clipboard, which comes in a moment.
+            "url-menu" => {
+                let (id, proxy, menu) = (self.wins[w].id(), self.s.proxy.clone(), serde_json::from_str(arg).unwrap_or_default());
+                clipboard(move |text| drop(proxy.send_event(Msg::Clipboard(id, menu, text))));
+                return Ok(());
+            }
+            // The sidebar's edge, let go: every window's is this wide.
+            "side-done" => {
+                let side = self.wins[w].side;
+                self.s.settings.sidebar_width = side;
+                self.s.save_settings();
+                for (i, win) in self.wins.iter_mut().enumerate() {
+                    win.side = side;
+                    win.render(&self.s)?;
+                    win.layout()?;
+                    if i == w {
+                        win.picture(&self.s); // the glass is made for the width it had
+                    }
+                }
+                return Ok(());
+            }
             // The toolbar's right-click menu, at `x,y`. Its items change a setting (`key=value`) and leave it open.
             "toolbar-menu" => {
                 let at = arg.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
@@ -202,6 +241,26 @@ impl App {
                 }
                 return self.wins[w].bookmark_card(&self.s, added, arg.parse().unwrap_or(0));
             }
+            // For every tab on the site, and the next time you're there.
+            "zoom" => {
+                let win = &self.wins[w];
+                let Some(tab) = win.tabs.get(win.active) else { return Ok(()) };
+                let (private, url, was, normal) = (win.private, tab.url(), tab.zoom, self.s.settings.zoom());
+                let at = ZOOM_STEPS.iter().position(|z| *z >= was - 0.001).unwrap_or(5);
+                let zoom = match arg {
+                    "in" => ZOOM_STEPS[(at + 1).min(ZOOM_STEPS.len() - 1)],
+                    "out" => ZOOM_STEPS[at.saturating_sub(1)],
+                    _ => normal,
+                };
+                let Some(site) = store::zoom_site(&url) else { return Ok(()) };
+                if private {
+                    self.s.private_zooms.insert(site, zoom); // the usual one too: the normal windows' may differ
+                } else {
+                    if zoom == normal { self.s.settings.zooms.remove(&site) } else { self.s.settings.zooms.insert(site, zoom) };
+                    self.s.save_settings();
+                }
+                return self.wins.iter_mut().try_for_each(|w| w.rezoom(&self.s));
+            }
             // The Shields button (arg: its right edge) and its panel.
             "shields" => return self.wins[w].shields_card(&self.s, arg.parse().unwrap_or(0)),
             "shields-toggle" => {
@@ -223,9 +282,9 @@ impl App {
                 self.s.save_settings();
                 return self.wins.iter_mut().try_for_each(|w| w.set_tab_layout(&self.s));
             }
-            "shields-settings" => {
+            "shields-settings" | "settings-at" => {
                 self.wins[w].hide_overlay()?;
-                let url = format!("{}#shields", page("settings"));
+                let url = format!("{}#{}", page("settings"), if arg.is_empty() { "shields" } else { arg });
                 return self.wins[w].open(&mut self.s, &url);
             }
             // From the card, on each change: {url, title, folder}.
@@ -426,6 +485,11 @@ impl App {
                     self.wins[w].hints(&self.s, query, hints)?;
                 }
             }
+            Msg::Older(id, query, pages) => {
+                if let Some(w) = self.win_index(id) {
+                    self.wins[w].older_pages(&self.s, query, pages)?;
+                }
+            }
             Msg::Imported(name, result) => {
                 let report = match result {
                     Ok(got) => {
@@ -530,6 +594,11 @@ impl App {
                     win.overlay.evaluate_script(&format!("frost({}, {}, {left}, {}, {w}, {h})", json!(menu), json!(picture), win.top()))?;
                 }
             }
+            Msg::Clipboard(id, menu, text) => {
+                if let Some(w) = self.win_index(id) {
+                    self.wins[w].field_menu(&menu, &text)?;
+                }
+            }
             #[cfg(target_os = "linux")]
             Msg::Permission(tab, request, what) => {
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(permissions::answer(request, false)) };
@@ -588,7 +657,12 @@ impl App {
                         view.set_background_color(win.backdrop(&win.tabs[i].url()))?;
                         adblock::apply(view, self.s.settings.block_ads && self.s.settings.shields_up(&win.tabs[i].url()));
                     }
+                    win.paint_page(&self.s, i)?;
+                    if self.s.keys_changed && let Some(view) = &win.tabs[i].view {
+                        view.evaluate_script(&keys::change(&self.s.settings))?; // it was made with the ones before
+                    }
                     win.apply_site(&self.s, i); // it may have come from another site
+                    win.apply_zoom(&self.s, i)?;
                     // The bookmarks bar comes or goes with the start page.
                     if i == win.active && win.bar_when == "newtab" {
                         win.place_pages(win.sidebar_w(), false)?;
@@ -638,8 +712,18 @@ impl App {
             // Of two side by side, the page you clicked in is the one the toolbar is for.
             #[cfg(not(target_os = "macos"))]
             Msg::Front(tab) => {
+                #[cfg(target_os = "windows")]
+                if let Some((w, _)) = self.find_tab(tab) {
+                    self.wins[w].bar_keys = false;
+                }
                 if let Some((w, i)) = self.find_tab(tab).filter(|&(w, i)| self.wins[w].partner() == Some(i)) {
                     self.wins[w].select(&mut self.s, i)?;
+                }
+            }
+            #[cfg(target_os = "windows")]
+            Msg::BarFront(id) => {
+                if let Some(w) = self.win_index(id) {
+                    self.wins[w].bar_keys = true;
                 }
             }
             #[cfg(not(target_os = "macos"))]
@@ -692,6 +776,7 @@ impl App {
                 match cmd {
                     "ready" => {
                         self.s.reduce_motion = arg.starts_with("reduce");
+                        win.show_keys(&self.s)?;
                         win.render(&self.s)?;
                         win.show_bookmarks(&self.s)?;
                         win.show_extensions(&self.s)?;
@@ -725,7 +810,7 @@ impl App {
                     }
                     "width" => match arg.parse::<u32>() {
                         Ok(px) => {
-                            win.place_pages(px.clamp(RAIL_W, SIDEBAR_W), true)?;
+                            win.place_pages(px.clamp(RAIL_W, win.side), true)?;
                         }
                         Err(_) => win.layout()?,
                     },
@@ -740,7 +825,7 @@ impl App {
                                 win.overlay.set_bounds(rect(x, y, w, h))?;
                                 #[cfg(target_os = "windows")]
                                 if let Some(menu) = win.over_peek { // the peek sidebar was here already
-                                    clip(win.overlay.get(), &[(0, 0, SIDEBAR_W, h)], &[menu], win.host.window.scale_factor());
+                                    clip(win.overlay.get(), &[(0, 0, win.side, h)], &[menu], win.host.window.scale_factor());
                                 }
                                 win.overlay.evaluate_script("cameIn()")?;
                             }
@@ -772,7 +857,7 @@ impl App {
                     }
                     "peekw" => {
                         if win.overlay_mode == Overlay::Peek {
-                            win.place_peek(arg.parse().unwrap_or(SIDEBAR_W))?;
+                            win.place_peek(arg.parse().unwrap_or(win.side))?;
                         }
                     }
                     "drag" => drop(win.host.window.drag_window()),
@@ -1096,10 +1181,20 @@ impl App {
                 self.downloads_changed()?;
             }
             "go" => {
-                let target = store::to_url(arg, self.s.settings.search_url(self.wins[w].private));
+                let target = self.s.settings.go_url(arg, self.wins[w].private);
                 if let Some(view) = &self.wins[w].tabs[i].view {
                     view.load_url(&target)?;
                 }
+            }
+            // The start page as you arranged it (start.rs), and a picture of yours behind it.
+            "start" => {
+                if let (Some(path), Ok(v)) = (store::file("start.json"), serde_json::from_str(arg)) {
+                    store::write(&path, &start::read(&v));
+                }
+            }
+            "start-picture" => {
+                let saved = store::file("start.jpg").is_some_and(|path| start::save_picture(&path, arg));
+                self.tell_pages("newtab", &format!("window.__nookPicture?.({})", json!(start::picture().filter(|_| saved))))?;
             }
             "forget" => {
                 if let Some(path) = store::file("sites.json") {
@@ -1153,16 +1248,20 @@ impl App {
             }
             "set" => {
                 let (key, value) = arg.split_once('=').unwrap_or((arg, ""));
-                let old_zoom = self.s.settings.zoom();
                 if self.s.settings.set(key, value) {
                     self.s.save_settings();
+                    self.s.keys_changed |= key == "keys";
                     for w in &mut self.wins {
                         match key {
                             "theme" => w.set_theme(theme(&self.s.settings.theme))?,
                             "tab_layout" => w.set_tab_layout(&self.s)?,
                             "bookmarks_bar" => w.set_bar(&self.s)?,
-                            "page_zoom" => w.rezoom(&self.s, old_zoom)?,
-                            "home_button" | "tab_search_button" | "hidden_buttons" | "tab_slide" | "translate_offer" => w.render(&self.s)?,
+                            "page_zoom" => w.rezoom(&self.s)?,
+                            "keys" => {
+                                w.change_keys(&self.s)?;
+                                w.render(&self.s)?;
+                            }
+                            "accent" | "accent_space" | "home_button" | "tab_search_button" | "hidden_buttons" | "tab_slide" | "translate_offer" => w.render(&self.s)?,
                             "translate_to" | "translate_with" => {
                                 w.translate_again(&self.s)?;
                                 w.render(&self.s)?;
@@ -1214,6 +1313,7 @@ impl App {
     pub(crate) fn forget_closed(&mut self) {
         if !self.wins.iter().any(|w| w.private) {
             self.s.private_permissions.clear();
+            self.s.private_zooms.clear();
         }
         if !self.s.settings.forget_sites {
             self.open_sites.clear();
@@ -1285,7 +1385,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
                 }
                 continue;
             }
-            let mut tab = Tab { zoom: s.settings.zoom(), ..Tab::new(s.next_tab, &moved(url)) };
+            let mut tab = Tab { zoom: s.zoom(false, url), ..Tab::new(s.next_tab, &moved(url)) };
             s.next_tab += 1;
             tab.title = t["title"].as_str().unwrap_or_default().into();
             tab.icon = t["icon"].as_str().filter(|i| valid_icon(i)).unwrap_or_default().into();

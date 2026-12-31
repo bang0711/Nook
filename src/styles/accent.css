@@ -1,0 +1,22 @@
+/* The accent colour (Settings › Appearance): data-accent on <html>, and on the choices in Settings, is one of GROUP_COLORS
+   in window.rs. Comes after every other style sheet. Dark enough for white text on it, and light enough in the dark. */
+[data-accent=purple] { --accent: 124 92 214; }
+[data-accent=blue] { --accent: 44 102 207; }
+[data-accent=cyan] { --accent: 8 116 138; }
+[data-accent=green] { --accent: 42 122 69; }
+[data-accent=yellow] { --accent: 134 98 0; }
+[data-accent=orange] { --accent: 169 79 18; }
+[data-accent=red] { --accent: 194 58 52; }
+[data-accent=pink] { --accent: 189 58 124; }
+@media (prefers-color-scheme: dark) {
+  [data-accent=purple] { --accent: 180 156 255; }
+  [data-accent=blue] { --accent: 141 180 255; }
+  [data-accent=cyan] { --accent: 95 207 226; }
+  [data-accent=green] { --accent: 127 215 154; }
+  [data-accent=yellow] { --accent: 237 199 90; }
+  [data-accent=orange] { --accent: 255 176 122; }
+  [data-accent=red] { --accent: 255 156 148; }
+  [data-accent=pink] { --accent: 255 156 200; }
+}
+/* The lights behind the side menu (base.css). */
+:root[data-accent]:not([data-accent=purple], [data-accent=""]) { --light: var(--accent); --light2: var(--accent); }

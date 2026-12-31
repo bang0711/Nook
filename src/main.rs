@@ -9,6 +9,7 @@ macro_rules! asset {
     };
 }
 
+mod actions;
 mod adblock;
 mod app;
 mod bookmarks;
@@ -18,6 +19,7 @@ mod downloads;
 mod extensions;
 mod heavy;
 mod import;
+mod keys;
 mod menus;
 mod packs;
 mod pages;
@@ -31,6 +33,7 @@ mod site;
 mod spaces;
 mod split;
 mod sqlite;
+mod start;
 mod store;
 mod suggest;
 mod tear;
@@ -39,6 +42,7 @@ mod update;
 mod window;
 
 // Every module starts with `use crate::*;`, so these make their items visible to each other.
+use actions::*;
 use app::*;
 use downloads::*;
 use menus::*;
@@ -122,7 +126,9 @@ fn main() -> wry::Result<()> {
         heavy: heavy::Heavy::default(),
         extensions: extensions::Extensions::load(),
         private_permissions: store::Permissions::new(),
+        private_zooms: Default::default(),
         next_tab: 0,
+        keys_changed: false,
         reduce_motion: false,
         last_new_window: None,
         context,
@@ -171,6 +177,10 @@ fn main() -> wry::Result<()> {
         let result = match event {
             Event::WindowEvent { window_id, event: WindowEvent::Resized(_), .. } => {
                 app.win_index(window_id).map_or(Ok(()), |w| app.wins[w].resized())
+            }
+            #[cfg(target_os = "windows")]
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } => {
+                app.win_index(window_id).map_or(Ok(()), |w| app.wins[w].take_keys())
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } => {
                 if let Some(w) = app.win_index(window_id) {

@@ -1,5 +1,5 @@
 /* Like Brave, the side menu shows one section at a time; a search shows matching rows from all of them. */
-section { display: none; }
+section { display: none; scroll-margin-top: 84px; } /* the top bar and the room under it */
 body:not(.searching) section.on, body.searching section.match { display: block; }
 body.searching .row:not(.match) { display: none; }
 body.searching .row { border-top: 0; }
@@ -45,6 +45,13 @@ button.row:focus-visible { outline-offset: -2px; }
 .keep-list { margin: 6px 0 0; padding: 0; list-style: none; }
 .keep-list li { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 12px; border-radius: 8px; }
 .keep-list li:hover { background: var(--hover); }
+.keep-list li > code { min-width: 44px; padding: 2px 8px; border-radius: 6px; background: var(--tint); color: var(--ring); text-align: center; }
+.keep-list li > .name { flex: 1; min-width: 0; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fields label { display: block; margin-top: 12px; font-size: 13px; }
+.fields input { width: 100%; height: 34px; margin-top: 6px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; }
+.fields input:focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+.fields .sub { margin: 10px 0 0; }
+.fields .bad { margin: 10px 0 0; color: var(--warn); font-size: 13px; }
 .logo.os { padding: 2px; }
 .note { margin: 10px 4px 0; color: var(--muted); font-size: 12px; }
 .restart { color: var(--ring); }
@@ -91,3 +98,16 @@ input[type=radio]::before { content: ''; width: 8px; height: 8px; border-radius:
 input[type=radio]:checked { border-color: var(--ring); }
 input[type=radio]:checked::before { transform: scale(1); }
 #download-place { overflow-wrap: anywhere; }
+
+/* The accent colours, each in its own (accent.css). */
+.row > .accents { flex: none; display: flex; flex-wrap: wrap; gap: 10px; width: 118px; }
+.accents input[type=radio] { width: 22px; height: 22px; border: 0; background: rgb(var(--accent)); transition: box-shadow .15s; }
+.accents input[type=radio]::before { display: none; }
+.accents input[type=radio]:checked { box-shadow: 0 0 0 2px var(--base), 0 0 0 4px rgb(var(--accent)); }
+.accents input[type=radio]:focus-visible { outline: 2px solid var(--text); outline-offset: 5px; }
+/* Keyboard shortcuts: each one's keys are a button that takes new ones. */
+#shortcut-list .row { min-height: 46px; padding: 6px 18px; gap: 8px; }
+button.keys { min-width: 112px; font-size: 13px; font-variant-numeric: tabular-nums; }
+button.keys.on { border-color: var(--ring); color: var(--ring); }
+.bad-line { margin: -6px 4px 14px; color: var(--warn); font-size: 13px; line-height: 1.5; }
+.bad-line:empty { display: none; }

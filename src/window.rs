@@ -3,7 +3,7 @@
 use crate::*;
 use std::sync::atomic::AtomicBool;
 
-pub(crate) const SIDEBAR_W: u32 = 240; // must match --sidebar in toolbar.css
+pub(crate) const SIDEBAR_W: u32 = 240; // to start with (Settings::sidebar_width); must match --sidebar in toolbar.css and SIDE in toolbar.js
 pub(crate) const RAIL_W: u32 = 52; // collapsed sidebar; must match --rail in toolbar.css
 pub(crate) const GAP: u32 = 8; // must match --gap in toolbar.css
 /// The toolbar: one row with the window buttons at its end, or two with the tabs on top. Must match --top in toolbar.css
@@ -407,6 +407,8 @@ impl Closed {
 
 /// State shared by every window.
 pub(crate) struct Shared {
+    /// Settings › Keyboard shortcuts changed since the start: tabs from before then get the new ones with each page.
+    pub(crate) keys_changed: bool,
     pub(crate) proxy: EventLoopProxy<Msg>,
     pub(crate) settings: Settings,
     pub(crate) downloads: Vec<Download>,
@@ -423,6 +425,8 @@ pub(crate) struct Shared {
     pub(crate) extensions: extensions::Extensions,
     /// Private windows' version of Settings::permissions: only in memory, gone when the last one closes.
     pub(crate) private_permissions: store::Permissions,
+    /// The same for Settings::zooms.
+    pub(crate) private_zooms: std::collections::BTreeMap<String, f64>,
     pub(crate) next_tab: u32,
     /// The system asks for less motion (reported by toolbar.js): no closing fade.
     pub(crate) reduce_motion: bool,
@@ -438,6 +442,13 @@ impl Shared {
         self.closed.push(closed);
         let extra = self.closed.len().saturating_sub(20);
         self.closed.drain(..extra);
+    }
+
+    /// A page's zoom: its site's, or the usual one.
+    pub(crate) fn zoom(&self, private: bool, url: &str) -> f64 {
+        let site = store::zoom_site(url).unwrap_or_default();
+        let own = self.private_zooms.get(&site).filter(|_| private).or_else(|| self.settings.zooms.get(&site));
+        own.copied().unwrap_or_else(|| self.settings.zoom())
     }
 
     pub(crate) fn save_settings(&self) {
@@ -494,6 +505,13 @@ pub(crate) struct Win {
     pub(crate) typing: (u32, u32, String),
     /// The search engine's suggestions (suggest.rs), and the text they're for.
     pub(crate) hints: (String, Vec<String>),
+    /// The other open tabs, for the suggestions (actions.rs).
+    pub(crate) others: Vec<Value>,
+    /// The same from the older history.
+    pub(crate) older: (String, Vec<Value>),
+    /// The toolbar had the keyboard last, not a page (take_keys).
+    #[cfg(target_os = "windows")]
+    pub(crate) bar_keys: bool,
     /// The menu showing was opened over the peek sidebar, which comes back when it closes (close_menu):
     /// its panel in the overlay (x, y, w, h).
     pub(crate) over_peek: Option<(u32, u32, u32, u32)>,
@@ -511,6 +529,8 @@ pub(crate) struct Win {
     pub(crate) split_at: f64,
     /// The sidebar is folded to a rail of icons (only while it's showing: see rail()).
     pub(crate) collapsed: bool,
+    /// How wide the full sidebar is (Settings::sidebar_width).
+    pub(crate) side: u32,
     /// Settings › Appearance › Tab layout: the tabs are in the title row and there's no sidebar.
     pub(crate) on_top: bool,
     /// The window is in full screen, with only the page in it (see fit_full()): for the tab on screen, or by F11.
@@ -546,6 +566,8 @@ pub(crate) struct Win {
     pub(crate) corners: Vec<Option<[u8; 3]>>,
     /// What the toolbar was last told, and whether a render_soon() is on its way.
     pub(crate) sent: RefCell<String>,
+    /// The accent colour Nook's pages in its tabs have (paint_pages).
+    painted: RefCell<String>,
     pub(crate) drawing: Cell<bool>,
 }
 
@@ -594,7 +616,7 @@ impl Win {
         host.place_buttons(on_top);
         let bar = Win::bar(&host, s, private, torn.is_none())?;
         let space = s.settings.space(0);
-        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
+        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), others: Vec::new(), older: Default::default(), #[cfg(target_os = "windows")] bar_keys: torn.is_none(), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, side: s.settings.sidebar_width, painted: RefCell::default(), on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
     }
 
     fn bar(host: &Host, s: &mut Shared, private: bool, focused: bool) -> wry::Result<WebView> {
@@ -615,7 +637,7 @@ impl Win {
                 .with_bounds(rect(0, 0, w, h))
                 .with_focused(focused)
                 .with_initialization_script(&flags)
-                .with_initialization_script(SHORTCUTS_JS)
+                .with_initialization_script(keys::script(&s.settings))
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
         #[cfg(not(target_os = "macos"))]
@@ -625,6 +647,11 @@ impl Win {
         }
         #[cfg(not(target_os = "macos"))]
         watch_crash(&bar, &s.proxy, move || Msg::BarCrashed(id));
+        #[cfg(target_os = "windows")]
+        {
+            let keys = s.proxy.clone();
+            watch_focus(&bar, move || drop(keys.send_event(Msg::BarFront(id))));
+        }
         #[cfg(target_os = "linux")]
         if packs {
             downloads::watch_end(&bar, &s.proxy); // the first webview of the shared engine context
@@ -652,14 +679,14 @@ impl Win {
         let builder = crash_handler(builder, &s.proxy, move || Msg::BarCrashed(id));
         let overlay = self.host.build(
             toolbar(downloads(builder, &s.proxy), self.private)
-                .with_bounds(parked(SIDEBAR_W, h.saturating_sub(ROW_H)))
+                .with_bounds(parked(self.side, h.saturating_sub(ROW_H)))
                 .with_focused(false)
                 // See-through, so menus can have round corners and fade in over the page. WebView2 can't show
                 // another webview through itself, so on Windows round_corners clips the window instead.
                 .with_transparent(cfg!(not(target_os = "windows")))
                 .with_initialization_script(format!("window.__nookPrivate = {};", self.private))
                 .with_initialization_script("window.__nookFlyout = true;")
-                .with_initialization_script(SHORTCUTS_JS)
+                .with_initialization_script(keys::script(&s.settings))
                 .with_ipc_handler(move |req| drop(ui.send_event(Msg::Ui(id, req.into_body())))),
         )?;
         #[cfg(not(target_os = "macos"))]
@@ -678,7 +705,7 @@ impl Win {
     }
 
     pub(crate) fn sidebar_w(&self) -> u32 {
-        if self.full { 0 } else if self.on_top { GAP } else if self.collapsed { RAIL_W } else { SIDEBAR_W }
+        if self.full { 0 } else if self.on_top { GAP } else if self.collapsed { RAIL_W } else { self.side }
     }
 
     /// Whether the sidebar shows as a rail of icons, which opens the peek sidebar.
@@ -827,7 +854,7 @@ impl Win {
     /// The same for a link and the like in tab `opener`: next to that tab, and in its group.
     pub(crate) fn open_from(&mut self, s: &mut Shared, opener: Option<u32>, url: &str) -> wry::Result<()> {
         let (group, space) = self.tabs.iter().find(|t| Some(t.id) == opener).map_or((None, self.space), |t| (t.group, t.space));
-        let mut tab = Tab { zoom: s.settings.zoom(), opener, group, space, ..Tab::new(s.next_tab, url) };
+        let mut tab = Tab { zoom: s.zoom(self.private, url), opener, group, space, ..Tab::new(s.next_tab, url) };
         let id = tab.id;
         s.next_tab += 1;
         tab.view = Some(self.build_view(s, id, url, tab.zoom, tab.blocked.clone())?);
@@ -839,6 +866,7 @@ impl Win {
         let (p1, p2, p3, p4) = (s.proxy.clone(), s.proxy.clone(), s.proxy.clone(), s.proxy.clone());
         let bounds = self.content_rect();
         let private = self.private;
+        pages::ACCENT.lock().unwrap_or_else(|e| e.into_inner()).replace_range(.., self.accent(s));
         // WebKitGTK registers a scheme once per engine context (private views each get a fresh one); WebKit on macOS
         // needs it on every webview. Windows: platform::serve_pages instead.
         let register = cfg!(target_os = "macos") || cfg!(target_os = "linux") && (private || !s.context.is_custom_protocol_registered("nook"));
@@ -896,8 +924,9 @@ impl Win {
                 // peek sidebar under the pointer while it's built, which then slid shut as if the pointer had left.
                 .with_visible(false)
                 .with_devtools(true)
+                .with_back_forward_navigation_gestures(true) // two fingers on a touchpad, or one on a touch screen
                 .with_initialization_script(&format!("window.__nookPrivate = {private};"))
-                .with_initialization_script(SHORTCUTS_JS)
+                .with_initialization_script(keys::script(&s.settings))
                 .with_initialization_script(ICON_JS)
                 .with_initialization_script(CORNERS_JS)
                 .with_initialization_script(FIND_JS)
@@ -947,6 +976,7 @@ impl Win {
             dialogs::watch(&view, id, s.proxy.clone());
             let p9 = s.proxy.clone();
             watch_loading(&view, move |loading| drop(p9.send_event(Msg::Loading(id, loading))));
+            show_failed(&view);
             view.load_url(url)?;
         }
         #[cfg(not(target_os = "macos"))]
@@ -974,6 +1004,7 @@ impl Win {
         {
             let p9 = s.proxy.clone();
             watch_loading(&view, move |loading| drop(p9.send_event(Msg::Loading(id, loading))));
+            show_failed(&view);
             permissions::watch(&view, id, s.proxy.clone());
             dialogs::watch(&view, id, s.proxy.clone());
             cookie_policy(&view, &s.settings.cookies);
@@ -1152,15 +1183,81 @@ impl Win {
         Ok(())
     }
 
-    /// Changing the default zoom moves the tabs still at the old one to the new one, as Chrome does.
-    pub(crate) fn rezoom(&mut self, s: &Shared, old: f64) -> wry::Result<()> {
-        for tab in self.tabs.iter_mut().filter(|t| (t.zoom - old).abs() < 0.001) {
-            tab.zoom = s.settings.zoom();
-            if let Some(view) = &tab.view {
-                view.zoom(tab.zoom)?;
-            }
+    /// The colour of highlights and buttons: a GROUP_COLORS. Private windows keep their purple, which tells them apart.
+    fn accent<'a>(&self, s: &'a Shared) -> &'a str {
+        let space = s.settings.spaces.iter().find(|x| s.settings.accent_space && x.id == self.space);
+        if self.private { GROUP_COLORS[0] } else { space.map_or(&s.settings.accent, |x| x.color) }
+    }
+
+    /// Nook's own pages in the tabs take on the accent colour, when it changed.
+    fn paint_pages(&self, accent: &str) -> wry::Result<()> {
+        if *self.painted.borrow() == accent {
+            return Ok(());
         }
+        self.painted.replace(accent.to_string());
+        self.tabs.iter().filter(|t| internal(&t.url()).is_some()).filter_map(|t| t.view.as_ref()).try_for_each(|v| v.evaluate_script(&paint(accent)))
+    }
+
+    /// The same for tab `i`, whose page has just come in.
+    pub(crate) fn paint_page(&self, s: &Shared, i: usize) -> wry::Result<()> {
+        match &self.tabs[i].view {
+            Some(view) if internal(&self.tabs[i].url()).is_some() => view.evaluate_script(&paint(self.accent(s))),
+            _ => Ok(()),
+        }
+    }
+
+    /// The shortcuts' names for the toolbar's tips.
+    pub(crate) fn show_keys(&self, s: &Shared) -> wry::Result<()> {
+        let script = format!("keyNames({})", s.settings.key_labels());
+        self.overlay.evaluate_script(&script)?;
+        self.bar.evaluate_script(&script)
+    }
+
+    /// The shortcuts changed: every webview takes them on.
+    pub(crate) fn change_keys(&self, s: &Shared) -> wry::Result<()> {
+        let script = keys::change(&s.settings);
+        for view in [Some(&self.bar), self.overlay.get()].into_iter().flatten().chain(self.tabs.iter().filter_map(|t| t.view.as_ref())) {
+            view.evaluate_script(&script)?;
+        }
+        self.show_keys(s)
+    }
+
+    /// Gives tab `i` its page's zoom.
+    pub(crate) fn apply_zoom(&mut self, s: &Shared, i: usize) -> wry::Result<()> {
+        let tab = &mut self.tabs[i];
+        let zoom = s.zoom(self.private, &tab.url());
+        if zoom == tab.zoom {
+            return Ok(());
+        }
+        tab.zoom = zoom;
+        tab.view.as_ref().map_or(Ok(()), |v| v.zoom(zoom))
+    }
+
+    /// The usual zoom changed, or a site's.
+    pub(crate) fn rezoom(&mut self, s: &Shared) -> wry::Result<()> {
+        (0..self.tabs.len()).try_for_each(|i| self.apply_zoom(s, i))?;
         self.render(s)
+    }
+
+    /// The window itself has the keyboard: you came back to it (Alt+Tab), or what had it is gone. Windows leaves it there, so
+    /// on to the open menu, the field you were typing in, or the page.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn take_keys(&self) -> wry::Result<()> {
+        if clicking() {
+            return Ok(());
+        }
+        if self.overlay_mode == Overlay::Menu {
+            return self.overlay.focus();
+        }
+        if self.bar_keys {
+            self.bar.focus()?;
+            return self.bar.evaluate_script("back()"); // sends "page" if you weren't typing there
+        }
+        self.to_page()
+    }
+
+    pub(crate) fn to_page(&self) -> wry::Result<()> {
+        self.active_view().map_or(Ok(()), |v| v.focus())
     }
 
     /// Opens the active tab's page again in a fresh webview, which takes the Shields settings as they are now.
@@ -1356,6 +1453,8 @@ impl Win {
             "barGlass": bar_glass(s),
             "slide": s.settings.tab_slide,
             "collapsed": self.rail(),
+            "side": self.side,
+            "accent": self.accent(s),
             "top": self.on_top,
             "bar": self.has_bar(),
             "groups": self.groups.iter().filter(|g| here.iter().any(|t| t.group == Some(g.id))).map(Group::json).collect::<Vec<_>>(),
@@ -1380,6 +1479,7 @@ impl Win {
                 "count": cfg!(target_os = "windows") && s.settings.blocked_count,
             })),
         });
+        self.paint_pages(self.accent(s))?;
         let name = if self.private { "Nook Private" } else { "Nook" };
         let title = if active.title.is_empty() { name.to_string() } else { format!("{} — {name}", active.title) };
         self.host.window.set_title(&title);
@@ -1410,7 +1510,7 @@ impl Win {
             self.close_menu()?;
         }
         if self.overlay_mode == Overlay::Peek {
-            self.place_peek(SIDEBAR_W)?;
+            self.place_peek(self.side)?;
         }
         self.fit()?;
         // Only what's on screen: background tabs are fitted when selected, so a resize lays out one site, not all.
@@ -1439,20 +1539,6 @@ impl Win {
             }
             None => self.open(s, &page(name)),
         }
-    }
-
-    pub(crate) fn set_zoom(&mut self, s: &Shared, how: &str) -> wry::Result<()> {
-        let Some(tab) = self.tabs.get_mut(self.active) else { return Ok(()) };
-        let at = ZOOM_STEPS.iter().position(|z| *z >= tab.zoom - 0.001).unwrap_or(5);
-        tab.zoom = match how {
-            "in" => ZOOM_STEPS[(at + 1).min(ZOOM_STEPS.len() - 1)],
-            "out" => ZOOM_STEPS[at.saturating_sub(1)],
-            _ => s.settings.zoom(),
-        };
-        if let Some(view) = &tab.view {
-            view.zoom(tab.zoom)?;
-        }
-        self.render(s)
     }
 
     /// Moves tab `from` to `to`. Dropping it among pinned tabs pins it, among the others unpins it.
@@ -1515,7 +1601,7 @@ impl Win {
         }
         // Choosing a menu item closes the menu (commands that open another menu show it again).
         // The sidebar's hover messages (previews, pictures) come while a menu is open too: they leave it alone.
-        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "dialog" | "menu-close" | "unsuggest" | "pick" | "snap" | "corners" | "preview" | "preview-off" | "tabsearch-close") {
+        if self.overlay_mode == Overlay::Menu && !matches!(cmd, "perm" | "dialog" | "menu-close" | "unsuggest" | "pick" | "snap" | "corners" | "preview" | "preview-off" | "tabsearch-close" | "side-at") {
             let page = self.page_menu.is_some();
             self.close_menu()?;
             if page {
@@ -1542,7 +1628,7 @@ impl Win {
             "go" => {
                 let target = match arg.trim().strip_prefix("nook://") {
                     Some(name) => page(internal(&page(name.trim_end_matches('/'))).unwrap_or("newtab")),
-                    None => store::to_url(arg, s.settings.search_url(self.private)),
+                    None => s.settings.go_url(arg, self.private),
                 };
                 self.hide_overlay()?;
                 // Focusing the page doesn't blur the field in the toolbar's webview (WebView2), and render() leaves
@@ -1614,6 +1700,7 @@ impl Win {
                 self.tab_search(s, true)?;
             }
             "switch" if index.is_some() => self.select(s, index.unwrap_or(0))?,
+            "page" => {} // toolbar.js's back(): see below
             "preview" => {
                 // "tab id,top,height,left" from the full sidebar or the tabs on top.
                 let mut parts = arg.split(',').map(|p| p.parse::<f64>().unwrap_or(0.0).max(0.0) as u32);
@@ -1622,6 +1709,16 @@ impl Win {
                 if self.tabs.iter().any(|t| t.id == id) {
                     self.preview(id, left, top, height)?;
                 }
+            }
+            // The sidebar's edge, dragged (toolbar.js's grip): "side-done" ends it (App::run).
+            "side-at" => {
+                self.side = arg.parse::<u32>().unwrap_or(SIDEBAR_W).clamp(*store::SIDEBAR.start(), *store::SIDEBAR.end());
+                self.place_pages(self.sidebar_w(), false)?;
+            }
+            // The address bar's right-click menu (menus.rs's field_menu): what's to happen to the text there.
+            "url-edit" => {
+                self.bar.focus()?;
+                self.bar.evaluate_script(&format!("urlEdit({})", json!(arg)))?;
             }
             "preview-off" if self.overlay_mode == Overlay::Preview => self.hide_overlay()?,
             // The pointer came into the tab list: a fresh picture of the tab on screen, which you may be about to leave.
@@ -1669,7 +1766,6 @@ impl Win {
                 self.find("", false)?;
                 self.active_view().map_or(Ok(()), |v| v.focus())?;
             }
-            "zoom" => self.set_zoom(s, arg)?,
             "devtools" => {
                 if let Some(view) = self.active_view() {
                     open_devtools(view);
@@ -1922,6 +2018,10 @@ impl Win {
             "unsuggest" if self.overlay_mode == Overlay::Suggest && !self.logins => self.hide_overlay()?,
             "pick" if self.overlay_mode == Overlay::Suggest => self.overlay.evaluate_script(&format!("pick({})", arg.parse::<i32>().unwrap_or(0)))?,
             _ => eprintln!("nook: unknown command {cmd:?}"),
+        }
+        // The page you're on now gets the keyboard, not the tab you clicked or the page you left: Space pauses its video, say.
+        if matches!(cmd, "switch" | "next" | "prev" | "tab" | "close" | "page") {
+            self.to_page()?;
         }
         Ok(Action::None)
     }

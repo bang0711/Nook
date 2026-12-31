@@ -14,12 +14,31 @@
   <p>When you close this window, Nook forgets its history, cookies and site data. Files you download are kept.
      Websites, your network and your internet provider can still see what you visit.</p>
 </section>
-<nav id="sites" aria-label="Most visited sites"></nav>
+<nav id="sites" aria-label="Your sites"></nav>
 <p id="empty" hidden>Sites you visit most will show up here.</p>
 <form id="search" role="search">
   <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
   <input id="q" aria-label="Search or enter address" placeholder="Search or enter address" spellcheck="false" autocomplete="off">
 </form>
+<button id="customize" type="button" aria-haspopup="dialog" aria-expanded="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l.6-2.6 7-7 2 2-7 7zM9.4 4.6l2 2"/></svg>Customize</button>
+<div id="panel" class="glass" role="dialog" aria-label="Customize the start page" hidden>
+  <h2 id="bg-title">Background</h2>
+  <div id="backgrounds" role="radiogroup" aria-labelledby="bg-title"></div>
+  <button id="picture" type="button">Choose a picture…</button>
+  <input id="file" type="file" accept="image/*" hidden>
+  <p id="bad" role="alert" hidden></p>
+  <label id="most-row">Show the sites you visit most<input id="most" type="checkbox" role="switch"></label>
+</div>
+<div id="menu" class="glass" role="menu" hidden></div>
+<dialog id="edit" class="glass" aria-labelledby="edit-title">
+  <form method="dialog">
+    <h2 id="edit-title"></h2>
+    <label>Address<input id="edit-url" maxlength="2000" placeholder="example.com" spellcheck="false" autocomplete="off"></label>
+    <label>Name<input id="edit-name" maxlength="60" placeholder="The site’s address, if you leave this empty" autocomplete="off"></label>
+    <p id="edit-bad" role="alert" hidden></p>
+    <div class="actions"><button type="button" id="edit-cancel">Cancel</button><button class="primary" value="save">Save</button></div>
+  </form>
+</dialog>
 <script src="../scripts/newtab.js"></script>
 </body>
 </html>

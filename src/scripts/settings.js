@@ -48,10 +48,145 @@ $('engines').querySelector('form').addEventListener('submit', (e) => {
   send('set:' + pickingFor + '=' + picked.value);
   showEngines();
 });
-for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'heavy_tabs', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass', 'translate_offer']) {
+// Search shortcuts: [shortcut, name, address with %s], checked here as Nook checks them (store::search_keys), saved whole.
+let keys = STATE.settings.search_keys, editing = null; // the one in the dialog, or null for a new one
+function drawKeys() {
+  $('keys').replaceChildren(...keys.map((k) => {
+    const edit = el('button', { type: 'button', className: 'icon', title: 'Edit', ariaLabel: 'Edit ' + k[1] });
+    edit.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3 13l.6-2.6 7-7 2 2-7 7zM9.4 4.6l2 2"/></svg>';
+    edit.onclick = () => editKey(k);
+    const remove = el('button', { type: 'button', className: 'icon', title: 'Remove', ariaLabel: 'Remove ' + k[1] });
+    remove.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+    remove.onclick = () => { saveKeys(keys.filter((x) => x !== k)); $('key-add').focus(); };
+    return el('li', {}, el('code', { textContent: k[0] }), el('span', { className: 'name', textContent: k[1] }), edit, remove);
+  }));
+}
+function saveKeys(list) {
+  keys = list;
+  send('set:search_keys=' + JSON.stringify(keys));
+  drawKeys();
+}
+function editKey(k) {
+  editing = k;
+  [$('key-key').value, $('key-name').value, $('key-url').value] = k || ['', '', ''];
+  $('key-bad').hidden = true;
+  $('key-edit').showModal();
+}
+$('key-add').addEventListener('click', () => editKey(null));
+$('key-cancel').addEventListener('click', () => $('key-edit').close());
+$('key-edit').querySelector('form').addEventListener('submit', (e) => {
+  const key = $('key-key').value.trim().toLowerCase(), name = $('key-name').value.trim(), address = $('key-url').value.trim();
+  const bad = !name ? ['key-name', 'Give it a name.']
+    : !key || /\s/.test(key) ? ['key-key', 'Enter a shortcut without spaces, like w.']
+    : keys.some((k) => k !== editing && k[0] === key) ? ['key-key', 'Another one has this shortcut already.']
+    : !/^https?:\/\/[^\/?#\s]+\S*$/i.test(address) || !address.includes('%s') ? ['key-url', 'Enter a full address with %s in it, like https://example.com/search?q=%s']
+    : !editing && keys.length >= 100 ? ['key-name', 'That’s the most there can be: 100.'] : null;
+  if (bad) {
+    e.preventDefault();
+    $('key-bad').textContent = bad[1];
+    $('key-bad').hidden = false;
+    return $(bad[0]).focus();
+  }
+  const made = [key, name, address.replace(/^https?/i, (s) => s.toLowerCase())];
+  saveKeys(editing ? keys.map((k) => k === editing ? made : k) : [...keys, made]);
+});
+drawKeys();
+for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'heavy_tabs', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass', 'translate_offer', 'accent_space']) {
   $(key).checked = STATE.settings[key];
   $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
 }
+// The accent colour: the ones in accent.css, by name.
+for (const value of STATE.colors) {
+  const title = value[0].toUpperCase() + value.slice(1);
+  const swatch = el('input', { type: 'radio', name: 'accent', value, title, ariaLabel: title, checked: value === STATE.settings.accent, onchange: () => send('set:accent=' + value) });
+  swatch.dataset.accent = value;
+  $('accents').append(swatch);
+}
+// Keyboard shortcuts (keys.rs): STATE.shortcuts is [command, name, its own keys], `own` the ones you changed: command -> keys,
+// "" for none. Written as js/shortcuts.js reads them, "ctrl+shift+t".
+let own = STATE.settings.keys, recording = null;
+const isMac = STATE.os === 'macos';
+const keysOf = (cmd) => cmd in own ? [own[cmd]].filter(Boolean) : STATE.shortcuts.find((k) => k[0] === cmd)[2].filter((c) => !Object.values(own).includes(c));
+function keyLabel(combo) {
+  let out = '', rest = combo;
+  for (const [part, name, sign] of [['ctrl+', 'Ctrl+', '⌘'], ['alt+', 'Alt+', '⌥'], ['shift+', 'Shift+', '⇧']]) {
+    if (rest.startsWith(part)) { out += isMac ? sign : name; rest = rest.slice(part.length); }
+  }
+  return out + ({ arrowleft: '←', arrowright: '→', tab: 'Tab', '-': '−' }[rest] ?? rest.toUpperCase());
+}
+// What keys.rs's valid() takes: Ctrl or Alt with one character, a function key, or keys Nook has anyway.
+function usable(combo) {
+  if (STATE.shortcuts.some((k) => k[2].includes(combo))) return true;
+  const [, ctrl, alt, shift, key] = combo.match(/^(ctrl\+)?(alt\+)?(shift\+)?(.+)$/s);
+  if (/^f([1-9]|10|12)$/.test(key)) return !(alt && key === 'f4');
+  return [...key].length === 1 && key.trim() !== '' && !ctrl !== !alt && !(ctrl && (/[acvxyz]/.test(key) || (!shift && /[1-9]/.test(key))));
+}
+function drawShortcuts(focus) {
+  $('shortcut-list').replaceChildren(...STATE.shortcuts.map(([cmd, name]) => {
+    const keys = keysOf(cmd).map(keyLabel), is = keys[0] || 'None';
+    const button = el('button', { type: 'button', className: 'keys', textContent: is, title: keys.length > 1 ? 'Also ' + keys.slice(1).join(' and ') : '', ariaLabel: name + ': ' + is + '. Change', onclick: () => record(cmd, name, button) });
+    button.dataset.cmd = cmd;
+    const row = el('div', { className: 'row' }, el('div', { textContent: name }), button);
+    if (cmd in own) {
+      const reset = el('button', { type: 'button', className: 'icon', title: 'Reset', ariaLabel: 'Reset ' + name, onclick: () => {
+        const { [cmd]: _, ...rest } = own;
+        const back = STATE.shortcuts.find((k) => k[0] === cmd)[2].find((c) => Object.values(rest).includes(c));
+        if (back) return problem(keyLabel(back) + ' is for “' + STATE.shortcuts.find((k) => rest[k[0]] === back)[1] + '” now. Reset that one first.');
+        change(rest, cmd);
+      } });
+      reset.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.2M3.5 2.8v2.7h2.7"/></svg>';
+      button.before(reset);
+    }
+    return row;
+  }));
+  $('shortcuts-reset').hidden = !Object.keys(own).length;
+  const say = (id, cmd, text) => { const [k] = keysOf(cmd); $(id).textContent = k ? keyLabel(k) + text : ''; };
+  say('bar-keys', 'marks-bar', ' shows or hides it. ');
+  say('ts-keys', 'tabsearch', ' works either way.');
+  if (focus) $('shortcut-list').querySelector(`[data-cmd="${focus}"]`).focus();
+}
+const problem = (text) => { $('shortcut-bad').textContent = text; };
+function change(next, focus) {
+  own = next;
+  send('set:keys=' + JSON.stringify(own));
+  problem('');
+  drawShortcuts(focus);
+}
+function record(cmd, name, button) {
+  stopRecording();
+  problem('');
+  recording = { cmd, name, button };
+  window.__nookRecording = true; // js/shortcuts.js lets the keys through
+  button.classList.add('on');
+  button.textContent = 'Press the keys…';
+  button.addEventListener('blur', stopRecording, { once: true });
+}
+function stopRecording() {
+  if (!recording) return;
+  recording = null;
+  window.__nookRecording = false;
+  drawShortcuts();
+}
+addEventListener('keydown', (e) => {
+  if (!recording || ['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return;
+  const { cmd, name } = recording, mods = e.ctrlKey || e.metaKey || e.altKey;
+  if (e.key === 'Tab' && !mods) return stopRecording();
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.key === 'Escape') { stopRecording(); return drawShortcuts(cmd); }
+  stopRecording();
+  if ((e.key === 'Backspace' || e.key === 'Delete') && !mods) return change({ ...own, [cmd]: '' }, cmd);
+  const key = e.altKey && /^Key/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase(); // as js/shortcuts.js
+  const combo = (e.ctrlKey || e.metaKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : '') + key;
+  const taken = STATE.shortcuts.find((k) => k[0] !== cmd && keysOf(k[0]).includes(combo));
+  drawShortcuts(cmd);
+  if (!usable(combo)) return problem('Those keys can’t be used. Press ' + (isMac ? '⌘ or ⌥' : 'Ctrl or Alt') + ' with a letter or a sign, or a key like F8. Keys that edit text, like ' + keyLabel('ctrl+c') + ', stay as they are.');
+  if (taken) return problem(keyLabel(combo) + ' is for “' + taken[1] + '” already. Give that one other keys first.');
+  change({ ...own, [cmd]: combo }, cmd);
+}, true);
+$('shortcuts-reset').addEventListener('click', () => { change({}); $('shortcut-list').querySelector('button').focus(); });
+if (!isMac) $('shortcuts-note').append(' Ctrl+1 to Ctrl+9 go to a tab and F11 is full screen: these stay.');
+drawShortcuts();
 // Rows for what only Windows' engine can do.
 if (!STATE.windows) for (const row of document.querySelectorAll('[data-os="windows"]')) row.hidden = true;
 for (const option of STATE.webrtc) $('webrtc').append(el('option', { value: option.id, textContent: option.name }));
@@ -224,8 +359,6 @@ $('trackers').addEventListener('change', () => { send('set:trackers=' + $('track
 trackersNote();
 // Cookies: macOS's engine decides on its own; Windows' can't block all of them.
 $('cookies-row').hidden = STATE.os === 'macos';
-$('bar-keys').textContent = STATE.os === 'macos' ? '⌘⇧B' : 'Ctrl+Shift+B';
-$('ts-keys').textContent = STATE.os === 'macos' ? '⌘⇧A' : 'Ctrl+Shift+A';
 // macOS's engine gives Nook no pictures of tabs (platform::snapshot), so its cards never have one, nor its sidebar and toolbar glass.
 for (const id of ['tab_pictures', 'sidebar_glass', 'toolbar_glass']) $(id).closest('.row').hidden = STATE.os === 'macos';
 if (STATE.windows) $('cookies').querySelector('[value=all]').remove();
@@ -321,10 +454,13 @@ $('passwords-link').href = location.href.replace(/settings\/?.*$/, 'passwords/')
 // The address's #section picks what shows, so the back button and links like settings#privacy work.
 const sections = [...document.querySelectorAll('section')];
 function route() {
+  const asked = location.hash === '#clear'; // "clear history" in the address bar
+  if (asked) history.replaceState(null, '', '#privacy');
   const id = sections.some((s) => s.id === location.hash.slice(1)) ? location.hash.slice(1) : 'startup';
   for (const s of sections) s.classList.toggle('on', s.id === id);
   const parent = document.getElementById(id).dataset.parent || id; // a sub-page lights up its section in the menu
   const was = document.querySelector('.side [aria-current]'), next = document.querySelector(`.side a[href="#${parent}"]`);
+  if (asked) setTimeout(() => $('open-clear').click()); // once the rest of this file is in place
   if (was === next) return;
   // The highlight slides over from where it is now, even halfway.
   const from = was && was.offsetTop + new DOMMatrix(getComputedStyle(was, '::before').transform).m42;

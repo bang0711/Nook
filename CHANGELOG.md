@@ -2,6 +2,29 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.2.0
+
+### New
+- **Nook remembers the zoom of each site**, for all its tabs and the next time you’re there. Private windows start from yours but don’t save theirs.
+- **Search shortcuts**: type `w cats` in the address bar to search Wikipedia for cats, or `yt`, `gh`, `rd` and `maps` for YouTube, GitHub, Reddit and Google Maps. Change them or add your own in Settings › Search engine.
+- **The address bar goes to tabs you have open**: type a few letters of one, in any window, and pick “Switch to tab”.
+- **The address bar does things**: type `dark`, `split`, `downloads`, `clear history` or `private window` and press Enter. For a word you might be searching for, like `print`, the search stays first and the action is under it.
+- **Paste and go**: right-click the address bar.
+- **Arrange the start page**: add your own sites, pin them, drag them into order, and choose a background or a picture of yours.
+- **Drag the sidebar’s edge** to make it wider or narrower. A double-click brings back the usual width.
+- **Your own accent colour**, in Settings › Appearance, or the colour of the workspace you’re in.
+- **Change the keyboard shortcuts** in Settings › Keyboard shortcuts, which also lists them all.
+- **A clear page when a site can’t be opened**, that says whether you’re offline, the address is wrong or the site is down, and tries again once you’re back online. (Not on a Mac yet.)
+- **Swipe to go back and forward**: with two fingers on a touchpad on Mac and Linux, or a finger on a touch screen on Windows.
+
+### Changed
+- Find in page finds a phrase that’s partly bold, a link or split over two lines of the page’s code. On very long pages with many matches it’s also much faster.
+- The address bar suggests pages from all of your history, not only the last 1,000.
+
+### Fixed
+- Windows: coming back to Nook with Alt+Tab, the page didn’t get the keyboard until you clicked it, so Space didn’t pause a video. Now what had it before gets it back, the page or the field you were typing in.
+- After clicking a tab, switching with Ctrl+Tab or closing one, the keyboard goes to the page you’re on now.
+
 ## 2.1.0
 
 ### New

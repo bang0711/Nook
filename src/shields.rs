@@ -35,7 +35,12 @@ pub(crate) fn youtube_js(down: &[String]) -> String {
 /// This run's secret, so the noise differs per session as well as per site (Brave's "farbling").
 fn seed() -> u32 {
     static SEED: OnceLock<u32> = OnceLock::new();
-    *SEED.get_or_init(|| RandomState::new().hash_one(std::process::id()) as u32)
+    *SEED.get_or_init(|| random() as u32)
+}
+
+/// A number nobody can guess.
+pub(crate) fn random() -> u64 {
+    RandomState::new().hash_one(std::process::id())
 }
 
 /// Block fingerprinting, like Brave's standard mode: what canvas, WebGL and audio reveal gets tiny changes, the

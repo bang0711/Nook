@@ -29,21 +29,31 @@ document.body.classList.toggle('private', window.__nookPrivate === true);
 const mac = navigator.platform.startsWith('Mac');
 document.body.classList.toggle('windows', navigator.platform.startsWith('Win'));
 document.body.classList.toggle('mac', mac);
-const MOD = mac ? '⌘' : 'Ctrl+'; // shortcut labels; SHORTCUTS_JS accepts both keys everywhere
 const $ = (id) => document.getElementById(id);
 const url = $('url');
-url.title = 'Address (' + MOD + 'L)';
-$('dl').title = 'Downloads (' + MOD + 'J)';
+// The shortcuts' names, from Nook when it starts and when you change them: command -> "Ctrl+T", "" for none.
+let KEYS = {};
+const tip = (text, cmd) => KEYS[cmd] ? text + ' (' + KEYS[cmd] + ')' : text;
+function keyNames(names) {
+  KEYS = names;
+  url.title = tip('Address', 'focus');
+  $('dl').title = tip('Downloads', 'downloads');
+  $('reader').title = tip('Reader mode', 'reader');
+  $('back').title = tip('Back', 'back');
+  $('forward').title = tip('Forward', 'forward');
+  shape = ''; // the list says some too
+}
 let current = '';
 
 // Address bar suggestions: Nook searches history and shows them in the overlay under the field;
 // the arrow keys move through them here, since the typing focus stays in this field.
 // Inline completion: Nook answers each keystroke with an address you've been to that starts with what's typed
 // (`completion`), and the rest of it is filled in, selected, so typing on replaces it. Not while deleting.
-let values = [], picked = 0, typed = '', deleting = false, inline = null;
+// `values`: [text, command] of each row. `arrowed`: the arrow keys chose one, so Enter does what it says.
+let values = [], picked = 0, arrowed = false, typed = '', deleting = false, inline = null;
 function suggested(v, query, completion, to) {
   if (query !== undefined && query !== typed) return; // an answer to an older keystroke
-  values = v; picked = 0;
+  values = v; picked = 0; arrowed = false;
   if (inline && url.value === inline.text) return; // already filled in; this is the engine's suggestions arriving
   inline = null;
   const caretAtEnd = url.selectionStart === typed.length && url.selectionEnd === typed.length;
@@ -56,6 +66,7 @@ function suggested(v, query, completion, to) {
 }
 url.addEventListener('input', (e) => {
   typed = url.value;
+  arrowed = false;
   deleting = (e.inputType || '').startsWith('delete');
   inline = null;
   const r = $('field').getBoundingClientRect();
@@ -65,23 +76,61 @@ url.addEventListener('keydown', (e) => {
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && values.length) {
     e.preventDefault();
     picked = (picked + (e.key === 'ArrowDown' ? 1 : -1) + values.length) % values.length;
-    url.value = values[picked];
+    arrowed = true;
+    url.value = values[picked][0];
     send('pick:' + picked);
   }
-  if (e.key === 'Enter') { values = []; send('go:' + (inline && url.value === inline.text ? inline.to : url.value)); inline = null; }
+  if (e.key === 'Enter') {
+    send(arrowed && values[picked] ? values[picked][1] : inline && url.value === inline.text ? inline.to : 'typed:' + url.value);
+    values = []; inline = null; arrowed = false;
+  }
   if (e.key === 'Escape') {
     if (values.length) { values = []; send('unsuggest'); } else { url.value = current; url.select(); }
   }
 });
 // A click puts the cursor there; a double click takes the whole address, not one word of it. Ctrl+L does too (window.rs).
 url.addEventListener('mousedown', (e) => { if (e.button === 0 && e.detail > 1) { e.preventDefault(); url.select(); } });
+// From Nook: something other than a page was picked (a tab, "Dark theme"), so the field is done with what you typed.
+function leaveField() { values = []; inline = null; arrowed = false; url.value = current; url.blur(); left = null; }
+// Its right-click menu is Nook's, for "Paste and go" (menus.rs's field_menu). The menu takes the keyboard, so what was
+// in the field and selected is kept for it.
+let kept = null, wasIn = false;
+url.addEventListener('pointerdown', () => { wasIn = document.activeElement === url && document.hasFocus(); });
+url.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (!wasIn && e.button === 2) url.select();
+  kept = [url.value, url.selectionStart, url.selectionEnd];
+  const r = $('field').getBoundingClientRect(), byKey = e.button !== 2;
+  sendJson('url-menu', { x: byKey ? r.left + 40 : e.clientX, y: byKey ? r.bottom : e.clientY, text: kept[0].slice(kept[1], kept[2]), all: !!kept[0] });
+});
+function urlEdit(what) {
+  url.focus();
+  if (!kept) return;
+  url.value = kept[0];
+  url.setSelectionRange(kept[1], kept[2]);
+  if (what === 'all') url.select();
+  if (what === 'cut') document.execCommand('delete'); // copied by the menu already
+  if (what.startsWith('paste')) document.execCommand('insertText', false, what.slice(5));
+}
 // Later than a click in the suggestions, which lands in another webview and takes the focus first.
+let left = null; // what was in the field when another webview, or program, got the keyboard
+url.addEventListener('focus', () => { left = null; });
+addEventListener('pointerdown', () => { left = null; }, true);
+// From Nook, on Windows: its window has the keyboard again and the toolbar had it last. Back to what you were typing.
+function back() {
+  if (document.activeElement.matches('input')) return; // it kept it
+  if (left === null) return send('page');
+  const text = left;
+  url.focus();
+  url.value = typed = text;
+  if (text === current) url.select(); else url.setSelectionRange(text.length, text.length);
+}
 url.addEventListener('blur', () => {
   url.setSelectionRange(0, 0);
   url.scrollLeft = 0;
   // Clicking the page moves the focus to another webview, but this page keeps the field as its focused element:
   // it would keep a grey selection, miss address updates, and take the focus back on the next click here.
-  if (!document.hasFocus()) url.blur();
+  if (!document.hasFocus()) { left = url.value; url.blur(); }
   setTimeout(() => { values = []; send('unsuggest'); }, 150);
 });
 
@@ -120,7 +169,7 @@ addEventListener('mousedown', (e) => {
   if (e.button !== 0 || document.body.classList.contains('menu')) return;
   const edge = edgeAt(e);
   if (edge) { e.preventDefault(); send('resize:' + edge); return; }
-  if (e.target.closest('button, input, label, .tab, .section, #find, #divide')) return;
+  if (e.target.closest('button, input, label, .tab, .section, #find, #divide, #grip')) return;
   e.preventDefault();
   send(e.detail === 2 ? 'maximize' : 'drag');
 });
@@ -159,7 +208,13 @@ if (flyout) {
 
 // Overlay only: the peek sidebar slides out from the rail like a drawer. The overlay is a native view, so
 // its width is sent each frame ("peekw:N") and Nook shows that much of it; the content keeps its full width.
-const SIDE = 240, RAIL = 52, GAP = 8; // SIDEBAR_W, RAIL_W and GAP in window.rs
+const RAIL = 52, GAP = 8; // RAIL_W and GAP in window.rs
+let SIDE = 240; // the full sidebar's width: Win::side
+function setSide(px) {
+  if (px === SIDE) return;
+  SIDE = px;
+  document.documentElement.style.setProperty('--sidebar', px + 'px');
+}
 // Runs f once the overlay has painted, while Nook keeps it parked off-window. WebKitGTK doesn't paint (or run
 // animation frames) for a parked view at all, so after 60ms go anyway.
 function afterPaint(f) {
@@ -931,7 +986,7 @@ function marksCard(c) {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const top = all ? under('') : c.folder !== undefined ? under(c.folder) : barItems().slice(c.more);
     rows = words.length ? marksAll.filter((b) => b.url && words.every((w) => (b.title + ' ' + b.url + ' ' + b.folder).toLowerCase().includes(w))).map((b) => row(b, 0, folderName(b.folder || ''))) : tree(top, 0);
-    if (!rows.length) rows = [empty(words.length ? 'No bookmarks match' : all ? 'No bookmarks yet: ' + MOD + 'D adds one' : 'Nothing in this folder')];
+    if (!rows.length) rows = [empty(words.length ? 'No bookmarks match' : all ? 'No bookmarks yet' + (KEYS.bookmark ? ': ' + KEYS.bookmark + ' adds one' : '') : 'Nothing in this folder')];
     list.replaceChildren(...rows);
     if (key) rows.find((r) => r.dataset.key === key)?.focus();
     if (placed) fit(slide);
@@ -1209,6 +1264,11 @@ function icon(t) {
 }
 
 const SVG = {
+  moon: '<path d="M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5z"/>',
+  sun: '<circle cx="8" cy="8" r="2.7"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>',
+  theme: '<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/>',
+  cut: '<circle cx="4.5" cy="11.5" r="1.8"/><circle cx="11.5" cy="11.5" r="1.8"/><path d="M5.6 10 11 2.5M10.4 10 5 2.5"/>',
+  select: '<path d="M3 5V3h2M11 3h2v2M13 11v2h-2M5 13H3v-2M5.5 6h5M5.5 8h5M5.5 10h3"/>',
   puzzle: '<path d="M6.2 4.2v-.6a1.5 1.5 0 0 1 3 0v.6h2.6v2.9h.6a1.5 1.5 0 0 1 0 3h-.6v3.2H3.4v-3.1h.5a1.5 1.5 0 0 0 0-3h-.5v-3z"/>',
   search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',
   lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
@@ -1844,6 +1904,8 @@ function render(s, shown = !flyout || document.body.classList.contains('open'), 
     return glide(() => render(s, shown, true), from);
   }
   if (!shown) { lastIds = lastFolded = null; extra.clear(); } // what changes unseen doesn't move once it's drawn
+  if (!resizing) setSide(s.side);
+  document.documentElement.dataset.accent = s.accent;
   const toggled = 'collapsed' in state && state.collapsed !== s.collapsed && state.top === s.top;
   const changed = state.tabs?.[state.active]?.id !== s.tabs[s.active]?.id;
   // Where the highlight is now, even halfway: it leaves from there. No size: it's not on show (a hidden overlay).
@@ -1934,7 +1996,7 @@ function drawList(s, now, groups, changed, pillWas) {
       row.append(speaker);
     }
     if (!t.pinned) {
-      const close = el('button', { className: 'close icon', title: 'Close tab (' + MOD + 'W)', ariaLabel: 'Close ' + label, onclick: () => send('close:' + i) });
+      const close = el('button', { className: 'close icon', title: tip('Close tab', 'close'), ariaLabel: 'Close ' + label, onclick: () => send('close:' + i) });
       close.innerHTML = svg('stop');
       row.append(close);
     }
@@ -1951,8 +2013,8 @@ function drawList(s, now, groups, changed, pillWas) {
     row.addEventListener('mouseleave', (e) => { if (!e.relatedTarget?.closest?.('.tab')) hidePreview(); });
     (box ? box.append(row) : rows.push(row));
   });
-  const add = el('button', { id: 'new', title: 'New tab (' + MOD + 'T)', ariaLabel: 'New tab', onclick: () => send('new') },
-    el('span', { className: 'label', textContent: 'New tab' }), el('kbd', { textContent: MOD + 'T' }));
+  const add = el('button', { id: 'new', title: tip('New tab', 'new'), ariaLabel: 'New tab', onclick: () => send('new') },
+    el('span', { className: 'label', textContent: 'New tab' }), el('kbd', { textContent: KEYS.new || '' }));
   add.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>');
   rebuilding = true; // removing a focused name field can blur it: that's not the user leaving it
   $('tabs').replaceChildren(...rows, add);
@@ -2011,7 +2073,7 @@ function drawToolbar(s, toggled) {
   collapse.title = collapse.ariaLabel = s.collapsed ? 'Expand sidebar' : 'Collapse sidebar';
   const reload = $('reload');
   put(reload, svg(s.loading ? 'stop' : 'reload'));
-  reload.title = reload.ariaLabel = s.loading ? 'Stop loading' : 'Reload (' + MOD + 'R)';
+  reload.title = reload.ariaLabel = s.loading ? 'Stop loading' : tip('Reload', 'reload');
   $('progress').hidden = !s.loading;
   const site = $('site');
   const kind = { https: ['lock', 'Connection is secure'], http: ['open', 'Not secure: this page isn’t encrypted'], internal: ['nook', 'Nook page'] }[s.secure] || ['search', ''];
@@ -2046,13 +2108,13 @@ function drawToolbar(s, toggled) {
   $('home').hidden = !s.home;
   const ts = $('tabsearch');
   ts.hidden = !s.tabSearch;
-  ts.title = ts.ariaLabel = 'Search tabs (' + MOD + (mac ? '⇧A' : 'Shift+A') + ')';
+  ts.title = ts.ariaLabel = tip('Search tabs', 'tabsearch');
   // Web pages only, like Brave.
   const star = $('star');
   star.disabled = s.secure !== 'https' && s.secure !== 'http';
   star.classList.toggle('on', s.bookmarked);
   star.ariaPressed = String(!!s.bookmarked);
-  star.title = star.ariaLabel = s.bookmarked ? 'Edit bookmark' : 'Bookmark this tab (' + (/Mac/.test(navigator.platform) ? '⌘D' : 'Ctrl+D') + ')';
+  star.title = star.ariaLabel = s.bookmarked ? 'Edit bookmark' : tip('Bookmark this tab', 'bookmark');
   const tr = $('translate'), to = s.translate;
   tr.hidden = !to;
   if (to) {
@@ -2107,6 +2169,27 @@ divide.onpointermove = (e) => {
 };
 divide.onlostpointercapture = () => { if (dividing) { dividing = false; send('split-done'); } };
 divide.ondblclick = () => { splitAt(.5); send('split-done'); };
+// The sidebar's edge, dragged: the page follows live, and the new width is saved once it's let go.
+let resizing = false;
+const grip = $('grip');
+const sideAt = (px) => {
+  setSide(Math.round(Math.min(400, Math.max(180, px)))); // SIDEBAR in store.rs
+  grip.ariaValueNow = SIDE;
+  send('side-at:' + SIDE);
+};
+const sideDone = () => { resizing = false; document.body.classList.remove('resizing'); grip.classList.remove('on'); send('side-done'); };
+const sideStart = () => { resizing = true; document.body.classList.add('resizing'); grip.classList.add('on'); hidePreview(); };
+[grip.ariaValueMin, grip.ariaValueMax] = [180, 400];
+grip.onpointerdown = (e) => { if (e.button === 0) { sideStart(); grip.setPointerCapture(e.pointerId); } };
+grip.onpointermove = (e) => { if (resizing) sideAt(e.clientX + 3); }; // the grip's middle
+grip.onlostpointercapture = () => { if (resizing) sideDone(); };
+grip.ondblclick = () => { sideStart(); sideAt(240); sideDone(); };
+grip.onkeydown = (e) => {
+  const by = { ArrowLeft: -10, ArrowRight: 10 }[e.key];
+  if (!by) return;
+  e.preventDefault();
+  sideStart(); sideAt(SIDE + by); sideDone();
+};
 $('find-prev').onclick = () => findStep(true);
 $('find-next').onclick = () => findStep(false);
 $('find-close').onclick = closeFind;

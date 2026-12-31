@@ -49,6 +49,13 @@ fn menu_height(spec: &Value) -> u32 {
     title + qr + rows + 14
 }
 
+/// Copied text for the address bar: a link broken over several lines is one again, and other lines go one after another.
+fn one_line(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let link = text.trim().lines().count() > 1 && words.first().is_some_and(|w| is_web(w)) && !text.contains(' ');
+    words.join(if link { "" } else { " " }).chars().take(10_000).collect()
+}
+
 /// What the overlay webview (a second copy of toolbar.html floating over the page) is showing.
 #[derive(PartialEq, Clone, Copy)]
 pub(crate) enum Overlay {
@@ -68,12 +75,12 @@ impl Win {
     /// `width` is less while it slides out or back. On Windows it's uncovered rather than widened: a webview made wider
     /// shows a blank strip (white or black) until it has painted the new part.
     pub(crate) fn place_peek(&self, width: u32) -> wry::Result<()> {
-        let (width, h) = (width.clamp(RAIL_W, SIDEBAR_W), self.host.size().1.saturating_sub(self.top()));
+        let (width, h) = (width.clamp(RAIL_W, self.side), self.host.size().1.saturating_sub(self.top()));
         #[cfg(target_os = "windows")]
         let width = {
             let part = [(0, 0, width, h)];
-            clip(self.overlay.get(), if width < SIDEBAR_W { &part } else { &[] }, &[], self.host.window.scale_factor());
-            SIDEBAR_W
+            clip(self.overlay.get(), if width < self.side { &part } else { &[] }, &[], self.host.window.scale_factor());
+            self.side
         };
         self.overlay.set_bounds(rect(0, self.top(), width, h))
     }
@@ -83,7 +90,7 @@ impl Win {
             self.overlay_mode = Overlay::Peek;
             self.overlay_at = None;
             // Drawn parked; drawer()'s first "peekw" frame brings it in.
-            let width = if cfg!(target_os = "windows") { SIDEBAR_W } else { RAIL_W }; // see place_peek
+            let width = if cfg!(target_os = "windows") { self.side } else { RAIL_W }; // see place_peek
             self.overlay.set_bounds(parked(width, self.host.size().1.saturating_sub(self.top())))?;
             #[cfg(target_os = "windows")]
             round_corners(self.overlay.get(), &[], 1.0);
@@ -107,7 +114,7 @@ impl Win {
         let (x, y) = if self.on_top {
             (left.min(w.saturating_sub(PREVIEW_W + GAP)), top)
         } else {
-            (SIDEBAR_W + GAP, top.saturating_sub(6).min(h.saturating_sub(height + GAP)).max(self.top()))
+            (self.side + GAP, top.saturating_sub(6).min(h.saturating_sub(height + GAP)).max(self.top()))
         };
         let seq = self.place_overlay(self.overlay_mode == Overlay::Preview, x, y, PREVIEW_W, height)?;
         self.overlay_mode = Overlay::Preview;
@@ -144,9 +151,10 @@ impl Win {
         self.dialog = None;
         self.bubble = false;
         self.logins = false;
+        self.older = Default::default(); // not kept: what's in it may be deleted meanwhile
         self.over_peek = None;
         self.overlay_at = None;
-        self.overlay.set_bounds(parked(SIDEBAR_W, self.host.size().1.saturating_sub(self.top())))
+        self.overlay.set_bounds(parked(self.side, self.host.size().1.saturating_sub(self.top())))
     }
 
     /// Keeps what the menu just opened is for lit, as if still hovered, until it closes: "t<tab id>", "g<group id>",
@@ -175,7 +183,7 @@ impl Win {
         self.over_peek = None;
         self.overlay_at = None;
         self.overlay_mode = Overlay::Peek;
-        self.place_peek(SIDEBAR_W)?; // back from peek_menu's width
+        self.place_peek(self.side)?; // back from peek_menu's width
         self.overlay.evaluate_script("unmenu()")?;
         // Keys go back to the page, which had them before the right-click.
         self.active_view().map_or(Ok(()), |v| v.focus())
@@ -187,7 +195,7 @@ impl Win {
         self.let_go()?;
         let height = self.host.size().1.saturating_sub(self.top());
         let menu_h = menu_height(&spec);
-        let panel = (SIDEBAR_W - GAP / 2, y.saturating_sub(self.top()).min(height.saturating_sub(menu_h + 4)), width, menu_h);
+        let panel = (self.side - GAP / 2, y.saturating_sub(self.top()).min(height.saturating_sub(menu_h + 4)), width, menu_h);
         spec["layout"] = json!([panel]);
         spec["peeking"] = true.into();
         self.bubble = false;
@@ -197,7 +205,7 @@ impl Win {
         // Windows can't see through the overlay: clipped to the sidebar, and to the menu too once that's ready
         // ("shown"), the page shows around them. Elsewhere the menu is see-through until then.
         #[cfg(target_os = "windows")]
-        clip(self.overlay.get(), &[(0, 0, SIDEBAR_W, height)], &[], self.host.window.scale_factor());
+        clip(self.overlay.get(), &[(0, 0, self.side, height)], &[], self.host.window.scale_factor());
         self.overlay.set_bounds(rect(0, self.top(), panel.0 + width, height))?;
         self.overlay_seq += 1;
         self.overlay_at = Some((self.overlay_seq, 0, self.top(), panel.0 + width, height));
@@ -314,33 +322,31 @@ impl Win {
             let engine = s.settings.engine(self.private).1;
             items.extend([copy("Copy", &text), item("search", &format!("Search {engine} for “{short}”"), format!("search:{text}")), sep.clone()]);
         }
-        // Keys as SHORTCUTS_JS maps them.
-        let (m, alt) = if cfg!(target_os = "macos") { ("⌘", "⌥") } else { ("Ctrl+", "Alt+") };
-        let with_kbd = |mut it: Value, k: String| {
-            it["kbd"] = k.into();
+        let with_kbd = |mut it: Value| {
+            it["kbd"] = s.settings.key(it["cmd"].as_str().unwrap_or("")).into();
             it
         };
-        let mut back = with_kbd(item("back", "Back", "back".into()), format!("{alt}←"));
-        let mut forward = with_kbd(item("forward", "Forward", "forward".into()), format!("{alt}→"));
+        let mut back = with_kbd(item("back", "Back", "back".into()));
+        let mut forward = with_kbd(item("forward", "Forward", "forward".into()));
         back["disabled"] = (c["back"] == false).into();
         forward["disabled"] = (c["forward"] == false).into();
         items.extend([
             back,
             forward,
-            with_kbd(item("reload", "Reload", "reload".into()), format!("{m}R")),
+            with_kbd(item("reload", "Reload", "reload".into())),
             sep.clone(),
-            with_kbd(item("download", "Save page", "save".into()), format!("{m}S")),
-            with_kbd(item("print", "Print…", "print".into()), format!("{m}P")),
+            with_kbd(item("download", "Save page", "save".into())),
+            with_kbd(item("print", "Print…", "print".into())),
             item("qr", "Create QR code for this page", "qr".into()),
         ]);
         if let Some(reader) = self.tabs.get(self.active).map(|t| t.reader).filter(|r| *r > 0) {
-            items.push(with_kbd(item("reader", if reader == 2 { "Close reader mode" } else { "Reader mode" }, "reader".into()), "F9".into()));
+            items.push(with_kbd(item("reader", if reader == 2 { "Close reader mode" } else { "Reader mode" }, "reader".into())));
         }
         items.extend(self.translate_item(s));
         items.extend([
             sep,
-            with_kbd(item("source", "View page source", "source".into()), format!("{m}U")),
-            with_kbd(item("devtools", "Inspect", "devtools".into()), "F12".into()),
+            with_kbd(item("source", "View page source", "source".into())),
+            with_kbd(item("devtools", "Inspect", "devtools".into())),
         ]);
         // The page's coordinates are CSS pixels inside the page, which sits at the sidebar's edge and is zoomed.
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
@@ -349,6 +355,38 @@ impl Win {
         self.menu(Overlay::Menu, json!({ "items": items }), x, y, 280)?;
         self.page_menu = c["n"].as_u64();
         Ok(())
+    }
+
+    /// The address bar's right-click menu, at `v`'s x, y: { x, y, text: what's selected, all: whether there's any text }.
+    /// `clip`: the text on the clipboard.
+    pub(crate) fn field_menu(&mut self, v: &Value, clip: &str) -> wry::Result<()> {
+        let at = |key: &str| v[key].as_f64().unwrap_or(0.0).max(0.0) as u32;
+        let picked = v["text"].as_str().unwrap_or("");
+        let clip = one_line(clip);
+        let item = |icon: &str, label: String, what: &str, off: bool| json!({ "icon": icon, "label": label, "cmd": format!("url-edit:{what}"), "disabled": off });
+        // Copying happens in the overlay, on the click itself (toolbar.js's copyText).
+        let copy = |mut it: Value| {
+            it["copy"] = picked.into();
+            it
+        };
+        let short: String = clip.chars().take(28).collect::<String>() + if clip.chars().count() > 28 { "…" } else { "" };
+        let go = if clip.is_empty() { "Paste and go".into() } else if store::is_address(&clip) { format!("Paste and go to {}", short.trim_start_matches("https://").trim_start_matches("http://")) } else { format!("Paste and search for “{short}”") };
+        let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
+        let kbd = |mut it: Value, key: &str| {
+            it["kbd"] = format!("{m}{key}").into();
+            it
+        };
+        let mut paste_go = item("external", go, "", clip.is_empty());
+        paste_go["cmd"] = format!("go:{clip}").into();
+        let items = json!([
+            kbd(copy(item("cut", "Cut".into(), "cut", picked.is_empty())), "X"),
+            kbd(copy(item("copy", "Copy".into(), "copy", picked.is_empty())), "C"),
+            kbd(item("clipboard", "Paste".into(), &format!("paste{clip}"), clip.is_empty()), "V"),
+            paste_go,
+            { "sep": true },
+            kbd(item("select", "Select all".into(), "all", v["all"] != true), "A"),
+        ]);
+        self.menu(Overlay::Menu, json!({ "items": items }), at("x"), at("y"), 300)
     }
 
     /// "Create QR code for this page": the code, the address and a copy button, where the ⋯ menu opens.
@@ -520,34 +558,36 @@ impl Win {
 
     pub(crate) fn main_menu(&mut self, s: &Shared) -> wry::Result<()> {
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
-        let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         // icon: a key of toolbar.js's SVG map.
-        let item = |icon: &str, label: &str, cmd: &str, kbd: String| json!({ "icon": icon, "label": label, "cmd": cmd, "kbd": kbd });
+        let item = |icon: &str, label: &str, cmd: &str| json!({ "icon": icon, "label": label, "cmd": cmd, "kbd": s.settings.key(cmd) });
         let update = match update::state() {
-            update::State::Available { version, .. } => vec![item("update", &format!("Update Nook to {version}"), "install-update", String::new()), json!({ "sep": true })],
-            update::State::Ready { version } => vec![item("update", &format!("Relaunch to finish updating to {version}"), "relaunch", String::new()), json!({ "sep": true })],
+            update::State::Available { version, .. } => vec![item("update", &format!("Update Nook to {version}"), "install-update"), json!({ "sep": true })],
+            update::State::Ready { version } => vec![item("update", &format!("Relaunch to finish updating to {version}"), "relaunch"), json!({ "sep": true })],
             _ => vec![],
         };
         let mut items = [update, vec![
-            item("plus", "New tab", "new", format!("{m}T")),
-            item("window", "New window", "window", format!("{m}N")),
-            item("private", "New private window", "private", format!("{m}Shift+N")),
-            item("space", "New workspace", "space-new", String::new()),
-            item("search", "Find in page", "find", format!("{m}F")),
-            item("zoomin", "Zoom in", "zoom:in", format!("{m}+")),
-            item("zoomout", "Zoom out", "zoom:out", format!("{m}−")),
-            item("actual", &format!("Actual size ({}%)", (zoom * 100.0).round()), "zoom:reset", format!("{m}0")),
+            item("plus", "New tab", "new"),
+            item("window", "New window", "window"),
+            item("private", "New private window", "private"),
+            item("space", "New workspace", "space-new"),
+            item("search", "Find in page", "find"),
+            item("zoomin", "Zoom in", "zoom:in"),
+            item("zoomout", "Zoom out", "zoom:out"),
+            item("actual", &format!("Actual size ({}%)", (zoom * 100.0).round()), "zoom:reset"),
             // Hovering shows its submenu; choosing it opens the history page.
             json!({ "icon": "history", "label": "History", "cmd": "history", "kbd": "›", "submenu": true }),
-            item("bookmarks", "Bookmarks", "bookmarks", format!("{m}Shift+O")),
-            item("key", "Passwords", "passwords", String::new()),
-            item("download", "Downloads", "downloads", format!("{m}J")),
-            item("puzzle", "Extensions", "extensions", String::new()),
-            item("settings", "Settings", "settings", format!("{m},")),
-            item("fullscreen", "Full screen", "fullscreen", if cfg!(target_os = "macos") { String::new() } else { "F11".into() }),
-            item("devtools", "Developer tools", "devtools", "F12".into()),
+            item("bookmarks", "Bookmarks", "bookmarks"),
+            item("key", "Passwords", "passwords"),
+            item("download", "Downloads", "downloads"),
+            item("puzzle", "Extensions", "extensions"),
+            item("settings", "Settings", "settings"),
+            item("fullscreen", "Full screen", "fullscreen"),
+            item("devtools", "Developer tools", "devtools"),
         ]]
         .concat();
+        if cfg!(not(target_os = "macos")) && let Some(it) = items.iter_mut().find(|it| it["cmd"] == "fullscreen") {
+            it["kbd"] = "F11".into();
+        }
         items.retain(|it| !self.private || it["cmd"] != "space-new");
         items.retain(|it| cfg!(target_os = "windows") || it["cmd"] != "extensions");
         let (w, _) = self.host.size();
@@ -558,7 +598,6 @@ impl Win {
     /// Brave's downloads bubble, under the toolbar's downloads button: the newest downloads and the full list.
     /// `update` redraws it in place when a download changes while it's open.
     pub(crate) fn downloads_menu(&mut self, s: &Shared, update: bool) -> wry::Result<()> {
-        let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let mut items: Vec<Value> = (s.downloads.iter().enumerate().rev().take(5))
             .map(|(i, d)| {
                 let (detail, cmd) = match d.done {
@@ -582,7 +621,7 @@ impl Win {
         if s.downloads.iter().any(|d| d.done.is_some()) {
             items.push(json!({ "icon": "trash", "label": "Clear all", "cmd": "clear-downloads" }));
         }
-        items.push(json!({ "icon": "external", "label": "Full download history", "cmd": "downloads", "kbd": format!("{m}J") }));
+        items.push(json!({ "icon": "external", "label": "Full download history", "cmd": "downloads", "kbd": s.settings.key("downloads") }));
         let (w, _) = self.host.size();
         let spec = json!({ "title": "Recent downloads", "items": items, "origin": "top right", "update": update });
         self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 340), self.rows() - 6, 340)?;
@@ -592,10 +631,9 @@ impl Win {
 
     /// The ⋯ menu's History submenu: the history page, then what was closed recently and the pages visited last.
     fn history_items(&self, s: &Shared) -> Vec<Value> {
-        let m = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let name = |title: &str, url: &str| if title.is_empty() { store::host(url).unwrap_or(url).to_string() } else { title.to_string() };
         let mut items = vec![
-            json!({ "icon": "history", "label": "Open history page", "cmd": "history", "kbd": format!("{m}H") }),
+            json!({ "icon": "history", "label": "Open history page", "cmd": "history", "kbd": s.settings.key("history") }),
             json!({ "sep": true }),
             json!({ "heading": "Recently closed" }),
         ];
@@ -609,7 +647,7 @@ impl Win {
             });
             it["cmd"] = format!("reopen:{i}").into();
             if k == 0 {
-                it["kbd"] = format!("{m}Shift+T").into();
+                it["kbd"] = s.settings.key("reopen").into();
             }
             items.push(it);
         }
@@ -668,26 +706,64 @@ impl Win {
         // "text – Engine" with the engine's logo, or the address itself.
         let urls = |list: &[Value]| list.iter().filter_map(|e| e["url"].as_str().map(String::from)).collect::<Vec<_>>();
         let known = if self.private { Vec::new() } else { [urls(&sites), urls(&s.bookmarks), urls(&history)].concat() };
-        let inline = store::complete(text, known.iter().map(String::as_str));
+        // What Nook does itself ("dark"): first when it's called just that, with a search for the word second.
+        let (named, actions) = self.action_rows(s, text);
+        let inline = store::complete(text, known.iter().map(String::as_str)).filter(|_| named.is_none());
         let (id, engine, search) = *s.settings.engine(self.private);
         let mut items = Vec::new();
+        let tab_icon = |t: &Value| t["icon"].as_str().filter(|i| valid_icon(i)).map(String::from);
+        // Open in a tab already: Enter goes there, and the address is second.
+        let open = inline.as_ref().and_then(|(_, url)| open_already(&self.others, text, url));
+        items.extend(open.map(|t| tab_row(t, tab_icon(t))));
+        items.extend(named);
         if let Some((shown, url)) = &inline {
             items.push(json!({ "label": shown, "icon": "globe", "img": icon(url), "cmd": format!("go:{url}"), "value": shown }));
         }
-        items.push(if store::to_url(text, search).starts_with(search) {
+        // A search shortcut ("w cats") first, then the same words as a normal search.
+        let keyed = s.settings.keyed(text);
+        if let Some([words, name, url]) = &keyed {
+            items.push(json!({ "label": words, "sub": name, "icon": "search", "img": icon(url), "cmd": format!("go:{url}"), "value": text }));
+        }
+        items.push(if keyed.is_some() {
+            let plain = format!("{search}{}", store::encode_query(text.trim()));
+            json!({ "label": text, "sub": engine, "icon": "search", "img": engine_logo(id), "cmd": format!("go:{plain}"), "value": plain })
+        } else if store::to_url(text, search).starts_with(search) {
             json!({ "label": text, "sub": engine, "icon": "search", "img": engine_logo(id), "cmd": format!("go:{text}"), "value": text })
         } else {
             json!({ "label": text, "icon": "globe", "cmd": format!("go:{text}"), "value": text })
         });
+        items.extend(actions);
+        // Other open tabs with these words. A page that's open isn't suggested again below.
+        let mut open: Vec<&Value> = open.into_iter().collect();
+        for t in &store::suggest(&self.others, text, 3) {
+            if open.len() < 2 && !open.iter().any(|o| o["url"] == t["url"]) {
+                open.extend(self.others.iter().find(|o| o["id"] == t["id"]));
+                items.push(tab_row(t, tab_icon(t)));
+            }
+        }
+        let is_open = |url: &Value| open.iter().any(|t| t["url"] == *url);
         // Bookmarks, with their icon, like Brave; then history not already shown, each with its site's icon.
-        let marks = store::suggest(&s.bookmarks, text, 3);
+        let mut marks = store::suggest(&s.bookmarks, text, 3);
+        marks.retain(|b| !is_open(&b["url"]));
         for b in &marks {
             let url = b["url"].as_str().unwrap_or_default();
             let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
             items.push(json!({ "label": title, "sub": url.strip_prefix("https://").unwrap_or(url), "hl": true, "icon": "bookmarks", "cmd": format!("go:{url}"), "value": url }));
         }
-        let pages = store::suggest(&history, text, 6 + marks.len());
-        for e in pages.iter().filter(|e| !marks.iter().any(|b| b["url"] == e["url"])).take(5 - marks.len().min(5)) {
+        let mut pages = store::suggest(&history, text, 6 + marks.len());
+        // Room left: older pages too. Like the engine's suggestions below, the last ones stay until the new ones are here.
+        if pages.len() < 5 && !self.private {
+            if self.older.0 != text {
+                let (proxy, win, query, days) = (s.proxy.clone(), self.host.window.id(), text.to_string(), s.settings.history_days);
+                std::thread::spawn(move || {
+                    let found = store::file("history.json").map(|p| store::suggest_older(&p, &query, 10, store::now_secs(), days)).unwrap_or_default();
+                    drop(proxy.send_event(Msg::Older(win, query, found)));
+                });
+            }
+            let older: Vec<_> = store::suggest(&self.older.1, text, 10).into_iter().filter(|o| !pages.iter().any(|p| p["url"] == o["url"])).collect();
+            pages.extend(older);
+        }
+        for e in pages.iter().filter(|e| !is_open(&e["url"]) && !marks.iter().any(|b| b["url"] == e["url"])).take(5 - marks.len().min(5)) {
             let url = e["url"].as_str().unwrap_or_default();
             let title = e["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
             // Shown without "https://", like Brave.
@@ -697,7 +773,7 @@ impl Win {
         }
         // The engine's suggested searches (suggest.rs): asked for each new text, shown once they're back. Until
         // then the last ones stay while they still fit what's typed, so the list doesn't jump.
-        if !self.private && s.settings.search_suggest && !store::is_address(text) {
+        if !self.private && s.settings.search_suggest && keyed.is_none() && !store::is_address(text) {
             if self.hints.0 != text {
                 suggest::ask(&s.proxy, self.host.window.id(), id, text);
             }
@@ -708,10 +784,25 @@ impl Win {
                 items.push(json!({ "label": hint, "icon": "search", "hl": true, "cmd": format!("go:{search}{}", store::encode_query(hint)), "value": hint }));
             }
         }
-        let values: Vec<_> = items.iter().map(|i| i["value"].clone()).collect();
+        let rows: Vec<_> = items.iter().map(|i| json!([i["value"], i["cmd"]])).collect();
         let (shown, url) = inline.unwrap_or_default();
-        self.bar.evaluate_script(&format!("suggested({}, {}, {}, {})", Value::Array(values), json!(text), json!(shown), json!(url)))?;
+        let to = if items[0]["kbd"].is_string() { items[0]["cmd"].clone() } else { format!("go:{url}").into() };
+        self.bar.evaluate_script(&format!("suggested({}, {}, {}, {to})", Value::Array(rows), json!(text), json!(shown)))?;
         self.menu(Overlay::Suggest, json!({ "items": items, "suggest": true, "query": text }), x, self.rows() - 6, width.max(320))
+    }
+
+    /// The older history's pages for `query` are here: shown if it's still what's typed.
+    pub(crate) fn older_pages(&mut self, s: &Shared, query: String, pages: Vec<Value>) -> wry::Result<()> {
+        if self.typing.2 != query || self.overlay_mode != Overlay::Suggest {
+            return Ok(());
+        }
+        let same = pages == self.older.1;
+        self.older = (query, pages);
+        if same {
+            return Ok(());
+        }
+        let (x, width, text) = self.typing.clone();
+        self.suggest(s, x, width, &text)
     }
 
     /// The engine's suggestions for `query` are back: shown if it's still what's typed.

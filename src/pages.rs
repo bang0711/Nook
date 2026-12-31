@@ -23,8 +23,6 @@ pub(crate) fn internal(url: &str) -> Option<&'static str> {
     INTERNAL_PAGES.iter().copied().find(|p| *p == name)
 }
 
-pub(crate) const TOP_SITES: usize = 8;
-
 /// The address bar shows `nook://settings` for Nook's own pages on every system, and nothing for the start page.
 pub(crate) fn display_url(url: &str) -> String {
     match internal(url) {
@@ -99,12 +97,39 @@ fn dns_logo(id: &str) -> Option<String> {
     Some(format!("data:image/png;base64,{}", store::base64(bytes)))
 }
 
+/// The accent colour (Win::accent) for the page about to be made, so it doesn't start in another one.
+/// shortcut: a page reloaded in a window with another accent (a private one) has the wrong one until paint_page, moments later.
+pub(crate) static ACCENT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// A script giving one of Nook's pages, or the toolbar, the accent colour (accent.css).
+pub(crate) fn paint(accent: &str) -> String {
+    format!("document.documentElement.dataset.accent = {}", json!(accent))
+}
+
+/// `html`, one of Nook's pages, with the look they share.
+fn dress(html: &str) -> String {
+    let accent = ACCENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let html = html.replacen(BASE_LINK, &format!("<style>\n{}</style>", asset!("styles/base.css")), 1);
+    html.replacen("<html>", &format!("<html data-accent=\"{accent}\">"), 1).replacen("</head>", &format!("<style>\n{}</style>\n</head>", asset!("styles/accent.css")), 1)
+}
+
+/// What a tab shows instead of a page that couldn't be reached (platform::show_failed). `why`: a key of WHY in failed.js.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn failed_page(url: &str, why: &str) -> String {
+    let state = json!({ "url": url, "why": why }).to_string().replace('<', "\\u003c");
+    dress(asset!("pages/failed.html")).replacen("/*STATE*/{}", &state, 1)
+}
+
 /// How a page asks for the look they share; build.rs has put its own CSS in already.
 const BASE_LINK: &str = r#"<link rel="stylesheet" href="../styles/base.css">"#;
 
 /// Nook's own pages, with their data filled in. Data goes inside a <script>, so `<` is escaped. The markers are filled
 /// from the last in the file to the first, so a page titled like one can't be taken for it.
 pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    if let Some(ours) = start::is_picture(uri) {
+        let picture = store::file("start.jpg").filter(|_| ours).and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+        return wry::http::Response::builder().header("Content-Type", "image/jpeg").body(picture.into()).expect("static headers are valid");
+    }
     let data = |v: Value| v.to_string().replace('<', "\\u003c");
     let list = |name: &str| store::file(name).map(|p| store::read_list(&p)).unwrap_or_default();
     let html = match internal(uri) {
@@ -117,7 +142,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
             let dns: Vec<_> = store::DNS.iter().map(|d| json!({ "id": d.0, "name": d.1, "policy": d.3, "logo": dns_logo(d.0) })).collect();
             let state = json!({
                 "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "languages": translate::LANGUAGES, "services": translate::SERVICES, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom, "safe_browsing": start.safe_browsing, "js_optimize": start.js_optimize, "cookies": start.cookies },
-                "windows": cfg!(target_os = "windows"), "os": std::env::consts::OS,
+                "shortcuts": keys::list(), "colors": GROUP_COLORS, "windows": cfg!(target_os = "windows"), "os": std::env::consts::OS,
                 // The first three lists are annoyances, the rest regional (store::FILTERS' order).
                 "filters": store::FILTERS.iter().enumerate().map(|(i, f)| json!({ "id": f.0, "name": f.1, "about": f.2, "regional": i >= 3 })).collect::<Vec<_>>(), "folder": store::config_dir(), "download_place": downloads::place(&settings), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
             });
@@ -150,12 +175,12 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
             asset!("pages/welcome.html").replacen("/*STATE*/{}", &data(state), 1)
         }
         _ => {
-            let sites = list("sites.json");
-            let top = sites[..sites.len().min(TOP_SITES)].to_vec();
-            asset!("pages/newtab.html").replacen("/*SITES*/[]", &data(Value::Array(top)), 1)
+            let start = start::read(&store::file("start.json").map(|p| store::read(&p)).unwrap_or_default());
+            let state = json!({ "tiles": start::tiles(&start, &list("sites.json")), "background": start["background"], "most": start["most"], "picture": start::picture() });
+            asset!("pages/newtab.html").replacen("/*STATE*/{}", &data(state), 1)
         }
     };
-    let html = html.replacen(BASE_LINK, &format!("<style>\n{}</style>", asset!("styles/base.css")), 1);
+    let html = dress(&html);
     wry::http::Response::builder()
         .header("Content-Type", "text/html; charset=utf-8")
         .header("Content-Security-Policy", "frame-ancestors 'none'") // no website or extension shows one inside its own page

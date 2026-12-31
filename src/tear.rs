@@ -295,7 +295,7 @@ impl App {
             let from = |a: f64, b: i32| (a - f64::from(b)) / window.scale_factor();
             let (x, y) = (from(at.x, corner.x), from(at.y, corner.y));
             // The title row (34px, as in toolbar.css) or the sidebar, slid out or not.
-            let side = if win.overlay_mode == Overlay::Peek { SIDEBAR_W } else { win.sidebar_w() };
+            let side = if win.overlay_mode == Overlay::Peek { win.side } else { win.sidebar_w() };
             let (right, bottom) = if win.on_top { (width, 34) } else { (side, height) };
             let here = (0.0..f64::from(right)).contains(&x) && (0.0..f64::from(bottom)).contains(&y) && (seen_at(window, at) || (aside.is_some() && win.id() == home));
             here.then_some((win.id(), (x, y)))
