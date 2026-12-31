@@ -15,7 +15,7 @@ pub(crate) fn moved(url: &str) -> String {
 }
 
 /// Which of Nook's pages a URL is, if any.
-pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "extensions", "insecure"];
+pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "extensions", "insecure", "crashed"];
 
 pub(crate) fn internal(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix("nook://")?;
@@ -28,10 +28,17 @@ pub(crate) const TOP_SITES: usize = 8;
 /// The address bar shows `nook://settings` for Nook's own pages on every system, and nothing for the start page.
 pub(crate) fn display_url(url: &str) -> String {
     match internal(url) {
+        Some("crashed") => display_url(&before_crash(url.into())),
         Some("newtab") => String::new(),
         Some(name) => format!("nook://{name}"),
         None => url.to_string(),
     }
+}
+
+/// The page a tab showing "This page crashed" (nook://crashed/#address) is for; any other address stays the same.
+pub(crate) fn before_crash(url: String) -> String {
+    let real = url.strip_prefix("nook://crashed/").map(|rest| rest.trim_start_matches('#').to_string());
+    real.map_or(url, |real| if real.is_empty() || internal(&real) == Some("crashed") { page("newtab") } else { real })
 }
 
 pub(crate) fn is_web(url: &str) -> bool {
@@ -134,6 +141,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         Some("passwords") => asset!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
         Some("extensions") => asset!("pages/extensions.html").to_string(), // its list comes after it loads ("ext-list")
         Some("insecure") => asset!("pages/insecure.html").to_string(),
+        Some("crashed") => asset!("pages/crashed.html").to_string(),
         Some("welcome") => {
             let sources: Vec<_> = import::sources().iter().map(|s| json!({ "id": s.id, "name": s.name, "logo": browser_logo(s.id) })).collect();
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
@@ -198,6 +206,9 @@ mod tests {
         assert_eq!(display_url(&page("newtab")), "");
         assert_eq!(display_url(&page("settings")), "nook://settings");
         assert_eq!(display_url("https://a.com/"), "https://a.com/");
+        let crashed = format!("{}#https://a.com/#top", page("crashed"));
+        assert_eq!((before_crash(crashed.clone()), display_url(&crashed)), ("https://a.com/#top".to_string(), "https://a.com/#top".to_string()));
+        assert_eq!((before_crash("https://a.com/".into()), before_crash(page("crashed"))), ("https://a.com/".to_string(), page("newtab")));
     }
 
     #[test]

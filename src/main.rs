@@ -88,6 +88,8 @@ fn main() -> wry::Result<()> {
         return Ok(());
     }
 
+    #[cfg(target_os = "windows")]
+    one_taskbar_button();
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
     #[cfg(target_os = "macos")]
     mac_menu();
@@ -132,7 +134,7 @@ fn main() -> wry::Result<()> {
         adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
     }
     passwords::load(proxy.clone());
-    let mut app = App { wins: Vec::new(), s, saved: String::new(), saving: false, titles: Vec::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None, tearing: None };
+    let mut app = App { wins: Vec::new(), s, saved: String::new(), saving: false, titles: Vec::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None, tearing: None, #[cfg(target_os = "windows")] started: Instant::now() };
     let restored = restore(&mut app.s);
     let welcome = first_run && restored.is_empty();
     if restored.is_empty() {

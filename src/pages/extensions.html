@@ -16,13 +16,21 @@
 <div class="page">
   <main>
     <p class="error" id="error" role="alert" hidden></p>
+    <p class="error fine" id="said" role="status" hidden></p>
     <section id="mine" hidden><h2>Your extensions</h2><div id="list"></div></section>
     <section id="more" hidden>
       <h2>Get one</h2>
       <p class="sub">Free and open source. Nook downloads them from their makers’ pages on GitHub and keeps them up to date.</p>
       <div class="card" id="catalog"></div>
     </section>
-    <p class="note" id="note" hidden>For others, download the .zip or .crx file from their makers and use Add from a file. Those don’t update by themselves. Extensions don’t work in private windows, and can’t see Nook’s own pages, such as your passwords.</p>
+    <section id="other" hidden>
+      <h2>Get another</h2>
+      <div class="card"><div class="row">
+        <div><strong>Chrome Web Store</strong><p>Open an extension’s page there and press “Add to Nook” in the address bar. Some won’t fully work in Nook. These don’t update by themselves: check for a new version here now and then.</p></div>
+        <button id="browse" type="button">Open the store</button>
+      </div></div>
+    </section>
+    <p class="note" id="note" hidden>You can also add a .zip or .crx file from an extension’s makers. Extensions don’t work in private windows, and can’t see Nook’s own pages, such as your passwords.</p>
     <p class="empty" id="never" hidden>Extensions need the web engine in Windows, so they aren’t available on this computer.</p>
   </main>
 </div>

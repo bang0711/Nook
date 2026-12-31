@@ -1,5 +1,5 @@
 // nook://extensions. extensions.rs sends everything it shows (window.__nookExtensions), first when asked ("ext-list"):
-// { works, list, catalog, pending, busy, error }. Names and texts are the extensions' own: text only, never HTML.
+// { works, list, catalog, pending, busy, error, note }. Names and texts are the extensions' own: text only, never HTML.
 const send = (m) => window.ipc.postMessage(m);
 const $ = (id) => document.getElementById(id);
 function el(tag, props, ...children) {
@@ -27,10 +27,13 @@ let asking = '', now, open = new Set();
 window.__nookExtensions = (s) => {
   now = s;
   $('never').hidden = s.works;
-  $('file').hidden = $('note').hidden = !s.works;
+  $('file').hidden = $('note').hidden = $('other').hidden = !s.works;
   $('file').disabled = !!s.busy;
   $('error').hidden = !s.error;
   $('error').textContent = s.error || '';
+  const coming = s.busy?.startsWith('store-') && !s.list.some((e) => e.key === s.busy);
+  $('said').hidden = !s.note && !coming;
+  $('said').textContent = s.note || (coming ? 'Getting it from the Chrome store…' : '');
   const focused = document.activeElement?.dataset?.key;
   $('mine').hidden = !s.list.length;
   $('list').replaceChildren(...s.list.map(card));
@@ -44,19 +47,27 @@ window.__nookExtensions = (s) => {
 // Redrawing keeps the focus on the same control.
 function keyed(node, key) { node.dataset.key = key; return node; }
 
+// From Google's store, which Nook only asks when you do.
+function age(e) {
+  const days = Math.floor((Date.now() / 1000 - e.checked) / 86400);
+  const when = days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago';
+  return 'From the Chrome store, checked ' + when + (days >= 30 ? '. There may be a newer version.' : '');
+}
+
 function card(e) {
   const flip = (cmd) => (ev) => send(`${cmd}:${e.key},${ev.target.checked ? 1 : 0}`);
   const can = el('details', { open: open.has(e.key) }, keyed(el('summary', { textContent: 'What it can do' }), 'can ' + e.key), el('ul', {}, ...abilities(e).map((t) => el('li', { textContent: t }))));
   can.ontoggle = () => (can.open ? open.add(e.key) : open.delete(e.key));
   const actions = el('div', { className: 'do' });
   if (e.update) actions.append(keyed(button(now.busy === e.key ? 'Getting it…' : `Update to ${e.update}`, () => send('ext-get:' + e.key), { disabled: !!now.busy, title: 'It wants to do more than before, so Nook asks first' }), 'update ' + e.key));
+  if (e.checked) actions.append(keyed(button(now.busy === e.key ? 'Checking…' : 'Check for a new version', () => send('ext-get:' + e.key), { disabled: !!now.busy }), 'check ' + e.key));
   if (e.options && e.on) actions.append(keyed(button('Options', () => send('ext-options:' + e.key)), 'options ' + e.key));
   actions.append(keyed(button('Remove', () => remove(e)), 'remove ' + e.key));
   if (e.popup && e.on) {
     actions.append(el('label', {}, keyed(el('input', { type: 'checkbox', checked: e.shown, onchange: flip('ext-shown') }), 'shown ' + e.key), 'Show in the toolbar'));
   }
   return el('section', { className: 'card ext' + (e.on ? '' : ' off') }, picture(e),
-    el('div', { className: 'what' }, el('div', { className: 'name' }, el('strong', { textContent: e.name }), el('span', { textContent: e.version })), el('p', { textContent: e.about }), can, actions),
+    el('div', { className: 'what' }, el('div', { className: 'name' }, el('strong', { textContent: e.name }), el('span', { textContent: e.version })), el('p', { textContent: e.about }), ...(e.checked ? [el('p', { className: 'from', textContent: age(e) })] : []), can, actions),
     keyed(el('input', { type: 'checkbox', className: 'switch', role: 'switch', checked: e.on, ariaLabel: e.name, onchange: flip('ext-on') }), 'on ' + e.key));
 }
 
@@ -85,4 +96,5 @@ function remove(e) {
   show(`Remove ${e.name}?`, 'What it saved, such as its settings, goes too.', [], 'Remove', (yes) => { if (yes) send('ext-remove:' + e.key); });
 }
 $('file').onclick = () => send('ext-file');
+$('browse').onclick = () => send('ext-browse');
 send('ext-list');

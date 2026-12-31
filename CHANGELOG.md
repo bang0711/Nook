@@ -2,6 +2,26 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.1.0
+
+### New
+- **“Add to Nook” for the Chrome Web Store, on Windows**: open an extension’s page in the store and press the button in the address bar. Nook says what it will be able to do, and asks before adding it.
+  - Nook only gets something from the store when you click, so these don’t update by themselves. Extensions says when you last checked each one, and has a button to check for a new version.
+  - Not every extension works in Nook, and Google may block or change this at any time.
+- **Downloads show how far they are**: how much is here, how fast, and the time left, in the downloads bubble and on the Downloads page. Stop one with Cancel, or its ✕ in the bubble. (Not on a Mac yet.)
+- **A page that crashes says so**, with a button to load it again, instead of leaving you with a dead tab. One that crashes in the background loads again when you go to it. If the toolbar crashes it comes back by itself, and on Windows so does Nook with your tabs if the whole web engine does.
+- **Export bookmarks**, on the Bookmarks page: a file with your folders that other browsers can import.
+- **Updates are signed**: from this version on, Nook only installs an update signed with its own key.
+
+### Changed
+- History keeps every page for as long as Settings says. Before, only the last 1,000 pages were kept, even with “Forever”. Importing from another browser brings all of its history too.
+
+### Fixed
+- Fewer sites notice the ad blocking and cover the page with “It looks like you’re using an adblock” (Pro Game Guides, for one). Shields now stops the most common of these walls before it starts, and uses EasyList’s own list against them. The lists update every four days instead of every week.
+- Windows: a program (.exe or .msi) downloaded from a page kept saying “Downloading…” when it was done, and was deleted when Nook closed.
+- Windows: Nook’s windows always share one taskbar button, the pinned one too. Opened by a link or restarted by an update, Nook could get a second button.
+- A download the engine tries again no longer leaves a row that never finishes.
+
 ## 2.0.0
 
 ### New

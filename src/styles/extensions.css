@@ -4,6 +4,7 @@ section + section { margin-top: 36px; }
 section > .sub, .note { margin: -4px 0 14px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .note { margin: 18px 2px 0; }
 .error { margin: 0 0 20px; padding: 12px 18px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--warn); color: var(--warn); line-height: 1.5; }
+.error.fine { box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
 .ext { display: flex; align-items: flex-start; gap: 16px; padding: 18px; }
 .ext + .ext { margin-top: 12px; }
 .kind { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--tint); color: var(--ring); }
@@ -20,7 +21,7 @@ summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 ul { margin: 8px 0 0; padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere; }
 .do { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 10px 0 -6px -10px; }
 .do label { display: flex; align-items: center; gap: 8px; margin-left: 10px; font-size: 13px; cursor: pointer; }
-.row .from { font-size: 12px; opacity: .8; }
+.from { font-size: 12px; opacity: .8; }
 button:disabled { opacity: .5; pointer-events: none; }
 dialog { width: min(440px, 90vw); max-height: 80vh; padding: 24px; overflow: auto; border: 0; border-radius: 16px; background: var(--pop); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgb(0 0 0 / .35); }
 dialog::backdrop { background: rgb(0 0 0 / .35); }

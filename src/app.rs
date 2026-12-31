@@ -49,8 +49,20 @@ pub(crate) enum Msg {
     Draw(WindowId),
     /// save_soon()'s has.
     Save,
+    /// Runs a script in the open tabs of one of Nook's pages.
+    Tell(&'static str, String),
     DownloadStarted(String, PathBuf),
     DownloadDone(String, Option<PathBuf>, bool),
+    /// How far the download of a file is: bytes here, and all of them (0: unknown).
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // wry doesn't tell there
+    DownloadProgress(PathBuf, u64, u64),
+    /// The process showing a tab's page crashed.
+    Crashed(u32),
+    /// The one showing a window's toolbar and menus did.
+    BarCrashed(WindowId),
+    /// The whole web engine did, and every page with it (Windows).
+    #[cfg(target_os = "windows")]
+    EngineGone,
     AdblockReady,
     /// What import::read found in another browser (its name), or why not.
     Imported(&'static str, Result<import::Imported, String>),
@@ -106,6 +118,8 @@ pub(crate) struct App {
     pub(crate) bookmarks_before: Option<Vec<Value>>,
     /// The tab that follows the pointer, dragged out of its window (tear.rs).
     pub(crate) tearing: Option<tear::Tearing>,
+    #[cfg(target_os = "windows")]
+    pub(crate) started: Instant,
 }
 
 pub(crate) struct Sent {
@@ -404,6 +418,7 @@ impl App {
             #[cfg(target_os = "windows")]
             Msg::Processes(now) => self.measured(&now)?,
             Msg::UpdateDone => self.update_changed()?,
+            Msg::Tell(name, script) => self.tell_pages(name, &script)?,
             Msg::Packs => self.packs_changed()?,
             Msg::Translated(tab, run, id, result) => self.translated(tab, run, id, result)?,
             Msg::Hints(id, query, hints) => {
@@ -438,7 +453,8 @@ impl App {
                 }
             }
             Msg::DownloadStarted(url, path) => {
-                self.s.downloads.push(Download { url, path, done: None, time: store::now_secs() });
+                self.s.downloads.retain(|d| d.done.is_some() || d.path != path); // the engine trying the same one again
+                self.s.downloads.push(Download { url, path, time: store::now_secs(), ..Default::default() });
                 let extra = self.s.downloads.len().saturating_sub(MAX_DOWNLOADS);
                 self.s.downloads.drain(..extra);
                 self.downloads_changed()?;
@@ -449,11 +465,56 @@ impl App {
                 }
             }
             Msg::DownloadDone(url, path, ok) => {
-                let d = self.s.downloads.iter_mut().rev().find(|d| d.done.is_none() && path.as_ref().map_or(d.url == url, |p| *p == d.path));
-                if let Some(d) = d {
-                    d.done = Some(ok);
+                let replace = self.s.settings.download_ask;
+                if let Some(d) = downloads::running(&mut self.s.downloads, &url, path.as_deref()) {
+                    d.finish(ok, replace);
                 }
                 self.downloads_changed()?;
+            }
+            // Only the words and the bar change, so the pointer and the keys stay where they are.
+            Msg::DownloadProgress(path, got, size) => {
+                let Some(d) = downloads::running(&mut self.s.downloads, "", Some(&path)) else { return Ok(()) };
+                d.progress(got, size);
+                let list = Download::list(&self.s.downloads);
+                for win in self.wins.iter().filter(|w| w.bubble) {
+                    win.overlay.evaluate_script(&format!("progress({list})"))?;
+                }
+                self.tell_pages("downloads", &format!("window.__nookProgress?.({list})"))?;
+            }
+            Msg::Crashed(tab) => {
+                let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
+                let win = &mut self.wins[w];
+                let url = win.tabs[i].url();
+                eprintln!("nook: a page crashed: {url}");
+                if i != win.active && win.partner() != Some(i) {
+                    unload(&mut win.tabs[i]); // it loads again when you go to it
+                    win.render(&self.s)?;
+                } else if let (Some(view), true) = (&win.tabs[i].view, internal(&url) != Some("crashed")) {
+                    view.load_url(&format!("{}#{url}", page("crashed")))?;
+                }
+            }
+            Msg::BarCrashed(id) => {
+                let Some(w) = self.win_index(id) else { return Ok(()) };
+                // Its menus' process is often the same one, which says so too; and not over and over if it can't run.
+                let win = &mut self.wins[w];
+                if !win.quitting && win.rebuilt.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+                    eprintln!("nook: the toolbar crashed");
+                    win.rebuilt = Some(Instant::now());
+                    win.rebuild(&mut self.s)?;
+                    win.old_bar = None;
+                }
+            }
+            // Nothing here works any more: start again, with the tabs in session.json (saved within a moment of each change).
+            // Not when it came right after the start: that would go on forever.
+            #[cfg(target_os = "windows")]
+            Msg::EngineGone => {
+                if !self.wins.is_empty() {
+                    eprintln!("nook: the web engine crashed");
+                    if self.started.elapsed() > Duration::from_secs(30) {
+                        update::relaunch();
+                    }
+                    self.wins.clear(); // the event loop exits once no window is left
+                }
             }
             #[cfg(not(target_os = "macos"))]
             Msg::Sound(tab, playing) => self.sound(tab, playing)?,
@@ -610,6 +671,9 @@ impl App {
             Msg::Title(tab, title) => {
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 let win = &mut self.wins[w];
+                if internal(&win.tabs[i].url()) == Some("crashed") {
+                    return Ok(()); // it keeps the name of the page that crashed
+                }
                 win.tabs[i].title = title;
                 if !win.private {
                     let t = &mut win.tabs[i];
@@ -667,7 +731,7 @@ impl App {
                     },
                     "peek" => win.peek(arg == "1")?,
                     // The downloads bubble's ✕ and "Clear all": same as the downloads page's (the tab index isn't used).
-                    "forget-download" | "clear-downloads" => self.internal_message(w, 0, cmd, arg)?,
+                    "forget-download" | "cancel-download" | "clear-downloads" => self.internal_message(w, 0, cmd, arg)?,
                     // The peek sidebar's drawer animation, one frame at a time (toolbar.js's drawer()).
                     "shown" => {
                         if let Some((seq, x, y, w, h)) = win.overlay_at {
@@ -868,6 +932,16 @@ impl App {
         self.tell_pages("passwords", &format!("window.__nookPasswords?.({})", self.s.vault.to_page()))
     }
 
+    /// Writes a file next to the downloads, and says where (`{path}`) or why not (`{error}`).
+    fn export(&self, name: &str, text: &str) -> Value {
+        let dir = Download::folder(&self.s.downloads);
+        let path = downloads::unique(&dir, name.as_ref());
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text)) {
+            Ok(()) => json!({ "path": path }),
+            Err(e) => json!({ "error": e.to_string() }),
+        }
+    }
+
     pub(crate) fn internal_message(&mut self, w: usize, i: usize, cmd: &str, arg: &str) -> wry::Result<()> {
         let download = arg.parse::<usize>().ok().filter(|&d| d < self.s.downloads.len());
         match cmd {
@@ -886,6 +960,11 @@ impl App {
                 if let Some(d) = download.filter(|&d| self.s.downloads[d].done.is_some()) {
                     self.s.downloads.remove(d);
                     self.downloads_changed()?;
+                }
+            }
+            "cancel-download" => {
+                if let Some(d) = download.map(|d| &mut self.s.downloads[d]).filter(|d| d.done.is_none()) {
+                    d.cancelled = downloads::cancel(&d.path); // Msg::DownloadDone comes next
                 }
             }
             // Loads the link again in the downloads tab: the engine turns it into a new download and the tab stays.
@@ -941,12 +1020,7 @@ impl App {
             }
             // Next to the downloads, as Chrome's format; the page warns that the file isn't encrypted.
             "pw-export" => {
-                let dir = Download::folder(&self.s.downloads);
-                let path = (0..).map(|n| dir.join(if n == 0 { "Nook passwords.csv".to_string() } else { format!("Nook passwords ({n}).csv") })).find(|p| !p.exists()).unwrap_or_default();
-                let result = match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, self.s.vault.to_csv())) {
-                    Ok(()) => json!({ "path": path }),
-                    Err(e) => json!({ "error": e.to_string() }),
-                };
+                let result = self.export("Nook passwords.csv", &self.s.vault.to_csv());
                 self.tell_pages("passwords", &format!("window.__nookExported?.({result})"))?;
             }
             // The warning before an http:// site (secure.rs): load it after all, and don't ask again this session.
@@ -974,6 +1048,10 @@ impl App {
                 if bookmarks::edit(&mut self.s.bookmarks, &change, store::now_secs()) {
                     self.bookmarks_changed(Some(before))?;
                 }
+            }
+            "bookmark-export" => {
+                let result = self.export("Nook bookmarks.html", &bookmarks::to_html(&self.s.bookmarks));
+                self.tell_pages("bookmarks", &format!("window.__nookExported?.({result})"))?;
             }
             "bookmark-undo" => {
                 if let Some(before) = self.bookmarks_before.take() {
@@ -1029,10 +1107,19 @@ impl App {
                 }
             }
             "forget-history" => {
-                self.titles.retain(|t| t.1 != arg);
+                let urls: std::collections::HashSet<String> = serde_json::from_str::<Vec<String>>(arg).unwrap_or_default().into_iter().collect();
+                self.titles.retain(|t| !urls.contains(&t.1));
                 if let Some(path) = store::file("history.json") {
-                    store::forget(&path, arg);
+                    store::forget_history(&path, |e| e["url"].as_str().is_some_and(|u| urls.contains(u)));
                 }
+            }
+            // The history page has the newest ones; the rest can be many, so they're read meanwhile.
+            "older-history" => {
+                let (proxy, days) = (self.s.proxy.clone(), self.s.settings.history_days);
+                std::thread::spawn(move || {
+                    let older = store::file("history.json").map(|p| store::older_history(&p, store::now_secs(), days)).unwrap_or_default();
+                    drop(proxy.send_event(Msg::Tell("history", format!("window.__nookOlder?.({})", Value::Array(older)))));
+                });
             }
             // Settings' "Delete browsing data": `<seconds back, 0 = all time>,<what: h history, d downloads,
             // c cookies and site data, k cache>`.
@@ -1042,17 +1129,12 @@ impl App {
                 let since = if secs == 0 { 0 } else { store::now_secs().saturating_sub(secs) };
                 if what.contains('h') {
                     self.titles.clear();
-                    if secs == 0 {
-                        for name in ["history.json", "sites.json"] {
-                            if let Some(path) = store::file(name) {
-                                let _ = std::fs::remove_file(path);
-                            }
-                        }
-                    } else if let Some(path) = store::file("history.json") {
-                        // shortcut: the start page's sites keep no times, so only "All time" clears them.
-                        let mut list = store::read_list(&path);
-                        list.retain(|e| e["time"].as_u64().unwrap_or(0) < since);
-                        store::write(&path, &Value::Array(list));
+                    if let Some(path) = store::file("history.json") {
+                        store::clear_history(&path, since);
+                    }
+                    // shortcut: the start page's sites keep no times, so only "All time" clears them.
+                    if let (0, Some(path)) = (secs, store::file("sites.json")) {
+                        let _ = std::fs::remove_file(path);
                     }
                     self.s.closed.clear();
                 }
@@ -1138,7 +1220,7 @@ impl App {
             return;
         }
         let mut open: Vec<(String, Vec<String>)> = Vec::new();
-        for url in self.wins.iter().filter(|w| !w.private).flat_map(|w| &w.tabs).map(Tab::url).filter(|u| is_web(u) && internal(u).is_none()) {
+        for url in self.wins.iter().filter(|w| !w.private).flat_map(|w| &w.tabs).map(|t| before_crash(t.url())).filter(|u| is_web(u) && internal(u).is_none()) {
             let Some(host) = store::host(&url).map(str::to_ascii_lowercase) else { continue };
             let site = store::site(&host);
             match open.iter_mut().find(|(s, _)| *s == site) {

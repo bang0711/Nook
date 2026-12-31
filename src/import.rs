@@ -18,7 +18,7 @@ pub struct Source {
 
 #[derive(Default, Debug)]
 pub struct Imported {
-    /// `{url, title, time}`, newest first, at most store::MAX_HISTORY.
+    /// `{url, title, time}`, newest first.
     pub history: Vec<Value>,
     /// `{url: origin, icon, visits}`, most visited first, at most store::MAX_SITES.
     pub sites: Vec<Value>,
@@ -273,11 +273,10 @@ impl Icons {
     }
 }
 
-/// The newest pages as history, and the most visited sites (visits added up per site) with an icon.
+/// The pages as history, and the most visited sites (visits added up per site) with an icon.
 fn fill_history(out: &mut Imported, pages: &[(&str, &str, u64, i64)], icons: &Icons) {
     let mut newest: Vec<_> = pages.to_vec();
     newest.sort_by_key(|p| std::cmp::Reverse(p.2));
-    newest.truncate(crate::store::MAX_HISTORY);
     out.history = newest.iter().map(|(url, title, time, _)| json!({ "url": url, "title": title, "time": time })).collect();
     let mut visits: HashMap<String, i64> = HashMap::new();
     for (url, _, _, n) in pages {

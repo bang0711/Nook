@@ -299,7 +299,7 @@ function menuRows(items) {
     if (it.submenu) { item.dataset.submenu = ''; item.setAttribute('aria-haspopup', 'menu'); }
     // Removable rows: a ✕ for the pointer, Delete for the keys (a button can't hold another button).
     if (it.remove) {
-      const rm = el('span', { className: 'rm', title: 'Remove from list (Delete)', ariaHidden: 'true' });
+      const rm = el('span', { className: 'rm', title: it.tip + ' (Delete)', ariaHidden: 'true' });
       rm.innerHTML = svg('close');
       rm.addEventListener('mousedown', (e) => { if (e.button === 0) { e.preventDefault(); e.stopPropagation(); send(it.remove); } });
       item.append(rm);
@@ -487,6 +487,10 @@ function showMenu(spec, seq) {
   else if (spec.login) requestAnimationFrame(() => $('pw-save').focus());
   else if (spec.tabsearch || spec.marks?.right !== undefined) requestAnimationFrame(() => $('ts-q').focus());
   else if (!isSuggest) requestAnimationFrame(() => (menu.querySelectorAll('[role=menuitemcheckbox]')[at] || menu).focus());
+}
+// The downloads bubble is open and some are running: their second lines (menus.rs shows the newest first, as `list` is).
+function progress(list) {
+  $('menu').querySelectorAll('.item.two .detail').forEach((line, i) => { if (list[i]?.done === null) line.textContent = list[i].detail; });
 }
 // A button showing a bookmarks folder, which opens the tree of them to choose another.
 function folderPick(folders, folder, chosen) {
@@ -1141,7 +1145,7 @@ if (flyout) {
   }, 50));
 }
 
-// Called from Nook (weekly): downloads the ad blocking lists and hands their text over. Nook has no HTTP
+// Called from Nook (every few days): downloads the ad blocking lists and hands their text over. Nook has no HTTP
 // client; their servers allow fetch() from any page. Any failure: nothing is sent, Nook tries again later.
 async function fetchLists(urls) {
   try {
@@ -2021,6 +2025,9 @@ function drawToolbar(s, toggled) {
     document.body.classList.toggle('on-left', s.active === s.split.left);
     if (!dividing) document.documentElement.style.setProperty('--at', s.split.at);
   }
+  $('store').hidden = !s.store; // an extension's page in Google's store
+  $('store').textContent = { add: 'Add to Nook', busy: 'Getting it…', added: 'Added to Nook' }[s.store] || '';
+  $('store').classList.toggle('on', s.store === 'add');
   $('reader').hidden = !s.reader;
   $('reader').classList.toggle('on', s.reader === 2);
   $('reader').ariaPressed = String(s.reader === 2);

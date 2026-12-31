@@ -562,13 +562,17 @@ impl Win {
         let mut items: Vec<Value> = (s.downloads.iter().enumerate().rev().take(5))
             .map(|(i, d)| {
                 let (detail, cmd) = match d.done {
-                    None => (format!("Downloading from {}…", store::host(&d.url).unwrap_or("the web")), "downloads".into()),
+                    None => (d.detail(), "downloads".into()),
+                    Some(false) if d.cancelled => ("Cancelled".into(), "downloads".into()),
                     Some(false) => ("Failed · retry it from the downloads page".into(), "downloads".into()),
                     Some(true) => ("Done · click to open".into(), format!("open-download:{i}")),
                 };
-                // Finished or failed ones can come off the list (as on the downloads page); running ones can't.
-                let remove = d.done.map(|_| format!("forget-download:{i}"));
-                json!({ "icon": "file", "label": d.name(), "detail": detail, "cmd": cmd, "remove": remove })
+                // ✕ takes finished and failed ones off the list (as on the downloads page), and stops running ones.
+                let (remove, tip) = match d.done {
+                    Some(_) => (Some(format!("forget-download:{i}")), "Remove from list"),
+                    None => (downloads::CAN_CANCEL.then(|| format!("cancel-download:{i}")), "Cancel download"),
+                };
+                json!({ "icon": "file", "label": d.name(), "detail": detail, "cmd": cmd, "remove": remove, "tip": tip })
             })
             .collect();
         if items.is_empty() {

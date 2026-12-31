@@ -1,4 +1,5 @@
-// Filled in by pages.rs: [{ url, title, time, icon? }] newest first (time in seconds), and { origin: icon } from sites.json.
+// Filled in by pages.rs: the newest [{ url, title, time, icon? }] first (time in seconds), and { origin: icon } from
+// sites.json. The rest of the history comes right after (__nookOlder).
 const HISTORY = /*HISTORY*/[];
 const ICONS = /*ICONS*/{};
 const send = (m) => window.ipc.postMessage(m);
@@ -22,28 +23,41 @@ const dayName = (d) => {
 $('clear-link').href = location.href.replace(/history\/?.*$/, 'settings/#privacy');
 
 let entries = HISTORY.filter((e) => /^https?:\/\//.test(e.url));
+const gone = new Set(); // removed while the older ones were on their way
 const picked = new Set(); // URLs, since removing forgets every visit to that address
 let menuFor = null;
 
 function forget(urls) {
-  for (const url of urls) send('forget-history:' + url);
+  send('forget-history:' + JSON.stringify([...urls]));
+  urls.forEach((url) => gone.add(url));
   entries = entries.filter((e) => !urls.has(e.url));
   for (const url of urls) picked.delete(url);
-  show();
+  show(true);
 }
 
 // Titles and URLs come from web pages: text and attributes only, never HTML.
-function show() {
+// A long history is drawn as you scroll down it. `drawn`: how many of `shown` there are so far.
+let shown = [], drawn = 0, day = '', card;
+const CHUNK = 300;
+function show(keep) {
   const words = $('q').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = entries.filter((e) => words.every((w) => (e.url + ' ' + e.title).toLowerCase().includes(w)));
-  const cards = [];
-  let day = '', card;
-  for (const e of shown) {
+  shown = entries.filter((e) => words.every((w) => (e.url + ' ' + e.title).toLowerCase().includes(w)));
+  const upTo = keep ? Math.max(CHUNK, drawn) : CHUNK;
+  drawn = 0;
+  day = '';
+  $('list').replaceChildren();
+  draw(upTo);
+  $('empty').hidden = shown.length > 0;
+  $('empty').textContent = entries.length ? 'No history matches that.' : 'Pages you visit will show up here. Private windows aren’t recorded.';
+  bar();
+}
+function draw(count) {
+  for (const e of shown.slice(drawn, drawn += count)) {
     const when = new Date(e.time * 1000);
     if (dayName(when) !== day) {
       day = dayName(when);
       card = el('section', { className: 'card' }, el('h2', { textContent: day }));
-      cards.push(card);
+      $('list').append(card);
     }
     const name = e.title || e.url;
     const box = el('input', { type: 'checkbox', checked: picked.has(e.url), ariaLabel: 'Select ' + name });
@@ -58,10 +72,6 @@ function show() {
       el('time', { dateTime: when.toISOString(), textContent: when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) }),
       fav, el('a', { href: e.url, title: e.url, textContent: name }), el('span', { className: 'host', textContent: host(e.url) }), more));
   }
-  $('list').replaceChildren(...cards);
-  $('empty').hidden = shown.length > 0;
-  $('empty').textContent = entries.length ? 'No history matches that.' : 'Pages you visit will show up here. Private windows aren’t recorded.';
-  bar();
 }
 function bar() {
   $('picked').hidden = picked.size === 0;
@@ -92,12 +102,21 @@ $('menu').addEventListener('keydown', (ev) => {
 addEventListener('keydown', (ev) => {
   if (ev.key !== 'Escape') return;
   if (!$('menu').hidden) closeMenu(true);
-  else if (picked.size) { picked.clear(); show(); }
+  else if (picked.size) { picked.clear(); show(true); }
 });
 addEventListener('click', (ev) => { if (!$('menu').contains(ev.target)) closeMenu(); });
-addEventListener('scroll', () => closeMenu(), true);
+addEventListener('scroll', () => {
+  closeMenu();
+  if (drawn < shown.length && $('list').getBoundingClientRect().bottom < innerHeight * 3) draw(CHUNK);
+}, true);
 
-for (const id of ['cancel', 'cancel2']) $(id).onclick = () => { picked.clear(); show(); };
+for (const id of ['cancel', 'cancel2']) $(id).onclick = () => { picked.clear(); show(true); };
 $('delete').onclick = () => forget(new Set(picked));
-$('q').addEventListener('input', show);
+$('q').addEventListener('input', () => show());
 show();
+window.__nookOlder = (older) => {
+  const known = new Set(entries.map((e) => e.url));
+  entries.push(...older.filter((e) => /^https?:\/\//.test(e.url) && !known.has(e.url) && !gone.has(e.url)));
+  if (older.length) show(true);
+};
+send('older-history');

@@ -157,6 +157,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
         run: |
           mkdir out
           for dir in artifacts/nook-*; do
@@ -167,6 +168,7 @@ jobs:
               *) cp "$dir/nook" "out/$name" ;;
             esac
           done
+          scripts/sign.sh "${GITHUB_REF_NAME#v}" out/nook-linux-x86_64 out/nook-windows-x86_64.exe
           ls -l out
           gh release create "$GITHUB_REF_NAME" out/* --title "Nook ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes
 
@@ -176,6 +178,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: nook-macos-*
@@ -183,9 +186,11 @@ jobs:
       - name: Add the Mac files
         env:
           GH_TOKEN: ${{ github.token }}
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
         run: |
           mkdir out
           cp artifacts/nook-macos-installers/* out/
           for name in nook-macos-arm64 nook-macos-x86_64; do cp "artifacts/$name/nook" "out/$name"; done
+          scripts/sign.sh "${GITHUB_REF_NAME#v}" out/nook-macos-arm64 out/nook-macos-x86_64
           ls -l out
           gh release upload "$GITHUB_REF_NAME" out/* --clobber --repo "$GITHUB_REPOSITORY"

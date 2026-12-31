@@ -473,6 +473,8 @@ impl Late {
 pub(crate) struct Win {
     pub(crate) host: Host,
     pub(crate) bar: WebView,
+    /// When its toolbar was built again after a crash.
+    pub(crate) rebuilt: Option<Instant>,
     /// See rebuild().
     pub(crate) old_bar: Option<WebView>,
     pub(crate) overlay: Late,
@@ -592,7 +594,7 @@ impl Win {
         host.place_buttons(on_top);
         let bar = Win::bar(&host, s, private, torn.is_none())?;
         let space = s.settings.space(0);
-        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
+        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
     }
 
     fn bar(host: &Host, s: &mut Shared, private: bool, focused: bool) -> wry::Result<WebView> {
@@ -606,6 +608,8 @@ impl Win {
         let builder = WebViewBuilder::new_with_web_context(&mut s.context).with_id(packs::BAR);
         #[cfg(not(target_os = "windows"))]
         let builder = if packs { builder.with_custom_protocol(packs::SCHEME.into(), |view, req| packs::serve(view, &req.uri().to_string())) } else { builder };
+        #[cfg(target_os = "macos")]
+        let builder = crash_handler(builder, &s.proxy, move || Msg::BarCrashed(id));
         let bar = host.build(
             toolbar(downloads(builder, &s.proxy), private)
                 .with_bounds(rect(0, 0, w, h))
@@ -618,6 +622,12 @@ impl Win {
         {
             let key = s.proxy.clone();
             watch_f11(&bar, move || drop(key.send_event(Msg::Ui(id, "fullscreen".into()))));
+        }
+        #[cfg(not(target_os = "macos"))]
+        watch_crash(&bar, &s.proxy, move || Msg::BarCrashed(id));
+        #[cfg(target_os = "linux")]
+        if packs {
+            downloads::watch_end(&bar, &s.proxy); // the first webview of the shared engine context
         }
         #[cfg(target_os = "windows")]
         serve(&bar, windows::core::w!("http://nookpacks.get/*"), |uri| Some(packs::serve(packs::BAR, uri))); // packs::SCHEME, as translate.rs asks for it
@@ -637,8 +647,11 @@ impl Win {
     /// Builds the overlay, over the window's first page, which is on its way by now: it shows that much sooner.
     pub(crate) fn finish(&mut self, s: &mut Shared) -> wry::Result<()> {
         let (ui, id, h) = (s.proxy.clone(), self.id(), self.host.size().1);
+        let builder = WebViewBuilder::new_with_web_context(&mut s.context);
+        #[cfg(target_os = "macos")]
+        let builder = crash_handler(builder, &s.proxy, move || Msg::BarCrashed(id));
         let overlay = self.host.build(
-            toolbar(downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy), self.private)
+            toolbar(downloads(builder, &s.proxy), self.private)
                 .with_bounds(parked(SIDEBAR_W, h.saturating_sub(ROW_H)))
                 .with_focused(false)
                 // See-through, so menus can have round corners and fade in over the page. WebView2 can't show
@@ -654,6 +667,8 @@ impl Win {
             let key = s.proxy.clone();
             watch_f11(&overlay, move || drop(key.send_event(Msg::Ui(id, "fullscreen".into()))));
         }
+        #[cfg(not(target_os = "macos"))]
+        watch_crash(&overlay, &s.proxy, move || Msg::BarCrashed(id));
         self.overlay = Late(Some(overlay));
         Ok(())
     }
@@ -860,6 +875,7 @@ impl Win {
         }
         #[cfg(target_os = "macos")]
         {
+            builder = crash_handler(builder, &s.proxy, move || Msg::Crashed(id));
             builder = builder.with_initialization_script(MEDIA_JS).with_permission_handler(move |kind| site::capture::answer(id, kind));
         }
         let dnt = cfg!(target_os = "windows") && s.settings.dnt;
@@ -927,10 +943,17 @@ impl Win {
         #[cfg(target_os = "windows")]
         {
             serve_pages(&view);
+            downloads::watch_end(&view, &s.proxy);
             dialogs::watch(&view, id, s.proxy.clone());
             let p9 = s.proxy.clone();
             watch_loading(&view, move |loading| drop(p9.send_event(Msg::Loading(id, loading))));
             view.load_url(url)?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        watch_crash(&view, &s.proxy, move || Msg::Crashed(id));
+        #[cfg(target_os = "linux")]
+        if private {
+            downloads::watch_end(&view, &s.proxy); // a context of its own
         }
         drop(blocked); // Windows' filter has its own handle
         #[cfg(not(target_os = "macos"))]
@@ -1263,7 +1286,7 @@ impl Win {
 
     /// The window as it could come back (Closed::Window).
     pub(crate) fn saved(&self) -> Saved {
-        let tabs = self.tabs.iter().map(|t| Tab { title: t.title.clone(), icon: t.icon.clone(), pinned: t.pinned, group: t.group, space: t.space, muted: t.muted, zoom: t.zoom, ..Tab::new(t.id, &t.url()) });
+        let tabs = self.tabs.iter().map(|t| Tab { title: t.title.clone(), icon: t.icon.clone(), pinned: t.pinned, group: t.group, space: t.space, muted: t.muted, zoom: t.zoom, ..Tab::new(t.id, &before_crash(t.url())) });
         Saved { tabs: tabs.collect(), active: self.active, groups: self.groups.clone(), pins_collapsed: self.pins_collapsed, space: self.space, pairs: self.pairs.clone() }
     }
 
@@ -1348,6 +1371,7 @@ impl Win {
             "downloading": s.downloads.iter().any(|d| d.done.is_none()),
             "bookmarked": s.bookmarks.iter().any(|b| b["url"] == url.as_str()),
             "translate": self.translate_state(s, active),
+            "store": s.extensions.store_button(&url).filter(|_| !self.private),
             // The Shields button, for websites only.
             "shields": (is_web(&url) && internal(&url).is_none()).then(|| json!({
                 "site": store::host(&url).unwrap_or(""),
@@ -1915,7 +1939,7 @@ impl Win {
         if self.private {
             return None;
         }
-        let tabs: Vec<_> = self.tabs.iter().map(|t| json!({ "url": t.url(), "title": t.title, "icon": t.icon, "pinned": t.pinned, "group": t.group, "space": t.space, "muted": t.muted })).collect();
+        let tabs: Vec<_> = self.tabs.iter().map(|t| json!({ "url": before_crash(t.url()), "title": t.title, "icon": t.icon, "pinned": t.pinned, "group": t.group, "space": t.space, "muted": t.muted })).collect();
         let groups: Vec<_> = self.groups.iter().map(Group::json).collect();
         let pairs: Vec<_> = (0..self.tabs.len()).filter_map(|i| self.pair(i).filter(|p| p.0 == i)).collect();
         Some(json!({ "tabs": tabs, "active": self.active, "space": self.space, "pairs": pairs, "groups": groups, "pinsCollapsed": self.pins_collapsed }))
@@ -2071,7 +2095,7 @@ mod tests {
 /// Closes a background tab's page to free its memory (once what this returns is dropped); it loads again when you
 /// switch to it.
 pub(crate) fn unload(tab: &mut Tab) -> Option<WebView> {
-    tab.url = tab.url();
+    tab.url = before_crash(tab.url());
     (tab.loading, tab.going, tab.full) = (false, None, false);
     (tab.playing, tab.speaker, tab.reader) = (false, false, 0);
     tab.view.take()

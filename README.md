@@ -2,7 +2,7 @@
 
 <h1 align="center">Nook</h1>
 
-<p align="center">A small, quiet web browser. About 1 MB, built on the web engine your system already has.</p>
+<p align="center">A small, quiet web browser. Under 2 MB, built on the web engine your system already has.</p>
 
 <p align="center"><a href="https://github.com/bang0711/Nook/releases/latest">Download</a> · <a href="#building">Build it yourself</a></p>
 
@@ -10,7 +10,7 @@
 
 Nook is a browser written in Rust on [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao).
 Instead of shipping its own copy of Chromium, it uses the engine built into your system: WebView2 on Windows, WebKitGTK
-on Linux and WKWebView on macOS. That keeps the download around a megabyte and the memory use low. The layout takes
+on Linux and WKWebView on macOS. That keeps the download under 2 MB and the memory use low. The layout takes
 after Zen (tabs down the side) and the settings after Brave.
 
 ## Features
@@ -27,7 +27,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - Reopens your tabs from last time; private windows are never saved
 
 **Privacy** (Shields)
-- Shields, like Brave's: blocks ads and trackers with EasyList and EasyPrivacy (updated weekly, plus optional annoyance and regional lists), skips YouTube's video ads, blocks third-party cookies and fingerprinting, can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
+- Shields, like Brave's: blocks ads and trackers with EasyList and EasyPrivacy (updated every few days, plus optional annoyance and regional lists), skips YouTube's video ads, stops many “turn off your ad blocker” walls, blocks third-party cookies and fingerprinting, can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
 - Site permissions under the address bar's lock: location, camera, microphone, notifications, clipboard and sound (macOS: camera, microphone and sound; Linux: all but the clipboard)
 - Skips click-tracking redirects (Google, Facebook, YouTube and others) and AMP pages
 - Sites only see your main language, to make you harder to fingerprint
@@ -36,16 +36,16 @@ after Zen (tabs down the side) and the settings after Brave.
 - Delete browsing data by time range, and choose how long history is kept
 
 **Extensions** (Windows)
-- Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus and Return YouTube Dislike in one click from their makers' GitHub releases, kept up to date; others from a `.zip` or `.crx` file (Manifest V3)
-- Nook says what each can do before adding it, and asks again if an update wants more
+- Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus and Return YouTube Dislike in one click from their makers' GitHub releases, kept up to date; others with “Add to Nook” on their page in the Chrome Web Store, or from a `.zip` or `.crx` file (Manifest V3)
+- Nook says what each can do before adding it, and asks again if an update wants more. Nothing comes from the Chrome store without your click, so you check for new versions of those yourself
 - They can't reach Nook's own pages (passwords, history, settings) or its toolbar, and don't run in private windows
 
 **Everyday**
-- Bookmarks: the button left of the address bar or Ctrl+D, a bookmarks bar, a panel with all of them, and a Bookmarks page with your folders in a tree, like Chrome's: nest, drag, rename, sort, and undo
+- Bookmarks: the button left of the address bar or Ctrl+D, a bookmarks bar, a panel with all of them, and a Bookmarks page with your folders in a tree, like Chrome's: nest, drag, rename, sort, undo, and export to a file other browsers can import
 - Import bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera or Firefox
 - Saved passwords: Nook offers to save them when you sign in and fills them when you pick one; a Passwords page to see, edit, import and export them (CSV)
 - Address bar suggestions from your bookmarks and history, which stay on your computer, and a choice of seven search engines (their search suggestions are off unless you turn them on)
-- History, a downloads page and a Brave-style downloads bubble; choose where downloads go, or be asked each time
+- History, for as long as you choose. A downloads page and a Brave-style downloads bubble, with progress, time left and Cancel (macOS: without those); choose where downloads go, or be asked each time
 - Translate pages on your computer (Firefox’s translator, with languages you download and remove in Settings), or with Google, DeepL (your key) or a LibreTranslate server; nothing is sent until you ask
 - Reader mode (F9): just the article, without the clutter
 - Picture in picture: a video in a small window while you use other tabs (Windows)
@@ -53,7 +53,8 @@ after Zen (tabs down the side) and the settings after Brave.
 - Tab search (Ctrl+Shift+A) through your open and recently closed tabs
 - Light, dark or your computer's theme, and a toolbar with only the buttons you want (right-click it)
 - Can be your default browser (Settings › Get started); links from other apps open in the Nook that's running
-- Updates itself from GitHub Releases (Settings › About)
+- A page that crashes says so and loads again with a click; its neighbours stay open
+- Updates itself from GitHub Releases (Settings › About), only with files signed with Nook's key
 
 ## Install
 
@@ -82,8 +83,9 @@ Saved passwords are the exception: they're never written as plain text. Windows 
 `passwords.dat`, encrypted for your Windows account (DPAPI); macOS keeps them in your Keychain, and Linux in your
 keyring (GNOME Keyring, KWallet, anything with the Secret Service). With no keyring, Nook doesn't save passwords.
 
-Nook only goes online by itself for three things: the ad blocking lists (easylist.to, weekly), the update check
-(api.github.com, daily) and, if you turn on secure DNS, your chosen DNS provider.
+Nook only goes online by itself for four things: the ad blocking lists (easylist.to and adblockplus.org, every few days), the update check
+(api.github.com, daily), new versions of the extensions you added from GitHub (api.github.com, daily, on Windows) and,
+if you turn on secure DNS, your chosen DNS provider.
 
 Translating on your computer uses [Firefox’s translator](https://github.com/mozilla/translations) (MPL-2.0). Nook
 downloads it from Mozilla and GitHub, with the languages you ask for, into the `translate` folder there.
@@ -142,6 +144,7 @@ Scripts in `scripts/` cover the rest:
 | `scripts/macos.sh` | macOS binaries and `.dmg` files (run on a Mac) |
 | `scripts/release.sh` | Every installer this machine can make, into `./release` |
 | `scripts/tiny.sh` | The smallest build, on nightly Rust with `build-std` |
+| `scripts/sign.sh` | Nothing: it signs the programs of a release (the workflow runs it) |
 
 Installers are made with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
 (`cargo install cargo-packager --locked`).
@@ -159,6 +162,11 @@ GitHub Actions (`.github/workflows/build.yml`) tests and builds Nook, then publi
 bare binaries: Linux and Windows after a few minutes, both kinds of Mac added once GitHub has a Mac free. If it gives
 up waiting for one, run the failed jobs again. Nook's update check reads that release and swaps in the binary
 named for its system.
+
+Nook only installs an update signed with the key whose public half is `KEY` in `src/update.rs`. The workflow signs with
+the secret half, from the repository secret `MINISIGN_KEY` (the text of the [minisign](https://jedisct1.github.io/minisign/)
+key file); without it nothing is published. Keep a copy of that key somewhere safe: if it's lost, no Nook out there can
+update itself any more, and everyone has to download the next version by hand.
 
 ## Project layout
 

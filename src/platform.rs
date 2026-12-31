@@ -3,6 +3,28 @@
 
 use crate::*;
 
+/// Tells the taskbar these windows are the app the installer's shortcuts are for (product identifier in Cargo.toml), so they
+/// stack on one button, the pinned one, however Nook was started: by a link, or by its own update. Before any window opens.
+#[cfg(target_os = "windows")]
+pub(crate) fn one_taskbar_button() {
+    // SAFETY: a constant, 0-terminated text. A failure only leaves the button Windows picks.
+    let _ = unsafe { windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("app.nook.browser")) };
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn the_taskbar_knows_the_installed_app() {
+    one_taskbar_button();
+    // SAFETY: Windows gives a text, freed right after.
+    let id = unsafe {
+        let text = windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID().unwrap();
+        let id = text.to_string().unwrap();
+        windows::Win32::System::Com::CoTaskMemFree(Some(text.0.cast()));
+        id
+    };
+    assert!(include_str!("../Cargo.toml").contains(&format!("\nidentifier = \"{id}\"\n")), "{id}: the shortcuts have this one");
+}
+
 /// Windows: clips the overlay's window to rounded rectangles (`panels`: logical x, y, width, height), or back to
 /// square for the peek sidebar (none). Must match the menu's border-radius in toolbar.css.
 #[cfg(target_os = "windows")]
@@ -363,6 +385,47 @@ pub(crate) fn watch_focus(view: &WebView, got: impl Fn() + 'static) {
             Propagation::Proceed
         });
     }
+}
+
+/// Sends `msg()` when the process showing this webview's page crashes, or Msg::EngineGone when the whole engine does.
+/// macOS: crash_handler, as wry has it.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn watch_crash(view: &WebView, proxy: &EventLoopProxy<Msg>, msg: impl Fn() -> Msg + 'static) {
+    let proxy = proxy.clone();
+    #[cfg(target_os = "windows")]
+    {
+        use webview2_com::{Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED}, ProcessFailedEventHandler};
+        use wry::WebViewExtWindows;
+        let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = Default::default();
+            // SAFETY: reads a number from the event WebView2 is raising, on its thread.
+            unsafe { args.ProcessFailedKind(&mut kind)? };
+            // The others (a frame, the GPU…) the engine starts again by itself.
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                let _ = proxy.send_event(Msg::EngineGone);
+            } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                let _ = proxy.send_event(msg());
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // SAFETY: COM calls on a live webview, on the UI thread that owns it.
+        let _ = unsafe { view.webview().add_ProcessFailed(&handler, &mut token) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::WebViewExt;
+        use wry::WebViewExtUnix;
+        view.webview().connect_web_process_terminated(move |_, _| drop(proxy.send_event(msg())));
+    }
+}
+
+/// watch_crash, on macOS.
+#[cfg(target_os = "macos")]
+pub(crate) fn crash_handler<'a>(builder: WebViewBuilder<'a>, proxy: &EventLoopProxy<Msg>, msg: impl Fn() -> Msg + 'static) -> WebViewBuilder<'a> {
+    let proxy = proxy.clone();
+    wry::WebViewBuilderExtDarwin::with_on_web_content_process_terminate_handler(builder, move || drop(proxy.send_event(msg())))
 }
 
 /// Calls `pressed` for F11. Not in SHORTCUTS_JS: any page could send that, and take the whole screen by itself.

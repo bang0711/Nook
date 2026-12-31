@@ -20,6 +20,12 @@ const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } 
 const origin = (u) => { try { return new URL(u).origin + '/'; } catch { return ''; } };
 $('import').href = location.href.replace(/bookmarks\/?.*$/, 'welcome/#import');
 $('more').append(svg(DOTS));
+$('export').onclick = (e) => {
+  e.preventDefault();
+  if (marks.length) send('bookmark-export');
+  else toast('There are no bookmarks to export yet.');
+};
+window.__nookExported = (r) => toast(r.path ? 'Exported to ' + r.path : 'Couldn’t export: ' + r.error);
 
 // Folders are paths: "Bookmarks bar/Work", '' for the top one.
 const parent = (f) => f.slice(0, Math.max(0, f.lastIndexOf('/')));

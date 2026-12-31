@@ -208,6 +208,29 @@ fn sort(list: &mut [Value], which: impl Fn(&Value) -> bool, by: impl Fn(&Value) 
     }
 }
 
+/// A (tidy) list as the bookmarks file every browser imports.
+pub fn to_html(list: &[Value]) -> String {
+    let text = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    fn folder(list: &[Value], at: &str, indent: &str, out: &mut String, text: &dyn Fn(&str) -> String) {
+        let inner = format!("{indent}    ");
+        *out += &format!("{indent}<DL><p>\n");
+        for f in list.iter().filter(|b| is_folder(b) && !path(b).is_empty() && parent(path(b)) == at).map(path) {
+            let bar = if f == "Bookmarks bar" { " PERSONAL_TOOLBAR_FOLDER=\"true\"" } else { "" };
+            *out += &format!("{inner}<DT><H3{bar}>{}</H3>\n", text(&f.rsplit('/').next().unwrap_or("").replace('∕', "/")));
+            folder(list, f, &inner, out, text);
+        }
+        for b in list.iter().filter(|b| !is_folder(b) && path(b) == at) {
+            let of = |key: &str| text(b[key].as_str().unwrap_or(""));
+            let icon = Some(of("icon")).filter(|i| i.starts_with("data:image/")).map_or(String::new(), |i| format!(" ICON=\"{i}\""));
+            *out += &format!("{inner}<DT><A HREF=\"{}\" ADD_DATE=\"{}\"{icon}>{}</A>\n", of("url"), b["time"].as_u64().unwrap_or(0), of("title"));
+        }
+        *out += &format!("{indent}</DL><p>\n");
+    }
+    let mut out = String::from("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n");
+    folder(list, "", "", &mut out, &text);
+    out
+}
+
 /// Nothing to put on the bookmarks bar: no bookmarks or folders, besides the empty folder other browsers' bars are
 /// imported to (BAR in toolbar.js).
 pub fn bar_empty(list: &[Value]) -> bool {
@@ -400,6 +423,27 @@ mod tests {
 
     fn mark(url: &str, folder: &str) -> Value {
         json!({ "url": format!("https://{url}/"), "title": url, "folder": folder, "time": 1 })
+    }
+
+    #[test]
+    fn exported_as_a_bookmarks_file() {
+        let mut l = vec![mark("a", "Bookmarks bar/Q&A"), mark("b", ""), json!({ "url": "https://c/?x=\"1\"&y", "title": "<C>", "folder": "Bookmarks bar", "time": 2, "icon": "data:image/png;base64,AA" })];
+        tidy(&mut l);
+        let html = to_html(&l);
+        let lines: Vec<&str> = html.lines().skip(4).map(str::trim).collect();
+        assert_eq!(lines, [
+            "<DL><p>",
+            "<DT><H3 PERSONAL_TOOLBAR_FOLDER=\"true\">Bookmarks bar</H3>",
+            "<DL><p>",
+            "<DT><H3>Q&amp;A</H3>",
+            "<DL><p>",
+            "<DT><A HREF=\"https://a/\" ADD_DATE=\"1\">a</A>",
+            "</DL><p>",
+            "<DT><A HREF=\"https://c/?x=&quot;1&quot;&amp;y\" ADD_DATE=\"2\" ICON=\"data:image/png;base64,AA\">&lt;C&gt;</A>",
+            "</DL><p>",
+            "<DT><A HREF=\"https://b/\" ADD_DATE=\"1\">b</A>",
+            "</DL><p>",
+        ]);
     }
 
     /// "folder/" for folders, "folder:title" for bookmarks, in order.

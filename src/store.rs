@@ -4,9 +4,11 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Visited sites remembered for the start page's tiles, and history entries kept.
+/// Visited sites remembered for the start page's tiles.
 pub const MAX_SITES: usize = 100;
-// shortcut: history is one JSON file rewritten per page visit; fine at 1000 entries, move to SQLite if it needs to grow.
+/// The newest history entries, in history.json: rewritten per page visit and read for each suggestion, so it stays small.
+/// The ones before them move to older_file(), which only grows by a line.
+/// shortcut: address bar suggestions only know these; search the older ones too if that's missed.
 pub const MAX_HISTORY: usize = 1000;
 
 /// The config folder: XDG_CONFIG_HOME, APPDATA, ~/Library/Application Support on macOS, or ~/.config.
@@ -95,7 +97,7 @@ pub struct Settings {
     pub permissions: Permissions,
     /// Reopen the last session's tabs on start (pinned tabs always come back).
     pub restore: bool,
-    /// Days of history kept; 0 keeps it all (up to MAX_HISTORY entries). One of HISTORY_DAYS.
+    /// Days of history kept; 0 keeps it all. One of HISTORY_DAYS.
     pub history_days: u32,
     /// Windows: an id from WEBRTC, read when the engine starts.
     pub webrtc: String,
@@ -719,7 +721,7 @@ pub fn record_visit(path: &Path, origin: &str, icon: &str, visit: bool) {
     write(path, &Value::Array(sites));
 }
 
-/// Removes entries whose `url` matches, from sites.json or history.json.
+/// Removes entries whose `url` matches, from sites.json.
 pub fn forget(path: &Path, url: &str) {
     let mut list = read_list(path);
     list.retain(|s| s["url"] != url);
@@ -730,9 +732,11 @@ pub fn forget(path: &Path, url: &str) {
 /// than `keep_days` go (0 keeps them all).
 pub fn record_history(path: &Path, url: &str, title: &str, now: u64, keep_days: u32) {
     let mut list = read_list(path);
-    if keep_days > 0 {
-        let cutoff = now.saturating_sub(keep_days as u64 * 86_400);
-        list.retain(|e| e["time"].as_u64().unwrap_or(0) >= cutoff);
+    let cutoff = history_cutoff(now, keep_days);
+    list.retain(|e| time(e) >= cutoff);
+    // Older ones go a day's worth at a time: that file is long, and older_history() leaves them out already.
+    if first_line(&older_file(path)).is_some_and(|e| time(&e) + 86_400 < cutoff) {
+        retain_older(path, |e| time(e) >= cutoff);
     }
     let old = list.iter().position(|e| e["url"] == url).map(|i| list.remove(i));
     let old_title = old.as_ref().map(|e| e["title"].clone()).filter(|t| t.as_str().is_some_and(|t| !t.is_empty()));
@@ -742,8 +746,97 @@ pub fn record_history(path: &Path, url: &str, title: &str, now: u64, keep_days: 
         entry["icon"] = icon.clone(); // set_history_icon's, kept across visits
     }
     list.insert(0, entry);
-    list.truncate(MAX_HISTORY);
+    if list.len() > MAX_HISTORY {
+        match add_older(path, &list[MAX_HISTORY..]) {
+            Ok(()) => list.truncate(MAX_HISTORY),
+            Err(e) => eprintln!("nook: could not save older history: {e}"), // they stay where they are
+        }
+    }
     write(path, &Value::Array(list));
+}
+
+fn time(entry: &Value) -> u64 {
+    entry["time"].as_u64().unwrap_or(0)
+}
+
+fn history_cutoff(now: u64, keep_days: u32) -> u64 {
+    if keep_days > 0 { now.saturating_sub(keep_days as u64 * 86_400) } else { 0 }
+}
+
+/// What history.json has no room for: an entry per line, oldest first. A page visited again later is in it more than
+/// once, or in both files; the last visit counts.
+fn older_file(history: &Path) -> PathBuf {
+    history.with_file_name("history-older.jsonl")
+}
+
+fn first_line(path: &Path) -> Option<Value> {
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(std::fs::File::open(path).ok()?), &mut line).ok()?;
+    serde_json::from_str(&line).ok()
+}
+
+/// `entries` (newest first) as older_file()'s lines, without the pictures some carry: the history page has its site's.
+fn older_lines(entries: &[Value]) -> String {
+    let mut text = String::new();
+    for e in entries.iter().rev() {
+        let mut e = e.clone();
+        if e["icon"].as_str().is_some_and(|i| i.starts_with("data:")) {
+            e.as_object_mut().map(|o| o.remove("icon"));
+        }
+        text += &format!("{e}\n");
+    }
+    text
+}
+
+fn add_older(history: &Path, entries: &[Value]) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(older_file(history))?;
+    std::io::Write::write_all(&mut file, older_lines(entries).as_bytes())
+}
+
+/// Every history entry that isn't in history.json, newest first, one per URL.
+pub fn older_history(history: &Path, now: u64, keep_days: u32) -> Vec<Value> {
+    let cutoff = history_cutoff(now, keep_days);
+    let mut seen: std::collections::HashSet<String> = read_list(history).iter().filter_map(|e| e["url"].as_str().map(String::from)).collect();
+    let text = std::fs::read(older_file(history)).unwrap_or_default();
+    let mut list: Vec<Value> = String::from_utf8_lossy(&text).lines().rev().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    list.retain(|e: &Value| time(e) >= cutoff && e["url"].as_str().is_some_and(|u| seen.insert(u.into())));
+    list
+}
+
+fn retain_older(history: &Path, keep: impl Fn(&Value) -> bool) {
+    let path = older_file(history);
+    let Ok(text) = std::fs::read(&path) else { return };
+    let text = String::from_utf8_lossy(&text);
+    let kept: String = text.split_inclusive('\n').filter(|l| serde_json::from_str(l).is_ok_and(|e| keep(&e))).collect();
+    if kept.len() < text.len() {
+        write_older(history, &kept);
+    }
+}
+
+fn write_older(history: &Path, text: &str) {
+    let path = older_file(history);
+    let tmp = path.with_extension("tmp");
+    if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &path)) {
+        eprintln!("nook: could not save {}: {e}", path.display());
+    }
+}
+
+/// Removes the entries `gone` says, from all of the history.
+pub fn forget_history(path: &Path, gone: impl Fn(&Value) -> bool) {
+    let mut list = read_list(path);
+    list.retain(|e| !gone(e));
+    write(path, &Value::Array(list));
+    retain_older(path, |e| !gone(e));
+}
+
+/// Removes the entries from `since` on (0: all of them).
+pub fn clear_history(path: &Path, since: u64) {
+    if since == 0 {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(older_file(path));
+    } else {
+        forget_history(path, |e| time(e) >= since);
+    }
 }
 
 /// Pages that only log a click and then send you on: (host, path, parameter holding the real address).
@@ -830,24 +923,34 @@ pub fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// Imported history (`{url, title, time}`) into Nook's: one entry per URL at its latest visit, newest first,
-/// within MAX_HISTORY and `keep_days`.
+/// Imported history (`{url, title, time}`) into Nook's: one entry per URL at its latest visit, within `keep_days`.
+/// Returns how many it added.
 pub fn merge_history(path: &Path, imported: Vec<Value>, now: u64, keep_days: u32) -> usize {
     let mut list = read_list(path);
+    list.extend(older_history(path, now, keep_days));
     let before = list.len();
+    let mut at: std::collections::HashMap<String, usize> = list.iter().enumerate().filter_map(|(i, e)| Some((e["url"].as_str()?.to_string(), i))).collect();
     for e in imported {
-        match list.iter_mut().find(|old| old["url"] == e["url"]) {
-            Some(old) if old["time"].as_u64() < e["time"].as_u64() => old["time"] = e["time"].clone(),
+        let Some(url) = e["url"].as_str() else { continue };
+        match at.get(url) {
+            Some(&i) if time(&list[i]) < time(&e) => list[i]["time"] = e["time"].clone(),
             Some(_) => {}
-            None => list.push(e),
+            None => {
+                at.insert(url.into(), list.len());
+                list.push(e);
+            }
         }
     }
-    let cutoff = if keep_days > 0 { now.saturating_sub(keep_days as u64 * 86_400) } else { 0 };
-    list.retain(|e| e["time"].as_u64().unwrap_or(0) >= cutoff);
-    list.sort_by_key(|e| std::cmp::Reverse(e["time"].as_u64().unwrap_or(0)));
-    list.truncate(MAX_HISTORY);
-    write(path, &Value::Array(list.clone()));
-    list.len().saturating_sub(before)
+    let cutoff = history_cutoff(now, keep_days);
+    list.retain(|e| time(e) >= cutoff);
+    list.sort_by_key(|e| std::cmp::Reverse(time(e)));
+    let added = list.len().saturating_sub(before);
+    let older = list.split_off(list.len().min(MAX_HISTORY));
+    write(path, &Value::Array(list)); // makes the folder
+    if !older.is_empty() || older_file(path).exists() {
+        write_older(path, &older_lines(&older));
+    }
+    added
 }
 
 /// Imported sites (`{url: origin, icon, visits}`) into the start page's: visits add up, Nook's icon wins.
@@ -1151,10 +1254,33 @@ mod tests {
         assert!(read_list(&path).iter().all(|e| e["url"] != "https://nope.com/"), "no entry, nothing added");
         record_history(&path, "https://new.com/", "", 3 + 7 * 86_400, 7);
         assert_eq!(read_list(&path).len(), 2, "only a.com (time 4) is still within 7 days");
-        for i in 0..MAX_HISTORY + 5 {
+        // Nearly full already: visiting this many is slow on Windows, whose virus scanner looks at each write.
+        let mut full: Vec<_> = (0..MAX_HISTORY - 5).rev().map(|i| json!({ "url": format!("https://x.com/{i}"), "title": "x", "time": 10 + i })).collect();
+        full.last_mut().unwrap()["icon"] = "data:image/png;base64,AA".into();
+        full.extend(read_list(&path));
+        write(&path, &Value::Array(full));
+        for i in MAX_HISTORY - 5..MAX_HISTORY + 5 {
             record_history(&path, &format!("https://x.com/{i}"), "x", 10 + i as u64, 0);
         }
         assert_eq!(read_list(&path).len(), MAX_HISTORY);
+        let urls = |now, days| older_history(&path, now, days).iter().map(|e| e["url"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let x = |n: usize| format!("https://x.com/{n}");
+        assert_eq!(urls(0, 0)[..5], [x(4), x(3), x(2), x(1), x(0)], "none is lost");
+        assert!(older_history(&path, 0, 0).iter().all(|e| e["icon"].as_str().is_none_or(|i| !i.starts_with("data:"))), "without the pictures");
+        // Visited again: once, as a recent one; the next oldest makes room.
+        record_history(&path, &x(3), "", 9_000, 0);
+        assert_eq!((urls(0, 0)[0].clone(), urls(0, 0).contains(&x(3))), (x(5), false));
+        forget_history(&path, |e| e["url"] == x(3).as_str() || e["url"] == x(4).as_str());
+        assert!(!urls(0, 0).contains(&x(4)) && !urls(0, 0).contains(&x(3)), "gone from both files");
+        assert_eq!(merge_history(&path, vec![json!({ "url": x(0), "title": "", "time": 1 }), json!({ "url": "https://old.com/", "title": "", "time": 2 })], 0, 0), 1);
+        assert_eq!(urls(0, 0).last().unwrap(), "https://old.com/");
+        assert!(!urls(86_400 + 5, 1).contains(&"https://old.com/".to_string()), "too old to show");
+        record_history(&path, &x(9), "", 2 * 86_400 + 5, 1);
+        assert!(!urls(0, 0).contains(&"https://old.com/".to_string()), "and off the disk a day later");
+        clear_history(&path, 10);
+        assert!(read_list(&path).is_empty());
+        clear_history(&path, 0);
+        assert!(!path.exists() && urls(0, 0).is_empty());
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

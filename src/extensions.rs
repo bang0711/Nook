@@ -1,5 +1,7 @@
 //! Browser extensions (Windows: WebView2 runs Chrome's; the other engines have none Nook can use). They come from their
-//! makers' releases on GitHub (CATALOG), or from a .zip or .crx file. Google's store only allows its own page to fetch from it.
+//! makers' releases on GitHub (CATALOG), or from a .zip or .crx file, or from Google's store when you press the
+//! address bar's button on an extension's page there. Its terms don't allow fetching by a program on its own, so nothing
+//! from there is ever fetched without a click: no updates by themselves.
 //! Each is unpacked into extensions/<key>-<time>/ next to settings.json, shown with what it may do, and given to the tabs'
 //! profile once you agree. They can't reach Nook's own pages (pages.rs) nor its toolbar (window.rs's apart()), and private
 //! windows have a profile without any.
@@ -32,7 +34,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Shared::extensions.
 #[derive(Default)]
 pub(crate) struct Extensions {
-    /// extensions.json: {key, id, name, version, tag, about, icon, popup, options, sites, access, folder, on, shown, update}.
+    /// extensions.json: {key, id, name, version, tag, about, icon, popup, options, sites, access, folder, on, shown, update,
+    /// checked}. tag: only from GitHub; checked: only from the store, when it was last got from there (seconds).
     list: Vec<Value>,
     /// Unpacked, waiting for your yes on nook://extensions.
     pending: Option<Value>,
@@ -43,6 +46,8 @@ pub(crate) struct Extensions {
     /// The key of the one being fetched.
     busy: Option<String>,
     error: Option<String>,
+    /// Good news for the page, where an error would be.
+    note: Option<String>,
     checked: Option<Instant>,
     /// extensions_start() has been.
     started: bool,
@@ -96,8 +101,24 @@ impl Extensions {
 
     fn to_page(&self) -> Value {
         let catalog: Vec<_> = CATALOG.iter().filter(|c| self.find(c.0).is_none()).map(|c| json!({ "key": c.0, "name": c.1, "about": c.2, "repo": c.3 })).collect();
-        json!({ "works": cfg!(target_os = "windows"), "list": self.list, "catalog": catalog, "pending": self.pending, "busy": self.busy, "error": self.error })
+        json!({ "works": cfg!(target_os = "windows"), "list": self.list, "catalog": catalog, "pending": self.pending, "busy": self.busy, "error": self.error, "note": self.note })
     }
+
+    /// The address bar's button on the store's page of an extension.
+    pub(crate) fn store_button(&self, url: &str) -> Option<&'static str> {
+        let id = store_id(url).filter(|_| cfg!(target_os = "windows"))?;
+        Some(if self.list.iter().any(|e| e["id"] == id) { "added" } else if self.busy.is_some() { "busy" } else { "add" })
+    }
+}
+
+/// The extension whose page in Google's store this is.
+fn store_id(url: &str) -> Option<&str> {
+    let path = url.strip_prefix("https://chromewebstore.google.com/detail/")?.split(['?', '#']).next()?;
+    path.split('/').take(2).find(|id| is_id(id))
+}
+
+fn is_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
 }
 
 fn root() -> Option<PathBuf> {
@@ -151,11 +172,15 @@ fn agreed(old: &Value, new: &Value) -> bool {
 }
 
 /// Readies the extension unpacked in `dir` for the engine, and says what it is. No `key`: it's from a file.
-fn prepare(dir: &Path, key: Option<&str>) -> Result<Value, String> {
+/// `public`: the store's key for it, which gives it the id it has there.
+fn prepare(dir: &Path, key: Option<&str>, public: Option<String>) -> Result<Value, String> {
     let path = dir.join("manifest.json");
     let mut manifest = read_json(&path).filter(Value::is_object).ok_or("This isn’t a browser extension: it has no manifest.json that Nook can read.")?;
     if manifest["manifest_version"] != 3 {
         return Err("This extension is made for older browsers (Manifest V2), which no longer run it. Look for a newer version.".into());
+    }
+    if manifest["theme"].is_object() {
+        return Err("This is a theme for Chrome, not an extension. Nook’s own look is in Settings › Appearance.".into());
     }
     // "__MSG_name__": a text in its own language files.
     let messages = manifest["default_locale"].as_str().and_then(|l| inside(dir, &format!("_locales/{l}/messages.json"))).and_then(|p| read_json(&p)).unwrap_or(Value::Null);
@@ -195,12 +220,52 @@ fn prepare(dir: &Path, key: Option<&str>) -> Result<Value, String> {
     }
     // Its id comes from this, so it keeps its data when an update brings it to another folder. A file's own could be another
     // extension's, and take over that one's data: only those Nook got itself may have one.
-    if !own_key {
+    if let Some(public) = public {
+        manifest["key"] = public.into();
+    } else if !own_key {
         manifest["key"] = store::base64(format!("nook:{key}").as_bytes()).into();
     }
+    manifest.as_object_mut().map(|m| m.remove("update_url")); // Nook sees to that
     std::fs::write(&path, manifest.to_string()).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(dir.join("_metadata")); // the store's checksums: the engine refuses the folder
     Ok(item)
+}
+
+/// The fields with this number in a .crx file's header (Protocol Buffers; all of its fields are bytes). None: it's damaged.
+fn fields(mut b: &[u8], want: u64) -> Option<Vec<&[u8]>> {
+    fn number(b: &mut &[u8]) -> Option<u64> {
+        let mut n = 0;
+        for shift in (0..63).step_by(7) {
+            let (&first, rest) = b.split_first()?;
+            *b = rest;
+            n |= u64::from(first & 127) << shift;
+            if first < 128 {
+                return Some(n);
+            }
+        }
+        None
+    }
+    let mut out = Vec::new();
+    while !b.is_empty() {
+        let tag = number(&mut b)?;
+        let size = usize::try_from(number(&mut b).filter(|_| tag & 7 == 2)?).ok()?;
+        let (field, rest) = b.split_at_checked(size)?;
+        b = rest;
+        if tag >> 3 == want {
+            out.push(field);
+        }
+    }
+    Some(out)
+}
+
+/// The public key a .crx file is signed with whose id is `id`: an id is the start of its key's SHA-256, in letters.
+/// shortcut: the signature itself isn't checked, as the file comes from Google over https; do it if it ever comes another way.
+fn public_key(crx: &[u8], id: &str) -> Option<String> {
+    let size = u32::from_le_bytes(crx.get(8..12)?.try_into().ok()?) as usize;
+    let header = crx.get(12..)?.get(..size)?;
+    let keys = fields(header, 2)?.into_iter().filter_map(|proof| fields(proof, 1)?.first().copied());
+    let id_of = |key: &[u8]| Sha256::digest(key).iter().take(16).flat_map(|b| [b >> 4, b & 15]).map(|n| (b'a' + n) as char).collect::<String>();
+    keys.into_iter().find(|key| id_of(key) == id).map(store::base64)
 }
 
 /// Unpacks a .zip or .crx (a zip after a signature, which says nothing here: you picked the file) with Windows' own tar.
@@ -208,6 +273,10 @@ fn unpack(file: &Path, key: Option<&str>) -> Result<Value, String> {
     let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
     let start = if bytes.starts_with(b"Cr24\x03") { bytes.get(8..12).map_or(0, |n| 12 + u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize) } else { 0 };
     let zip = bytes.get(start..).filter(|z| z.starts_with(b"PK")).ok_or("This isn’t a .zip or .crx file.")?;
+    let public = match key.and_then(|k| k.strip_prefix("store-")) {
+        Some(id) => Some(public_key(&bytes, id).ok_or("The store sent another extension than this one, so Nook didn’t add it.")?),
+        None => None,
+    };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis());
     let dir = root().ok_or("Nook has no folder for its data.")?.join(format!("{}-{now}", key.unwrap_or("file")));
     let packed = dir.with_extension("zip");
@@ -225,7 +294,7 @@ fn unpack(file: &Path, key: Option<&str>) -> Result<Value, String> {
         }
         // Some have everything in one folder.
         let only = || std::fs::read_dir(&dir).ok()?.flatten().map(|f| f.path()).find(|p| p.join("manifest.json").is_file());
-        prepare(&if dir.join("manifest.json").is_file() { dir.clone() } else { only().unwrap_or(dir.clone()) }, key)
+        prepare(&if dir.join("manifest.json").is_file() { dir.clone() } else { only().unwrap_or(dir.clone()) }, key, public)
     })();
     let _ = std::fs::remove_file(&packed);
     if result.is_err() {
@@ -244,32 +313,56 @@ fn newest(list: &Value, c: &(&str, &str, &str, &str, &str, &str, &str)) -> Optio
     })
 }
 
+fn curl(args: &[&str]) -> Option<Vec<u8>> {
+    let mut curl = translate::hidden_curl();
+    curl.args(["-fsSL", "--proto", "=https", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "30", "--max-filesize", "157286400"]).args(args);
+    curl.output().ok().filter(|o| o.status.success()).map(|o| o.stdout)
+}
+
+/// Downloads `url` and unpacks it, once `check` is fine with it.
+fn download(key: &str, url: &str, offline: impl Fn() -> String, check: impl Fn(&[u8]) -> Result<(), String>) -> Result<Value, String> {
+    let dir = root().ok_or("Nook has no folder for its data.")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(format!("{key}.zip"));
+    let result = curl(&["--max-time", "600", "-o", &file.to_string_lossy(), url]).ok_or_else(offline).and_then(|_| {
+        check(&std::fs::read(&file).unwrap_or_default())?; // an empty answer leaves no file
+        unpack(&file, Some(key))
+    });
+    let _ = std::fs::remove_file(&file);
+    result
+}
+
+/// Gets one from Google's store. Only ever after a click (see the top).
+fn fetch_store(key: &str, id: &str) -> Result<Value, String> {
+    let version = wry::webview_version().unwrap_or_default();
+    let version = version.split(' ').next().filter(|v| !v.is_empty()).unwrap_or("140.0.0.0");
+    let url = format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion={version}&acceptformat=crx3&x=id%3D{id}%26uc");
+    let mut item = download(key, &url, || "Couldn’t get it from the Chrome store. Check your connection, or try again in a while.".into(), |file| {
+        if file.is_empty() { Err("The Chrome store has no version of it for this browser.".into()) } else { Ok(()) }
+    })?;
+    item["checked"] = store::now_secs().into();
+    Ok(item)
+}
+
 /// Gets one from the catalog, unless it's the release `have` already.
 fn fetch(key: &str, have: Option<&str>) -> Result<Option<Value>, String> {
+    if let Some(id) = key.strip_prefix("store-").filter(|id| is_id(id)) {
+        return fetch_store(key, id).map(Some);
+    }
     let c = CATALOG.iter().find(|c| c.0 == key).ok_or("Nook doesn’t know this extension.")?;
-    let curl = |args: &[&str]| translate::hidden_curl().args(["-fsSL", "--proto", "=https", "--connect-timeout", "20", "--speed-limit", "1000", "--speed-time", "30"]).args(args).output();
     let offline = || format!("Couldn’t get {} from GitHub. Check your connection, or try again in a while.", c.1);
-    let answer = curl(&["--max-time", "30", &format!("https://api.github.com/repos/{}/releases?per_page=30", c.3)]).ok().filter(|o| o.status.success()).ok_or_else(offline)?;
-    let list = serde_json::from_slice(&answer.stdout).unwrap_or(Value::Null);
+    let answer = curl(&["--max-time", "30", &format!("https://api.github.com/repos/{}/releases?per_page=30", c.3)]).ok_or_else(offline)?;
+    let list = serde_json::from_slice(&answer).unwrap_or(Value::Null);
     let (tag, url, digest) = newest(&list, c).ok_or_else(|| format!("{} has no release for this browser right now.", c.1))?;
     if have == Some(tag.as_str()) {
         return Ok(None);
     }
-    let dir = root().ok_or("Nook has no folder for its data.")?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join(format!("{key}.zip"));
-    let result = (|| {
-        curl(&["--max-time", "600", "--max-filesize", "157286400", "-o", &file.to_string_lossy(), &url]).ok().filter(|o| o.status.success()).ok_or_else(offline)?;
-        let got = Sha256::digest(std::fs::read(&file).map_err(|e| e.to_string())?).iter().map(|b| format!("{b:02x}")).collect::<String>();
-        if got != digest {
-            return Err(format!("The download of {} isn’t the file its makers published, so Nook didn’t add it.", c.1));
-        }
-        let mut item = unpack(&file, Some(key))?;
-        item["tag"] = tag.into();
-        Ok(Some(item))
-    })();
-    let _ = std::fs::remove_file(&file);
-    result
+    let mut item = download(key, &url, offline, |file| {
+        let got = Sha256::digest(file).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        if got == digest { Ok(()) } else { Err(format!("The download of {} isn’t the file its makers published, so Nook didn’t add it.", c.1)) }
+    })?;
+    item["tag"] = tag.into();
+    Ok(Some(item))
 }
 
 /// Its folder in extensions/, which may have the one the engine reads from in it.
@@ -379,6 +472,7 @@ impl App {
     pub(crate) fn extensions_changed(&self) -> wry::Result<()> {
         self.s.extensions.save();
         self.wins.iter().try_for_each(|w| w.show_extensions(&self.s))?;
+        self.render_all()?; // store_button()
         self.tell_extensions()
     }
 
@@ -487,6 +581,14 @@ impl App {
                 let x = &mut self.s.extensions;
                 x.busy = None;
                 match result {
+                    // From the store, whose versions Nook only sees by getting them.
+                    Ok(Some(item)) if item["checked"].is_u64() && x.find(item["key"].as_str().unwrap_or("")).is_some_and(|e| e["version"] == item["version"]) => {
+                        discard(&item);
+                        x.note = Some(format!("{} is up to date.", item["name"].as_str().unwrap_or("It")));
+                        if let Some(e) = x.list.iter_mut().find(|e| e["key"] == item["key"]) {
+                            e["checked"] = item["checked"].clone();
+                        }
+                    }
                     Ok(item) => std::mem::replace(&mut x.pending, item).iter().for_each(discard),
                     Err(e) => x.error = Some(e),
                 }
@@ -496,7 +598,8 @@ impl App {
                 let x = &mut self.s.extensions;
                 let Some(i) = x.loading.iter().position(|e| e["key"] == key.as_str()) else { return Ok(()) };
                 let mut item = x.loading.remove(i);
-                let old = x.list.iter().position(|e| e["key"] == key.as_str());
+                // The same one from the store and from its makers has one id, and the engine keeps one of the two.
+                let old = x.list.iter().position(|e| e["key"] == key.as_str() || result.as_ref().is_ok_and(|id| e["id"] == id.as_str()));
                 match result {
                     Ok(id) => {
                         let off = item["on"] != true;
@@ -549,6 +652,16 @@ impl App {
     pub(crate) fn extension_command(&mut self, w: usize, cmd: &str, arg: &str) -> wry::Result<bool> {
         match cmd {
             "extensions" => self.wins[w].open_page(&mut self.s, "extensions")?,
+            // The address is the tab's own, not anything a page says.
+            "ext-store" => {
+                let win = &self.wins[w];
+                let url = win.tabs.get(win.active).map(Tab::url).unwrap_or_default();
+                let (Some(id), Some(state), false) = (store_id(&url), self.s.extensions.store_button(&url), win.private) else { return Ok(true) };
+                self.wins[w].open_page(&mut self.s, "extensions")?;
+                if state == "add" {
+                    self.extension_message(w, "ext-get", &format!("store-{id}"))?;
+                }
+            }
             // "right:id": the button's right edge.
             "ext" | "ext-menu" => {
                 let Some((right, id)) = arg.split_once(':').and_then(|(r, id)| Some((r.parse().ok()?, id))) else { return Ok(true) };
@@ -575,7 +688,7 @@ impl App {
         }
         let engine = self.ext_view().is_some();
         let x = &mut self.s.extensions;
-        x.error = None;
+        (x.error, x.note) = (None, None);
         match cmd {
             "ext-get" | "ext-file" | "ext-add" | "ext-on" | "ext-remove" if !engine => x.error = Some("Open a normal window first: private windows have no extensions.".into()),
             "ext-get" if x.busy.is_none() && cfg!(target_os = "windows") => {
@@ -613,6 +726,7 @@ impl App {
                     engine::remove(view, id, move || discard(&e));
                 }
             }
+            "ext-browse" => return self.wins[w].open(&mut self.s, "https://chromewebstore.google.com/category/extensions"),
             "ext-options" => {
                 let Some(url) = at.map(|i| &x.list[i]).and_then(|e| Some(format!("chrome-extension://{}/{}", e["id"].as_str()?, e["options"].as_str().filter(|o| !o.is_empty())?))) else { return Ok(()) };
                 return self.wins[w].open(&mut self.s, &url);
@@ -677,6 +791,8 @@ impl Win {
                 })
                 .with_url(url),
         )?;
+        #[cfg(target_os = "windows")]
+        downloads::watch_end(&view, &s.proxy);
         view.focus()?;
         self.popup = Some(Popup { view, n, right });
         self.bar.evaluate_script("menuIs(true)")
@@ -749,6 +865,36 @@ mod tests {
     }
 
     #[test]
+    fn knows_the_stores_pages() {
+        let id = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
+        for url in ["detail/dark-reader/ID", "detail/ID", "detail/dark-reader/ID/reviews?hl=en", "detail/dark-reader/ID#x"] {
+            assert_eq!(store_id(&format!("https://chromewebstore.google.com/{}", url.replace("ID", id))), Some(id), "{url}");
+        }
+        for url in [format!("https://chromewebstore.google.com/search/{id}"), format!("https://chromewebstore.google.com.evil.org/detail/{id}"), format!("http://chromewebstore.google.com/detail/{id}"), "https://chromewebstore.google.com/detail/dark-reader".into()] {
+            assert_eq!(store_id(&url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn reads_the_stores_key() {
+        let field = |n: u32, bytes: &[u8]| {
+            let (mut out, mut tag, mut size) = (Vec::new(), n << 3 | 2, bytes.len());
+            while tag > 127 { out.push(tag as u8 | 128); tag >>= 7 }
+            out.push(tag as u8);
+            while size > 127 { out.push(size as u8 | 128); size >>= 7 }
+            out.push(size as u8);
+            [out, bytes.to_vec()].concat()
+        };
+        let proof = |key: &[u8]| field(2, &[field(1, key), field(2, &[7; 200])].concat());
+        let header = [proof(&[1; 300]), proof(b"abc"), field(10000, &[9; 20])].concat();
+        let crx = [b"Cr24\x03\0\0\0".as_slice(), &(header.len() as u32).to_le_bytes(), &header, b"PK"].concat();
+        // SHA-256 of "abc" starts ba7816bf 8f01cfea 414140de 5dae2223.
+        assert_eq!(public_key(&crx, "lkhibglpipabmpokebebeanofnkocccd").as_deref(), Some("YWJj"));
+        assert_eq!(public_key(&crx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), None);
+        assert!((0..crx.len()).all(|n| public_key(&crx[..n.min(crx.len() - 3)], "lkhibglpipabmpokebebeanofnkocccd").is_none()), "a cut-off file");
+    }
+
+    #[test]
     fn readies_an_extension() {
         let dir = std::env::temp_dir().join(format!("nook-ext-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -758,9 +904,9 @@ mod tests {
         std::fs::write(dir.join("w.js"), "\"use strict\";go()").unwrap();
         let manifest = |v: u32| json!({ "manifest_version": v, "name": "__MSG_appname__", "default_locale": "en", "version": "1.2", "key": "c29tZW9uZSBlbHNl", "background": { "service_worker": "/w.js" }, "action": { "default_popup": "/p.html" } }).to_string();
         std::fs::write(dir.join("manifest.json"), manifest(2)).unwrap();
-        assert!(prepare(&dir, None).unwrap_err().contains("Manifest V2"));
+        assert!(prepare(&dir, None, None).unwrap_err().contains("Manifest V2"));
         std::fs::write(dir.join("manifest.json"), manifest(3)).unwrap();
-        let item = prepare(&dir, None).unwrap();
+        let item = prepare(&dir, None, None).unwrap();
         assert!(item["key"].as_str().unwrap().starts_with("file-"));
         assert_eq!((item["name"].as_str(), item["popup"].as_str(), item["options"].as_str()), (Some("Test thing"), Some("p.html"), Some("")));
         let worker = std::fs::read_to_string(dir.join("w.js")).unwrap();

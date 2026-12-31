@@ -4,7 +4,7 @@
 //! once, cached on disk by WebKit), a request filter and a stylesheet on Windows.
 //!
 //! Nook has no HTTP client of its own, so the toolbar page downloads the lists with fetch() (their servers
-//! allow it), weekly. Until the first download, the short built-in list below is used.
+//! allow it), every few days. Until the first download, the short built-in list below is used.
 // shortcut: whole-domain and page-wide rules only, no path rules (/ads/*.js, $script) or per-site hiding, so
 // ads a site serves from its own domain (YouTube's) still show. Upgrade to the adblock crate (+2.3 MB) for those.
 use std::path::Path;
@@ -12,13 +12,21 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-pub const LISTS: &[&str] = &["https://easylist.to/easylist/easylist.txt", "https://easylist.to/easylist/easyprivacy.txt"];
+/// EasyList, EasyPrivacy, and EasyList's list against "turn off your ad blocker" walls.
+pub const LISTS: &[&str] = &[
+    "https://easylist.to/easylist/easylist.txt",
+    "https://easylist.to/easylist/easyprivacy.txt",
+    "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt",
+];
+/// Where Admiral's WordPress plugin gets its "you're using an adblock" wall, from the site itself. Its other
+/// addresses change faster than the lists do; without this request it never starts.
+const WALL: &str = "/wp-json/navy/";
 
-/// The lists to download: EasyList and EasyPrivacy, then the optional ones chosen in Settings (store::FILTERS).
+/// The lists to download: the base ones above, then the optional ones chosen in Settings (store::FILTERS).
 pub fn lists(filters: &[String]) -> Vec<&'static str> {
     LISTS.iter().copied().chain(crate::store::FILTERS.iter().filter(|f| filters.iter().any(|id| id == f.0)).map(|f| f.3)).collect()
 }
-const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+const MAX_AGE: Duration = Duration::from_secs(4 * 24 * 3600); // what EasyList asks for ("Expires: 4 days")
 const RETRY: Duration = Duration::from_secs(3600);
 
 pub const DOMAINS: &[&str] = &[
@@ -148,7 +156,7 @@ thread_local! {
     static NEXT_FETCH: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
-/// Whether to download the lists now: they're missing, a week old, or not the `wanted` ones (a list was turned on
+/// Whether to download the lists now: they're missing, four days old, or not the `wanted` ones (a list was turned on
 /// or off in Settings). Asks at most once an hour, so a failed download (offline) is retried later rather than
 /// every minute.
 pub fn should_fetch(dir: &Path, wanted: &[&str]) -> bool {
@@ -157,8 +165,7 @@ pub fn should_fetch(dir: &Path, wanted: &[&str]) -> bool {
         return false;
     }
     NEXT_FETCH.set(Some(now + RETRY));
-    let saved = read_lines(dir, "lists.txt"); // empty from Nooks before optional lists: those had only the base two
-    if if saved.is_empty() { wanted.len() > LISTS.len() } else { saved != wanted } {
+    if read_lines(dir, "lists.txt") != wanted {
         return true;
     }
     let modified = std::fs::metadata(dir.join("domains.txt")).and_then(|m| m.modified());
@@ -234,13 +241,13 @@ pub fn blocked(url: &str) -> bool {
 }
 
 /// Whether the Windows filter blocks a request `url` made by the page at `page`: never with Shields down there,
-/// and in Standard mode only other sites' requests (the page's own site may use its listed domains).
+/// and in Standard mode only other sites' requests (the page's own site may use its listed domains), but for WALL.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub fn blocks(page: &str, url: &str) -> bool {
     if DOWN.read().is_ok_and(|down| crate::store::listed(&down, page)) {
         return false;
     }
-    blocked(url) && (AGGRESSIVE.load(Ordering::Relaxed) || !crate::store::same_site(page, url))
+    url.split(['?', '#']).next().is_some_and(|u| u.contains(WALL)) || blocked(url) && (AGGRESSIVE.load(Ordering::Relaxed) || !crate::store::same_site(page, url))
 }
 
 /// The rules as WebKit content rules (the format Safari content blockers use), in lists of at most 50,000
@@ -258,10 +265,11 @@ pub fn webkit_rules(rules: &Rules, aggressive: bool) -> Vec<String> {
         let filter = format!("^[^:]+://+([^:/]+\\.)?{}[:/]", d.replace('.', "\\."));
         format!(r#"{{"trigger":{{"url-filter":{}{party}}},"action":{{"type":"block"}}}}"#, text(&filter))
     });
+    let wall = std::iter::once(format!(r#"{{"trigger":{{"url-filter":"^https?://[^?#]+{WALL}"}},"action":{{"type":"block"}}}}"#));
     // Web pages only, not Nook's own. WebKit skips any selector it can't parse, one rule each.
     let hide = rules.hide.iter().map(|s| format!(r#"{{"trigger":{{"url-filter":"^https?://"}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s)));
     let youtube = rules.youtube.iter().map(|s| format!(r#"{{"trigger":{{"url-filter":".*","if-domain":["*youtube.com"]}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s)));
-    let all: Vec<String> = block.chain(hide).chain(youtube).collect();
+    let all: Vec<String> = block.chain(wall).chain(hide).chain(youtube).collect();
     all.chunks(50_000).map(|chunk| format!("[{}]", chunk.join(","))).collect()
 }
 
@@ -649,8 +657,13 @@ mod tests {
         assert_eq!(rules[0]["trigger"]["load-type"][0], "third-party");
         assert!(blocks("https://news.example/", "https://doubleclick.net/ad.js"));
         assert!(!blocks("https://www.doubleclick.net/", "https://stats.doubleclick.net/x"), "the site's own, in Standard");
+        assert!(blocks("https://news.example/", "https://news.example/wp-json/navy/v1/tag?pid=1"), "the ad block wall, even from the site itself");
+        assert!(!blocks("https://news.example/", "https://news.example/wp-json/wp/v2/posts?from=/wp-json/navy/"), "the rest of WordPress isn't");
+        let wall = rules.as_array().unwrap().last().unwrap();
+        assert_eq!(wall["trigger"]["url-filter"], "^https?://[^?#]+/wp-json/navy/");
+        assert!(wall["trigger"]["load-type"].is_null(), "the site's own too");
         let base = format!("[Adblock Plus 2.0]\n{}", (0..1001).map(|i| format!("||f{i}.example^\n")).collect::<String>());
-        assert!(parse(&[base.clone(), "[Adblock Plus 2.0]".into(), "<html>".into()]).is_some(), "a broken optional list is skipped");
+        assert!(parse(&[base.clone(), "[Adblock Plus 2.0]".into(), "[Adblock Plus 2.0]".into(), "<html>".into()]).is_some(), "a broken optional list is skipped");
         assert!(parse(&[base, "<html>".into()]).is_none(), "a broken EasyPrivacy isn't");
     }
 

@@ -1,15 +1,16 @@
 //! Updates from GitHub Releases. Once a day the toolbar page fetches the latest release's details (Nook has
 //! no HTTP client of its own, as with the ad blocking lists). When it's newer, Settings › About and the menu
-//! offer it: the platform's bare binary is downloaded with the system's curl, swapped in for the running one
-//! (renaming a running program is allowed everywhere), and Nook relaunches.
-// shortcut: no signature check, only HTTPS from github.com/<REPO>/releases. Sign releases (minisign) if the
-// repo gets more maintainers or a mirror.
+//! offer it: the platform's bare binary is downloaded with the system's curl, checked to be signed with Nook's key,
+//! swapped in for the running one (renaming a running program is allowed everywhere), and Nook relaunches.
 use crate::*;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 pub const REPO: &str = "bang0711/Nook";
 pub const LATEST: &str = "https://api.github.com/repos/bang0711/Nook/releases/latest";
+/// Every update has to be signed with this one's secret half (scripts/sign.sh): a Nook out there takes no other, so
+/// it can't change without an update signed with the old one.
+const KEY: &str = "RWTHlCKjjZo52htQq3VsBzV4o+FyX8Ju3eaasPqr8XCKK1j07Obmnv3Z";
 /// Passed to the new Nook by `relaunch`: it waits for this one to finish closing first.
 pub const RELAUNCHED: &str = "--relaunched";
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -112,7 +113,7 @@ pub fn install(done: Box<dyn FnOnce() + Send>) {
     let State::Available { version, url, page } = state() else { return };
     set(State::Downloading { version: version.clone() });
     std::thread::spawn(move || {
-        let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| replace(&exe, &url));
+        let result = std::env::current_exe().map_err(|e| e.to_string()).and_then(|exe| replace(&exe, &url, &version));
         set(match result {
             Ok(()) => State::Ready { version },
             Err(error) => State::Failed { error, page: Some(page) },
@@ -121,17 +122,33 @@ pub fn install(done: Box<dyn FnOnce() + Send>) {
     });
 }
 
-fn replace(exe: &Path, url: &str) -> Result<(), String> {
+/// `sig` is Nook's signature (a .minisig file) for these bytes, made for `what`: an older version, or another
+/// system's, can't pass for this one.
+fn signed(bytes: &[u8], sig: &str, what: &str) -> bool {
+    let (Ok(key), Ok(sig)) = (minisign_verify::PublicKey::from_base64(KEY), minisign_verify::Signature::decode(sig)) else { return false };
+    key.verify(bytes, &sig, false).is_ok() && sig.trusted_comment() == what
+}
+
+fn replace(exe: &Path, url: &str, version: &str) -> Result<(), String> {
     let new = sibling(exe, "new");
-    let mut curl = std::process::Command::new("curl");
-    curl.args(["-fsSL", "--proto", "=https", "--max-time", "900", "-o"]).arg(&new).arg(url);
-    #[cfg(target_os = "windows")]
-    std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // CREATE_NO_WINDOW
-    let downloaded = curl.status().map_err(|e| format!("Couldn't run curl: {e}"))?;
+    let curl = || {
+        let mut curl = std::process::Command::new("curl");
+        curl.args(["-fsSL", "--proto", "=https", "--max-time", "900"]);
+        #[cfg(target_os = "windows")]
+        std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // CREATE_NO_WINDOW
+        curl
+    };
+    let cant_run = |e: std::io::Error| format!("Couldn't run curl: {e}");
+    let sig = curl().arg(format!("{url}.minisig")).output().map_err(cant_run)?;
+    let downloaded = curl().arg("-o").arg(&new).arg(url).status().map_err(cant_run)?;
     let bytes = std::fs::read(&new).unwrap_or_default();
     if !downloaded.success() || !is_program(&bytes) {
         let _ = std::fs::remove_file(&new);
         return Err("The download failed. Try again later.".into());
+    }
+    if !signed(&bytes, &String::from_utf8_lossy(&sig.stdout), &format!("nook {version} {ASSET}")) {
+        let _ = std::fs::remove_file(&new);
+        return Err("The update's signature couldn't be checked, so it wasn't installed. Try again later.".into());
     }
     #[cfg(unix)]
     std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
@@ -261,6 +278,17 @@ mod tests {
         assert!(other.contains("0.1.0"), "another copy leaves it alone: {other}");
         assert!(own.contains("9.8.7"), "{own}");
         assert!(size.contains("REG_DWORD") && size.trim_end().ends_with("0x5"), "5000 bytes are 5 KB: {size}");
+    }
+
+    #[test]
+    fn only_signed_updates_pass() {
+        // As scripts/sign.sh makes them, for a file with "test program" in it.
+        let sig = "untrusted comment: x\nRUTHlCKjjZo52t1tVftjRUpSkuuzXPmM7xen5UUdboDPeLGS3e1ozea6pWLdKi93X0Z+mTBvOACYglsgMNALWJxJVzet7HbpSwk=\ntrusted comment: nook 9.9.9 test\nlaHXbSCD2y3DtlzpaICNEQz/rwGvdTz4T6qpNDTcQdL86B3Ic8cybR3hfcGV3SCPcOYweZU8z+4BtIwMHIFHDQ==";
+        assert!(signed(b"test program", sig, "nook 9.9.9 test"));
+        assert!(!signed(b"test progrbm", sig, "nook 9.9.9 test"), "changed");
+        assert!(!signed(b"test program", sig, "nook 9.9.10 test"), "made for another version");
+        assert!(!signed(b"test program", &sig.replace("9.9.9", "9.9.10"), "nook 9.9.10 test"), "a changed version");
+        assert!(!signed(b"test program", "", "nook 9.9.9 test"), "none");
     }
 
     #[test]
