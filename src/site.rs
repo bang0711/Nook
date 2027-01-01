@@ -192,7 +192,7 @@ impl App {
 }
 
 /// Mutes or unmutes a page. It keeps playing, just not out loud.
-fn mute(view: &WebView, on: bool) {
+pub(crate) fn mute(view: &WebView, on: bool) {
     #[cfg(target_os = "windows")]
     {
         use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;

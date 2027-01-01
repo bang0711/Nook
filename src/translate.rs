@@ -236,7 +236,7 @@ fn curl(config: &str) -> (u32, String) {
     (code.trim().parse().unwrap_or(0), body.to_string())
 }
 
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('\n', "<br>")
 }
 
@@ -248,7 +248,7 @@ fn markup(run: &Run) -> String {
     run.iter().enumerate().map(|(i, (text, _))| if text.trim().is_empty() { escape(text) } else { format!("<a i={i}>{}</a>", escape(text)) }).collect()
 }
 
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
     while let Some(at) = rest.find('&') {

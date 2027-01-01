@@ -39,8 +39,16 @@ after Zen (tabs down the side) and the settings after Brave.
 
 **Extensions** (Windows)
 - Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus and Return YouTube Dislike in one click from their makers' GitHub releases, kept up to date; others with “Add to Nook”, or the store’s own button, on their page in the Chrome Web Store, or from a `.zip` or `.crx` file (Manifest V3)
+- Each has its button in the toolbar. One without a pop-up does its thing on the page you're on
 - Nook says what each can do before adding it, and asks again if an update wants more. Nothing comes from the Chrome store without your click, so you check for new versions of those yourself
 - They can't reach Nook's own pages (passwords, history, settings) or its toolbar, and don't run in private windows
+
+**AI assistants**
+- Off until you turn it on in Settings › AI assistants, and turning it off closes what an AI has open
+- `nook mcp` is an [MCP](https://modelcontextprotocol.io) server: an AI app starts it and gets a browser without a window, whether Nook is open or not. Settings › AI assistants has what to copy into the app; for Claude Code it's `claude mcp add nook -- <path to nook> mcp`
+- It can open, read and search pages, click, hover, drag, type, fill in forms, press keys, scroll, wait, use tabs, take screenshots and save PDFs (neither on macOS yet), run scripts, and translate a page on your computer. For testing a site it lists what went wrong in it, and shows it dark, in another size, or as a phone (Windows). Pages are told as text with numbers on what can be used, which takes far less than pictures
+- It has a profile of its own, so not your sign-ins or passwords. Your bookmarks and your history each have a switch, off at first, and it can upload files only from a folder you choose, none at first. It opens websites only, not files, and may not use the camera, microphone or location. When a site needs you, it can show you its window, and it can open a page in your own Nook
+- Clicks and keys are real input on Windows; on Linux and macOS they're made by a script, which a few sites ignore. On Linux it needs a screen, or `xvfb-run nook mcp`
 
 **Everyday**
 - Bookmarks: the button left of the address bar or Ctrl+D, a bookmarks bar, a panel with all of them, and a Bookmarks page with your folders in a tree, like Chrome's: nest, drag, rename, sort, undo, and export to a file other browsers can import
@@ -181,6 +189,7 @@ update itself any more, and everyone has to download the next version by hand.
 | `src/main.rs` | Startup and the event loop |
 | `src/app.rs`, `src/window.rs` | The browser: windows, tabs, commands |
 | `src/tear.rs` | Dragging a tab, several or a group out into its own window, or into another one |
+| `src/mcp.rs`, `src/js/agent.js`, `src/js/errors.js` | `nook mcp`: Nook without a window for AI apps, and what they see and do in a page |
 | `src/picks.rs` | Several tabs picked at once: their menu and what it does |
 | `src/spaces.rs`, `src/split.rs` | Workspaces, and two tabs on screen: split view and Peek |
 | `src/heavy.rs` | Finding background tabs that use a lot |

@@ -21,11 +21,10 @@ fn main() {
     // (src/styles, src/scripts) go into it, so it's one piece and never shows unstyled; base.css, which most share, is
     // added when a page is served (pages.rs).
     let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
-    println!("cargo:rerun-if-changed=src/scripts");
-    for dir in ["ui", "pages", "js", "styles"] {
+    for dir in ["ui", "pages", "js", "styles", "scripts"] {
         println!("cargo:rerun-if-changed=src/{dir}");
         fs::create_dir_all(Path::new(&out).join(dir)).expect("OUT_DIR is writable");
-        for entry in fs::read_dir(Path::new("src").join(dir)).expect("src/ui, src/pages, src/js and src/styles exist") {
+        for entry in fs::read_dir(Path::new("src").join(dir)).expect("the folders in src exist") {
             let path = entry.expect("readable directory").path();
             let text = fs::read_to_string(&path).expect("pages and scripts are UTF-8");
             let text = inline(&minify(&text));

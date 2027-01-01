@@ -55,6 +55,10 @@ pub(crate) const MEDIA_JS: &str = asset!("js/media.js");
 /// Reports the page's favicon so the tab can show it. Falls back to /favicon.ico like other browsers.
 pub(crate) const ICON_JS: &str = asset!("js/icon.js");
 
+/// What an AI sees and does in a page, and what goes wrong in it (mcp.rs). Main frame only.
+pub(crate) const AGENT_JS: &str = asset!("js/agent.js");
+pub(crate) const ERRORS_JS: &str = asset!("js/errors.js");
+
 /// YouTube's video ads (see the file). Every frame, so embeds on other sites are covered; it returns at once
 /// anywhere but YouTube.
 pub(crate) const YOUTUBE_JS: &str = asset!("js/youtube.js");

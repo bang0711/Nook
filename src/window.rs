@@ -178,8 +178,13 @@ impl Tab {
     }
 
     pub(crate) fn url(&self) -> String {
-        // A new view reports about:blank until its first page commits: show what it's opening instead.
+        // Show what it's opening instead.
         self.view.as_ref().and_then(|v| v.url().ok()).filter(|u| !u.is_empty() && u != "about:blank").unwrap_or_else(|| self.url.clone())
+    }
+
+    /// No page came in yet: a new view reports about:blank until its first one commits.
+    fn blank(&self) -> bool {
+        self.view.as_ref().and_then(|v| v.url().ok()).is_none_or(|u| u.is_empty() || u == "about:blank")
     }
 }
 
@@ -635,7 +640,7 @@ impl Win {
         #[cfg(target_os = "macos")]
         let builder = crash_handler(builder, &s.proxy, move || Msg::BarCrashed(id));
         let bar = host.build(
-            toolbar(downloads(builder, &s.proxy), private)
+            toolbar(downloads(builder, &s.proxy, None), private)
                 .with_bounds(rect(0, 0, w, h))
                 .with_focused(focused)
                 .with_initialization_script(&flags)
@@ -680,7 +685,7 @@ impl Win {
         #[cfg(target_os = "macos")]
         let builder = crash_handler(builder, &s.proxy, move || Msg::BarCrashed(id));
         let overlay = self.host.build(
-            toolbar(downloads(builder, &s.proxy), self.private)
+            toolbar(downloads(builder, &s.proxy, None), self.private)
                 .with_bounds(parked(self.side, h.saturating_sub(ROW_H)))
                 .with_focused(false)
                 // See-through, so menus can have round corners and fade in over the page. WebView2 can't show
@@ -879,7 +884,7 @@ impl Win {
         let register = cfg!(target_os = "macos") || cfg!(target_os = "linux") && (private || !s.context.is_custom_protocol_registered("nook"));
         // Linux private tabs: no shared context, so wry gives each one a fresh throwaway (ephemeral) one.
         let mut builder = if cfg!(target_os = "linux") && private { WebViewBuilder::new() } else { WebViewBuilder::new_with_web_context(&mut s.context) };
-        builder = downloads(builder.with_incognito(private), &s.proxy);
+        builder = downloads(builder.with_incognito(private), &s.proxy, Some(id));
         if register {
             builder = builder.with_custom_protocol("nook".into(), |_, req| nook_page(&req.uri().to_string()));
         }
@@ -998,6 +1003,8 @@ impl Win {
         #[cfg(not(target_os = "macos"))]
         watch_crash(&view, &s.proxy, move || Msg::Crashed(id));
         #[cfg(target_os = "linux")]
+        gtk::prelude::WidgetExt::set_widget_name(&wry::WebViewExtUnix::webview(&view), &id.to_string()); // downloads::watch_end
+        #[cfg(target_os = "linux")]
         if private {
             downloads::watch_end(&view, &s.proxy); // a context of its own
         }
@@ -1085,7 +1092,7 @@ impl Win {
         // it meanwhile. So does one still to load, if it's Nook's own (those take no time; a site could take seconds).
         // Windows only: when_drawn can't tell elsewhere.
         let id = self.tabs[i].id;
-        let unloaded = self.tabs[i].view.as_ref().and_then(|v| v.url().ok()).is_none_or(|u| u.is_empty() || u == "about:blank");
+        let unloaded = self.tabs[i].blank();
         let soon = cfg!(target_os = "windows") && (!unloaded || internal(&self.tabs[i].url()).is_some());
         let over = self.leaving.as_ref().or_else(|| self.tabs.iter().find(|t| t.id == self.shown && t.id != id)?.view.as_ref());
         match (&self.tabs[i].view, over) {
@@ -1315,6 +1322,20 @@ impl Win {
             s.remember(Closed::Tabs { win: self.id(), tabs, groups });
         }
         left
+    }
+
+    /// The address tab `i` went to was a download: closes the tab, if it has no page to show. It can't be reopened, which
+    /// would only download the file again.
+    pub(crate) fn fetched(&mut self, s: &mut Shared, i: usize) -> wry::Result<()> {
+        match &self.tabs[i].view {
+            Some(view) if self.tabs[i].blank() && !self.tabs[i].pinned => {
+                if self.tabs.len() == 1 {
+                    return view.load_url(&page("newtab")); // without a tab the window would close, and the download end
+                }
+                self.shut(s, i, &mut Vec::new(), &mut Vec::new()).map(drop)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The nearest tab to the active one, in this workspace, that `stays`: below it, else above.

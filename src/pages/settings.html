@@ -25,6 +25,7 @@
     <a href="#performance"><svg viewBox="0 0 24 24"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13" r="1"/></svg>Performance</a>
     <a href="#downloads"><svg viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/></svg>Downloads</a>
     <a href="#privacy"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Privacy and security</a>
+    <a href="#ai"><svg viewBox="0 0 24 24"><path d="m12 4 1.900 5.100L19 11l-5.100 1.900L12 18l-1.900-5.100L5 11l5.100-1.900zM18.500 3v4m-2-2h4M5.500 17v3M4 18.500h3"/></svg>AI assistants</a>
     <hr>
     <a href="#about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>About Nook</a>
   </nav>
@@ -434,6 +435,31 @@
           <div>Manage certificates<p>The HTTPS certificates your system trusts</p></div>
           <svg class="chev" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
         </button>
+      </div>
+    </section>
+
+    <section id="ai">
+      <h2>AI assistants</h2>
+      <div class="card">
+        <label class="row">
+          <div>Let AI apps use Nook
+            <p>An AI app that supports MCP can open, read, click and fill in pages. It gets a hidden Nook of its own, even while Nook is closed, without your sign-ins or passwords.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="ai-on">
+        </label>
+        <div class="row" data-ai><div>Claude Code<p>Run this in a terminal.</p><p><code id="ai-command"></code></p></div><button type="button" id="ai-command-copy">Copy</button></div>
+        <div class="row" data-ai><div>Claude Desktop, Cursor and others<p>Put this in the app’s MCP settings file, then start the app again.</p><p><code id="ai-config"></code></p></div><button type="button" id="ai-config-copy">Copy</button></div>
+        <label class="row" data-ai>
+          <div>Let it see your bookmarks
+            <p>Start the AI app again after changing what it may see.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="ai_bookmarks">
+        </label>
+        <label class="row" data-ai>
+          <div>Let it see your history
+            <p>The titles and addresses of pages you visited. Like all an AI app reads, they go to the company that runs its AI.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="ai_history">
+        </label>
+        <div class="row under" data-ai><div>Files it may upload<p>It can give websites any file in this folder, and no others. Keep only files there that may be shared.</p><p id="ai-folder" aria-live="polite"></p></div><button type="button" id="ai-folder-change">Choose</button><button type="button" id="ai-folder-remove">Remove</button></div>
+        <div class="row"><div>Forget what the AI’s browser kept<p id="ai-forget-note" aria-live="polite">Its cookies, sign-ins and site data. Close the AI app first.</p></div><button type="button" id="ai-forget">Forget</button></div>
       </div>
     </section>
 

@@ -37,6 +37,8 @@ button.row:focus-visible { outline-offset: -2px; }
 .row p.bad { color: var(--warn); }
 /* Memory saver's sites: an add field, then the list, under the row's text. */
 .row.keep { flex-wrap: wrap; }
+.row.under { flex-wrap: wrap; }
+.row.under > div { flex: 1 0 100%; }
 .row.keep > .keep-box { flex: 1 0 100%; }
 .keep-add { display: flex; gap: 8px; }
 #keep-input { flex: 1; min-width: 0; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; }

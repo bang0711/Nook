@@ -56,6 +56,8 @@ pub(crate) enum Msg {
     Tell(&'static str, String),
     DownloadStarted(String, PathBuf),
     DownloadDone(String, Option<PathBuf>, bool),
+    /// What a tab went to was a download, which has started or was cancelled.
+    Fetched(u32),
     /// How far the download of a file is: bytes here, and all of them (0: unknown).
     #[cfg_attr(target_os = "macos", allow(dead_code))] // wry doesn't tell there
     DownloadProgress(PathBuf, u64, u64),
@@ -67,6 +69,8 @@ pub(crate) enum Msg {
     #[cfg(target_os = "windows")]
     EngineGone,
     AdblockReady,
+    /// Something an AI wants done (`nook mcp` only).
+    Agent(mcp::Job),
     /// What import::read found in another browser (its name), or why not.
     Imported(&'static str, Result<import::Imported, String>),
     /// The search engine's suggestions for what was typed in a window's address field (suggest.rs).
@@ -509,6 +513,7 @@ impl App {
                 self.tell_pages("welcome", &format!("window.__nookImported?.({report})"))?;
             }
             Msg::AdblockReady => self.apply_shields(),
+            Msg::Agent(_) => {}
             Msg::Blocked(tab) => {
                 let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
                 self.wins[w].tabs[i].blocked.1.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -526,6 +531,11 @@ impl App {
                 let show = self.s.settings.download_show;
                 if let Some(win) = self.wins.iter_mut().find(|w| show && in_use(&w.host.window) && w.overlay_mode != Overlay::Menu) {
                     win.downloads_menu(&self.s, false)?;
+                }
+            }
+            Msg::Fetched(tab) => {
+                if let Some((w, i)) = self.find_tab(tab) {
+                    self.wins[w].fetched(&mut self.s, i)?;
                 }
             }
             Msg::DownloadDone(url, path, ok) => {
@@ -1189,6 +1199,20 @@ impl App {
                 }
             }
             "open-downloads" => open_path(&Download::folder(&self.s.downloads)),
+            // Settings › AI assistants: the folder it may give websites files from; "ai-folder:" with "none" takes it back.
+            "ai-folder" => {
+                let now = PathBuf::from(&self.s.settings.ai_folder);
+                let dir = if arg == "none" { Some(PathBuf::new()) } else { folder_dialog(&if now.is_dir() { now } else { downloads::place(&self.s.settings) }) };
+                if let Some(dir) = dir {
+                    self.s.settings.ai_folder = dir.to_string_lossy().into_owned();
+                    self.s.save_settings();
+                    self.tell_pages("settings", &format!("window.__nookAiFolder?.({})", Value::from(self.s.settings.ai_folder.as_str())))?;
+                }
+            }
+            "ai-forget" => {
+                let ok = mcp::forget();
+                self.tell_pages("settings", &format!("window.__nookForgot?.({ok})"))?;
+            }
             "clear-downloads" => {
                 self.s.downloads.retain(|d| d.done.is_none()); // running ones stay
                 self.downloads_changed()?;

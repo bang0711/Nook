@@ -22,6 +22,12 @@ pub fn file(name: &str) -> Option<PathBuf> {
     Some(config_dir()?.join(name))
 }
 
+/// The engine's folder: cookies, cache and site data. Another one for an AI (mcp.rs), so it isn't signed in as you.
+pub static WEB: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+pub fn web_dir() -> Option<PathBuf> {
+    file(WEB.get().unwrap_or(&"web"))
+}
+
 /// A missing or corrupt file reads as nothing, so Nook starts with defaults instead of failing.
 pub fn read(path: &Path) -> Value {
     std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)
@@ -163,6 +169,11 @@ pub struct Settings {
     pub download_ask: bool,
     /// The downloads bubble opens by itself when a download starts.
     pub download_show: bool,
+    /// AI apps may use Nook (mcp.rs), look in your bookmarks and history, and give websites files from this folder ("": none).
+    pub ai: bool,
+    pub ai_bookmarks: bool,
+    pub ai_history: bool,
+    pub ai_folder: String,
     /// Appearance: one of THEMES ("system" follows the computer's light or dark mode).
     pub theme: String,
     /// The colour of highlights, buttons and links: one of window::GROUP_COLORS. Instead, the workspace's, with `accent_space`.
@@ -458,6 +469,10 @@ impl Default for Settings {
             secure_connections: "public".into(),
             js_optimize: true,
             download_show: true,
+            ai: false,
+            ai_bookmarks: false,
+            ai_history: false,
+            ai_folder: String::new(),
             theme: "system".into(),
             accent: crate::window::GROUP_COLORS[0].into(),
             accent_space: false,
@@ -524,6 +539,10 @@ impl Settings {
             secure_connections: v["secure_connections"].as_str().filter(|m| SECURE.contains(m)).map_or(d.secure_connections, String::from),
             js_optimize: v["js_optimize"].as_bool().unwrap_or(d.js_optimize),
             download_show: v["download_show"].as_bool().unwrap_or(d.download_show),
+            ai: v["ai"].as_bool().unwrap_or(d.ai),
+            ai_bookmarks: v["ai_bookmarks"].as_bool().unwrap_or(d.ai_bookmarks),
+            ai_history: v["ai_history"].as_bool().unwrap_or(d.ai_history),
+            ai_folder: v["ai_folder"].as_str().map_or(d.ai_folder, String::from),
             theme: v["theme"].as_str().filter(|t| THEMES.contains(t)).map_or(d.theme, String::from),
             accent: v["accent"].as_str().filter(|c| crate::window::GROUP_COLORS.contains(c)).map_or(d.accent, String::from),
             accent_space: v["accent_space"].as_bool().unwrap_or(d.accent_space),
@@ -583,7 +602,7 @@ impl Settings {
             "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "memory_saver": self.memory_saver, "sleep_minutes": self.sleep_minutes, "keep_active": self.keep_active, "heavy_tabs": self.heavy_tabs, "spaces": crate::spaces::json(&self.spaces),
             "aggressive": self.aggressive, "block_scripts": self.block_scripts, "fingerprinting": self.fingerprinting, "cookies": self.cookies,
             "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down, "permissions": self.permissions,
-            "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show,
+            "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show, "ai": self.ai, "ai_bookmarks": self.ai_bookmarks, "ai_history": self.ai_history, "ai_folder": self.ai_folder,
             "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
             "translate_with": self.translate_with, "translate_to": self.translate_to, "translate_server": self.translate_server, "translate_offer": self.translate_offer,
             "theme": self.theme, "accent": self.accent, "accent_space": self.accent_space, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "toolbar_glass": self.toolbar_glass, "page_zoom": self.page_zoom,
@@ -630,6 +649,9 @@ impl Settings {
             "secure_connections" if SECURE.contains(&value) => self.secure_connections = value.into(),
             "js_optimize" => self.js_optimize = value == "1",
             "download_show" => self.download_show = value == "1",
+            "ai" => self.ai = value == "1",
+            "ai_bookmarks" => self.ai_bookmarks = value == "1",
+            "ai_history" => self.ai_history = value == "1",
             // The whole list, comma-separated; what isn't a site is dropped.
             "keep_active" => self.keep_active = sites(value.split(',')),
             "sleep_minutes" => match value.parse() {
@@ -1179,6 +1201,9 @@ mod tests {
         assert!(s.bookmarks_bar == "always" && !s.set("bookmarks_bar", "maybe") && s.set("bookmarks_bar", "newtab"));
         assert!(s.tab_layout == "vertical" && !s.set("tab_layout", "round") && s.set("tab_layout", "horizontal"));
         assert!(s.theme == "system" && !s.home_button && s.tab_pictures && s.sidebar_glass && s.set("sidebar_glass", "0") && !s.sidebar_glass && s.toolbar_glass && s.set("toolbar_glass", "0") && !s.toolbar_glass && s.tab_slide && s.set("tab_slide", "0") && !s.tab_slide && s.page_zoom == 100);
+        assert!(!s.ai && s.set("ai", "1") && s.ai, "AI apps only once you say so");
+        assert!(!s.ai_bookmarks && !s.ai_history && s.set("ai_history", "1") && s.ai_history && !s.ai_bookmarks, "each by itself");
+        assert!(s.ai_folder.is_empty() && !s.set("ai_folder", "/"), "only through the system's own window");
         assert!(s.hidden_buttons.is_empty() && s.set("hidden_buttons", "star,more,back,star"));
         assert_eq!(s.hidden_buttons, ["back", "star"], "known buttons once each; never the ⋯ menu");
         assert!(s.set("hidden_buttons", "") && s.hidden_buttons.is_empty());

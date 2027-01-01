@@ -680,7 +680,7 @@ pub(crate) fn engine(args: String) -> wry::Result<webview2_com::Microsoft::Web::
     if let Some(env) = ENGINE.with_borrow(Clone::clone) {
         return Ok(env);
     }
-    let folder = store::config_dir().map(|dir| HSTRING::from(dir.join("web").as_path())).unwrap_or_default();
+    let folder = store::web_dir().map(|dir| HSTRING::from(dir.as_path())).unwrap_or_default();
     let (options, scheme) = (CoreWebView2EnvironmentOptions::default(), CoreWebView2CustomSchemeRegistration::new("nook".into()));
     let (tx, rx) = std::sync::mpsc::channel();
     // SAFETY: plain values into our own option objects, before WebView2 sees them; then COM calls on this, the UI thread.
@@ -771,27 +771,32 @@ pub(crate) fn snapshot(view: &WebView, done: impl FnOnce(String) + 'static) {
         }
     }
     #[cfg(target_os = "linux")]
-    {
-        use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt, gio};
-        use wry::WebViewExtUnix;
-        view.webview().snapshot(SnapshotRegion::Visible, SnapshotOptions::NONE, None::<&gio::Cancellable>, move |result| {
-            let Some(image) = result.ok().and_then(|s| cairo::ImageSurface::try_from(s).ok()).filter(|i| i.width() > 0) else { return };
-            if let Some(png) = small_png(image.width(), image.height(), |cr| {
-                cr.set_source_surface(&image, 0.0, 0.0)?;
-                cr.paint()
-            }) {
-                done(png);
-            }
-        });
-    }
+    picture(view, false, 448, /* a preview is 224 CSS px, at up to 2x */ move |png| done(format!("data:image/png;base64,{png}")));
     #[cfg(target_os = "macos")]
     let _ = (view, done);
 }
 
-/// What `draw` draws, w by h, at 448px wide (the tab preview is 224 CSS px, at up to 2x), as a data: URL.
+/// Gives `done` a picture of the page (all of it, if `full`), at most `wide` pixels wide, as base64 PNG.
 #[cfg(target_os = "linux")]
-fn small_png(w: i32, h: i32, draw: impl FnOnce(&cairo::Context) -> Result<(), cairo::Error>) -> Option<String> {
-    let k = (448.0 / w as f64).min(1.0);
+pub(crate) fn picture(view: &WebView, full: bool, wide: i32, done: impl FnOnce(String) + 'static) {
+    use webkit2gtk::{SnapshotOptions, SnapshotRegion, WebViewExt, gio};
+    use wry::WebViewExtUnix;
+    let region = if full { SnapshotRegion::FullDocument } else { SnapshotRegion::Visible };
+    view.webview().snapshot(region, SnapshotOptions::NONE, None::<&gio::Cancellable>, move |result| {
+        let Some(image) = result.ok().and_then(|s| cairo::ImageSurface::try_from(s).ok()).filter(|i| i.width() > 0) else { return };
+        if let Some(png) = small_png(image.width(), image.height(), wide, |cr| {
+            cr.set_source_surface(&image, 0.0, 0.0)?;
+            cr.paint()
+        }) {
+            done(png);
+        }
+    });
+}
+
+/// What `draw` draws, w by h, at most `wide` pixels wide, as base64 PNG.
+#[cfg(target_os = "linux")]
+fn small_png(w: i32, h: i32, wide: i32, draw: impl FnOnce(&cairo::Context) -> Result<(), cairo::Error>) -> Option<String> {
+    let k = (f64::from(wide) / w as f64).min(1.0);
     let small = cairo::ImageSurface::create(cairo::Format::Rgb24, (w as f64 * k) as i32, (h as f64 * k) as i32).ok()?;
     let cr = cairo::Context::new(&small).ok()?;
     cr.scale(k, k);
@@ -799,7 +804,7 @@ fn small_png(w: i32, h: i32, draw: impl FnOnce(&cairo::Context) -> Result<(), ca
     drop(cr);
     let mut png = Vec::new();
     small.write_to_png(&mut png).ok()?;
-    Some(format!("data:image/png;base64,{}", store::base64(&png)))
+    Some(store::base64(&png))
 }
 
 /// `snapshot` for a page that stands still behind its pop-up (dialogs.rs), so it can't be asked: what it last drew.
@@ -808,10 +813,11 @@ pub(crate) fn still(view: &WebView) -> Option<String> {
     use gtk::prelude::WidgetExt;
     use wry::WebViewExtUnix;
     let page = view.webview();
-    small_png(page.allocated_width().max(1), page.allocated_height().max(1), |cr| {
+    small_png(page.allocated_width().max(1), page.allocated_height().max(1), 448, |cr| {
         page.draw(cr);
         Ok(())
     })
+    .map(|png| format!("data:image/png;base64,{png}"))
 }
 
 /// The same on Windows, of a part of the whole window (logical x, y, width, height), as Windows has it on screen.

@@ -274,12 +274,17 @@ pub(crate) fn cancel(path: &Path) -> bool {
 /// Once per context: it's for all its webviews.
 #[cfg(target_os = "linux")]
 pub(crate) fn watch_end(view: &WebView, proxy: &EventLoopProxy<Msg>) {
+    use gtk::prelude::WidgetExt;
     use webkit2gtk::{DownloadExt, URIRequestExt, URIResponseExt, WebContextExt, WebViewExt};
     use wry::WebViewExtUnix;
     let Some(context) = WebViewExt::context(&view.webview()) else { return };
     let proxy = proxy.clone();
     context.connect_download_started(move |_, download| {
         let place = |d: &webkit2gtk::Download| d.destination().map(|p| PathBuf::from(p.as_str()));
+        // The tab it came from (build_view names its webview), which then has nothing more to do (see downloads()).
+        let tab = download.web_view().and_then(|v| v.widget_name().parse::<u32>().ok());
+        let (proxy2, proxy3) = (proxy.clone(), proxy.clone());
+        let fetched = move |proxy: &EventLoopProxy<Msg>| tab.map(|tab| proxy.send_event(Msg::Fetched(tab)));
         let (last, told) = (std::cell::Cell::new(None::<Instant>), proxy.clone());
         download.connect_received_data(move |d, _| {
             if last.get().is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
@@ -292,6 +297,10 @@ pub(crate) fn watch_end(view: &WebView, proxy: &EventLoopProxy<Msg>) {
             }
         });
         download.connect_created_destination(move |d, _| {
+            // A private tab's context, and its downloads, end with it.
+            if d.web_view().and_then(|v| WebViewExt::context(&v)).is_some_and(|c| !c.is_ephemeral()) {
+                fetched(&proxy2);
+            }
             if let Some(path) = place(d) {
                 RUNNING.with_borrow_mut(|all| all.push((path, d.clone())));
             }
@@ -303,6 +312,7 @@ pub(crate) fn watch_end(view: &WebView, proxy: &EventLoopProxy<Msg>) {
             }
         });
         download.connect_finished(move |d| {
+            fetched(&proxy3);
             if let Some(path) = place(d) {
                 ended(&path);
             }
@@ -425,8 +435,10 @@ pub(crate) fn unique(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
 /// Reports downloads to Nook, and sends them where Settings › Downloads says. Every webview gets this, not just
 /// pages: wry otherwise gives each one a default handler, and on Linux the first one registered on the shared engine
 /// context handles every download.
-pub(crate) fn downloads<'a>(builder: WebViewBuilder<'a>, proxy: &EventLoopProxy<Msg>) -> WebViewBuilder<'a> {
+/// `tab`: the tab it's the page of, which closes if it was only opened for a download (Msg::Fetched).
+pub(crate) fn downloads<'a>(builder: WebViewBuilder<'a>, proxy: &EventLoopProxy<Msg>, tab: Option<u32>) -> WebViewBuilder<'a> {
     let (started, done) = (proxy.clone(), proxy.clone());
+    let fetched = move |proxy: &EventLoopProxy<Msg>| tab.map(|tab| proxy.send_event(Msg::Fetched(tab)));
     builder
         .with_download_started_handler(move |url, path| {
             let (dir, ask) = PLACE.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -436,16 +448,22 @@ pub(crate) fn downloads<'a>(builder: WebViewBuilder<'a>, proxy: &EventLoopProxy<
             } else if let (true, Some(dir), Some(name)) = (cfg!(target_os = "windows"), path.parent(), path.file_name()) {
                 *path = unique(dir, name); // the engine doesn't know the names of those still downloading
             }
-            if ask {
-                match save_dialog(path) {
-                    Some(chosen) => *path = chosen,
-                    None => return false, // cancelled: no download
-                }
+            let chosen = if ask { save_dialog(path) } else { Some(path.clone()) };
+            // On macOS a download may need its webview to the end; on Linux this is for all tabs, and watch_end knows which.
+            if cfg!(target_os = "windows") || (cfg!(target_os = "macos") && chosen.is_none()) {
+                fetched(&started);
+            }
+            match chosen {
+                Some(chosen) => *path = chosen,
+                None => return false, // cancelled: no download
             }
             let own = std::mem::replace(path, part(path));
             started.send_event(Msg::DownloadStarted(url, own)).is_ok()
         })
         .with_download_completed_handler(move |url, path, ok| {
+            if cfg!(target_os = "macos") {
+                fetched(&done);
+            }
             // One that failed comes without its file, which could be another one from the same address: watch_end says which.
             if ok || cfg!(target_os = "macos") {
                 let _ = done.send_event(Msg::DownloadDone(url, path, ok));

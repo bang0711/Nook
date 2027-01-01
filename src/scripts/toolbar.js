@@ -2055,11 +2055,11 @@ function drawList(s, now, groups, changed, pillWas) {
   }
 }
 
-// The buttons of browser extensions (extensions.rs): [{ id, name, icon }].
+// The buttons of browser extensions (extensions.rs): [{ id, name, icon, popup }]. Without a pop-up, a click does what it does.
 function extensions(list) {
   $('exts').replaceChildren(...list.map((e) => {
     const right = () => Math.round(b.getBoundingClientRect().right);
-    const b = el('button', { className: 'icon', id: 'ext:' + e.id, title: e.name, ariaLabel: e.name, ariaHasPopup: 'dialog', onclick: () => send('ext:' + right() + ':' + e.id) });
+    const b = el('button', { className: 'icon', id: 'ext:' + e.id, title: e.name, ariaLabel: e.name, ariaHasPopup: e.popup ? 'dialog' : 'false', onclick: () => send((e.popup ? 'ext:' : 'ext-click:') + right() + ':' + e.id) });
     if (e.icon) b.append(el('img', { src: e.icon, alt: '' })); else b.innerHTML = svg('puzzle');
     b.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); send('ext-menu:' + right() + ':' + e.id); };
     return b;

@@ -1,5 +1,5 @@
 // Filled in by pages.rs: { settings, engines: [{ id, name, logo }], webrtc: [{ id, name }], dns: [{ id, name, policy }],
-// started: { webrtc, dns } (what the engine runs with), windows, folder, version }.
+// started: { webrtc, dns } (what the engine runs with), windows, folder, program, version }.
 const STATE = /*STATE*/{};
 const send = (m) => window.ipc.postMessage(m);
 const $ = (id) => document.getElementById(id);
@@ -91,7 +91,7 @@ $('key-edit').querySelector('form').addEventListener('submit', (e) => {
   saveKeys(editing ? keys.map((k) => k === editing ? made : k) : [...keys, made]);
 });
 drawKeys();
-for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'heavy_tabs', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass', 'translate_offer', 'accent_space']) {
+for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'heavy_tabs', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass', 'translate_offer', 'accent_space', 'ai_bookmarks', 'ai_history']) {
   $(key).checked = STATE.settings[key];
   $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
 }
@@ -421,6 +421,41 @@ $('default-btn').addEventListener('click', () => {
 });
 addEventListener('focus', () => send('default-browser'));
 send('default-browser');
+
+// AI assistants (mcp.rs): the switch, and what their apps need to start Nook. (Its section has the id "ai".)
+const drawAi = () => { for (const row of document.querySelectorAll('[data-ai]')) row.hidden = !$('ai-on').checked; };
+$('ai-on').checked = STATE.settings.ai;
+$('ai-on').addEventListener('change', () => {
+  send('set:ai=' + ($('ai-on').checked ? 1 : 0));
+  drawAi();
+});
+drawAi();
+for (const [id, text] of [
+  ['ai-command', `claude mcp add nook -- "${STATE.program}" mcp`],
+  ['ai-config', JSON.stringify({ mcpServers: { nook: { command: STATE.program, args: ['mcp'] } } })],
+]) {
+  $(id).textContent = text;
+  $(id + '-copy').addEventListener('click', (e) => {
+    // In the click itself: the page isn't a secure context everywhere, so navigator.clipboard may be missing.
+    const area = el('textarea', { value: text, style: 'position:fixed;opacity:0' });
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+    e.target.textContent = 'Copied';
+    setTimeout(() => { e.target.textContent = 'Copy'; }, 1500);
+  });
+}
+window.__nookAiFolder = (dir) => {
+  $('ai-folder').textContent = dir || 'No folder chosen: it can’t upload anything.';
+  $('ai-folder-change').textContent = dir ? 'Change' : 'Choose';
+  $('ai-folder-remove').hidden = !dir;
+};
+window.__nookAiFolder(STATE.settings.ai_folder);
+$('ai-folder-change').addEventListener('click', () => send('ai-folder'));
+$('ai-folder-remove').addEventListener('click', () => { send('ai-folder:none'); $('ai-folder-change').focus(); });
+$('ai-forget').addEventListener('click', () => send('ai-forget'));
+window.__nookForgot = (ok) => { $('ai-forget-note').textContent = ok ? 'Forgotten.' : 'It’s in use. Close the AI app, then try again.'; };
 
 $('folder').textContent = STATE.folder || '';
 $('import-link').href = location.href.replace(/settings\/?.*$/, 'welcome/#import');

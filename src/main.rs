@@ -26,6 +26,7 @@ mod filters;
 mod heavy;
 mod import;
 mod keys;
+mod mcp;
 mod menus;
 mod packs;
 mod pages;
@@ -83,6 +84,11 @@ fn main() -> wry::Result<()> {
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
 
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        mcp::run();
+        return Ok(());
+    }
+
     // After an update: let the old Nook (and its web engine) finish closing before taking over its profile.
     // shortcut: a fixed wait, not waiting on its process; enough for WebView2's shutdown in practice.
     let relaunched = std::env::args().nth(1).as_deref() == Some(update::RELAUNCHED);
@@ -118,7 +124,7 @@ fn main() -> wry::Result<()> {
     let _ = STARTUP.set(settings.clone());
     // Cookies, cache and site data live next to settings.json (on Windows that's %APPDATA%, which
     // is writable even when Nook is installed in Program Files).
-    let context = WebContext::new(store::config_dir().map(|dir| dir.join("web")));
+    let context = WebContext::new(store::web_dir());
     let mut marks = store::file("bookmarks.json").map(|p| store::read_list(&p)).unwrap_or_default();
     bookmarks::tidy(&mut marks);
     let s = Shared {

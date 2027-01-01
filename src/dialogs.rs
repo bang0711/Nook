@@ -249,6 +249,19 @@ pub(crate) fn watch(view: &WebView, tab: u32, proxy: EventLoopProxy<Msg>) {
     });
 }
 
+/// For an AI (mcp.rs): answers right away, with no unless `reply` says otherwise, and tells what was asked.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn answer_alone(d: Dialog, reply: Option<&str>) -> String {
+    let reply = if matches!(d.kind, "alert" | "leave") { Some("") } else { reply.filter(|r| !r.eq_ignore_ascii_case("no")) };
+    answer(d.id, reply);
+    let how = match (d.kind, reply) {
+        ("alert" | "leave", _) => "",
+        (_, None) => " It was answered with no; do it again with answer to say otherwise.",
+        _ => " It was answered as you said.",
+    };
+    format!("The page showed a pop-up ({}): “{}”.{how}", d.kind, d.text)
+}
+
 /// Lets the page go on: with OK (and a prompt's text), or Cancel for None.
 #[cfg(target_os = "windows")]
 fn answer(id: u32, ok: Option<&str>) {

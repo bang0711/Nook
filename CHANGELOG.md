@@ -2,6 +2,19 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.4.0
+
+### New
+- **AI assistants can use Nook** once you turn it on in Settings › AI assistants. An AI app that supports MCP, such as Claude or Cursor, can open and read pages, click, drag, fill in forms, take screenshots, save PDFs, translate pages on your computer and test sites (their errors, in the dark, on a phone’s screen), in a hidden Nook of its own that works even while Nook is closed. It blocks ads as yours does, but doesn’t have your sign-ins or passwords. It can see your bookmarks and your history only if you turn that on, each by itself, and can only upload files from a folder you choose. When a site needs you, to sign in or solve a captcha, the AI can show you its window, and it can open what it found in your own Nook. It takes about 5 MB until the AI opens its first page. (macOS: no screenshots or PDFs yet. Phone screens: Windows only)
+- **Windows: extensions that only have a button now work**, such as ones that outline a page or clean it up. They get a button in the toolbar like the others. Many of them ask only for the page you’re on when you click; Nook can’t limit them to that, so it asks you first. For one you already have, press “Make its button work” on the Extensions page, or add its file again.
+- **Search in long lists**, such as the languages in Settings › Languages. What you type there stays on your computer.
+
+### Changed
+- The Extensions page is tidier: each extension shows at a glance which websites it can reach, “What it can do” opens smoothly, and showing it in the toolbar, its options, checking for a new version and removing it are buttons beside that.
+
+### Fixed
+- A tab that a download link opened closes once the download starts, or you cancel “Save as”. It used to stay open, empty.
+
 ## 2.3.0
 
 ### New

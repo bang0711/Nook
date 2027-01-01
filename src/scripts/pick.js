@@ -1,6 +1,9 @@
 // Every <select> becomes a dropdown (see .pick): the button opens a list of the select's options; picking one
 // sets the select and fires its 'change', so the page's own code only knows the select. Its options
 // changed: send it a 'change'. Settings and Bookmarks (pages.rs puts this where they say PICK).
+// A long one, such as the languages, has a search box on top. It only hides rows here: nothing typed there leaves the page.
+const LONG = 20;
+const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim(); // "espanol" finds "Español"
 const CHEV = '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
 const CHECK = '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>';
 let openList = null;
@@ -32,8 +35,10 @@ function dropdown(select) {
     if (openList) openList.close(false);
     const options = [...select.options];
     const list = el('div', { className: 'picklist', tabIndex: -1 });
-    list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-labelledby', button.id);
+    const search = options.length > LONG && el('input', { type: 'text', placeholder: 'Search', ariaLabel: 'Search', autocomplete: 'off', spellcheck: false });
+    const box = search ? el('div', { className: 'rows', id: button.id + '-rows' }) : list, keys = search || list;
+    box.setAttribute('role', 'listbox');
+    box.setAttribute('aria-labelledby', button.id);
     let active = Math.max(0, select.selectedIndex);
     const rows = options.map((o, i) => {
       const row = el('div', { id: button.id + '-' + i }, logoOf(o), o.textContent);
@@ -44,26 +49,47 @@ function dropdown(select) {
       row.addEventListener('click', () => choose(i));
       return row;
     });
-    list.append(...rows);
+    box.append(...rows);
+    let shown = rows.map((_, i) => i); // the rows the search leaves; setActive() and step() go by these
     function setActive(i) {
       rows[active]?.classList.remove('active');
-      active = Math.min(rows.length - 1, Math.max(0, i));
-      rows[active].classList.add('active');
-      list.setAttribute('aria-activedescendant', rows[active].id);
-      rows[active].scrollIntoView({ block: 'nearest' });
+      active = i;
+      keys.setAttribute('aria-activedescendant', rows[i]?.id || '');
+      rows[i]?.classList.add('active');
+      rows[i]?.scrollIntoView({ block: 'nearest' });
+    }
+    const step = (n) => setActive(shown[Math.min(shown.length - 1, Math.max(0, shown.indexOf(active) + n))]);
+    if (search) {
+      const none = el('p', { textContent: 'Nothing found', hidden: true });
+      none.setAttribute('role', 'status');
+      list.classList.add('find');
+      list.append(search, box, none);
+      search.setAttribute('role', 'combobox');
+      search.setAttribute('aria-expanded', 'true');
+      search.setAttribute('aria-controls', box.id);
+      const names = options.map((o) => plain(o.textContent));
+      search.addEventListener('input', () => {
+        const q = plain(search.value);
+        shown = rows.map((_, i) => i).filter((i) => names[i].includes(q));
+        rows.forEach((row, i) => { row.hidden = !shown.includes(i); });
+        none.hidden = shown.length > 0;
+        setActive(shown.find((i) => names[i].startsWith(q)) ?? shown[0]); // "en": English, not Bengali
+      });
     }
     function choose(i) {
+      if (i === undefined) return; // the search found nothing
       close(true);
       if (i === select.selectedIndex) return;
       select.selectedIndex = i;
       select.dispatchEvent(new Event('change'));
     }
     list.addEventListener('keydown', (e) => {
-      const step = { ArrowDown: 1, ArrowUp: -1, PageDown: 5, PageUp: -5 }[e.key];
-      if (step) setActive(active + step);
-      else if (e.key === 'Home') setActive(0);
-      else if (e.key === 'End') setActive(rows.length - 1);
-      else if (e.key === 'Enter' || e.key === ' ') choose(active);
+      if (e.isComposing) return; // typing a letter like "ế"
+      const by = { ArrowDown: 1, ArrowUp: -1, PageDown: 5, PageUp: -5 }[e.key];
+      if (by) step(by);
+      else if (!search && e.key === 'Home') setActive(0);
+      else if (!search && e.key === 'End') setActive(rows.length - 1);
+      else if (e.key === 'Enter' || (!search && e.key === ' ')) choose(active);
       else if (e.key === 'Escape') close(true); // and not the dialog it's in
       else if (e.key === 'Tab') { close(false); return; }
       else return;
@@ -76,14 +102,15 @@ function dropdown(select) {
     (select.closest('dialog') || document.body).append(list);
     const r = button.getBoundingClientRect();
     list.style.minWidth = r.width + 'px';
+    list.style.width = list.offsetWidth + 'px'; // the same for whatever a search leaves
     list.style.left = Math.min(r.left, innerWidth - list.offsetWidth - 8) + 'px';
     const up = r.bottom + 6 + list.offsetHeight > innerHeight - 8 && r.top > innerHeight - r.bottom;
     list.classList.toggle('up', up);
-    list.style.top = (up ? r.top - 6 - list.offsetHeight : r.bottom + 6) + 'px';
+    if (up) list.style.bottom = innerHeight - r.top + 6 + 'px'; else list.style.top = r.bottom + 6 + 'px';
     openList = list;
     button.setAttribute('aria-expanded', 'true');
     setActive(active);
-    list.focus();
+    keys.focus();
   }
   button.addEventListener('click', () => (openList?.owner === button ? close(true) : open()));
   button.addEventListener('keydown', (e) => {

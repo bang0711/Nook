@@ -28,14 +28,16 @@ const CATALOG: &[(&str, &str, &str, &str, &str, &str, &str)] = &[
 const TABS_JS: &str = asset!("js/exttabs.js");
 /// How big a pop-up wants to be, and when it's done.
 const POPUP_JS: &str = asset!("js/extpopup.js");
+const CLICK_JS: &str = asset!("js/extclick.js");
 
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Shared::extensions.
 #[derive(Default)]
 pub(crate) struct Extensions {
-    /// extensions.json: {key, id, name, version, tag, about, icon, popup, options, sites, access, folder, on, shown, update,
-    /// checked}. tag: only from GitHub; checked: only from the store, when it was last got from there (seconds).
+    /// extensions.json: {key, id, name, version, tag, about, icon, popup, click, wide, options, sites, access, folder, on,
+    /// shown, update, checked}. click: it has a button but no pop-up; wide: and only asked for the page you click it on.
+    /// tag: only from GitHub; checked: only from the store, when it was last got from there (seconds).
     list: Vec<Value>,
     /// Unpacked, waiting for your yes on nook://extensions.
     pending: Option<Value>,
@@ -95,8 +97,8 @@ impl Extensions {
 
     /// The toolbar's buttons.
     fn buttons(&self) -> Value {
-        let shown = self.list.iter().filter(|e| e["on"] == true && e["shown"] == true && e["popup"] != "" && e["id"].is_string());
-        shown.map(|e| json!({ "id": e["id"], "name": e["name"], "icon": e["icon"] })).collect()
+        let shown = self.list.iter().filter(|e| e["on"] == true && e["shown"] == true && (e["popup"] != "" || e["click"] == true) && e["id"].is_string());
+        shown.map(|e| json!({ "id": e["id"], "name": e["name"], "icon": e["icon"], "popup": e["popup"] != "" })).collect()
     }
 
     fn to_page(&self) -> Value {
@@ -205,10 +207,19 @@ fn prepare(dir: &Path, key: Option<&str>, public: Option<String>) -> Result<Valu
         Some(format!("data:image/{kind};base64,{}", store::base64(&std::fs::read(p).ok()?)))
     });
     let page = |v: &Value| v.as_str().map_or("", |p| p.trim_start_matches('/')).to_string();
-    let (sites, access) = access(&manifest);
+    let popup = page(&manifest["action"]["default_popup"]);
+    let click = popup.is_empty() && manifest["action"].is_object() && manifest["background"]["service_worker"].is_string();
+    let (mut sites, access) = access(&manifest);
+    // The engine opens the page you're on to it only for a click on a button of its own, which it doesn't have here. So it
+    // gets them all, once you agree (nook://extensions says why).
+    let wide = click && sites != ["*"] && manifest["permissions"].as_array().is_some_and(|p| p.iter().any(|p| p == "activeTab"));
+    if wide {
+        sites = vec!["*".into()];
+        manifest["host_permissions"] = json!(["<all_urls>"]);
+    }
     let item = json!({
         "key": key, "name": name, "version": text(&manifest["version"]), "about": text(&manifest["description"]),
-        "icon": icon.filter(|i| valid_icon(i)).unwrap_or_default(), "popup": page(&manifest["action"]["default_popup"]),
+        "icon": icon.filter(|i| valid_icon(i)).unwrap_or_default(), "popup": popup, "click": click, "wide": wide,
         "options": page(if manifest["options_ui"]["page"].is_string() { &manifest["options_ui"]["page"] } else { &manifest["options_page"] }),
         "sites": sites, "access": access, "folder": dir, "on": true, "shown": true,
     });
@@ -581,8 +592,8 @@ impl App {
                 let x = &mut self.s.extensions;
                 x.busy = None;
                 match result {
-                    // From the store, whose versions Nook only sees by getting them.
-                    Ok(Some(item)) if item["checked"].is_u64() && x.find(item["key"].as_str().unwrap_or("")).is_some_and(|e| e["version"] == item["version"]) => {
+                    // From the store, whose versions Nook only sees by getting them. One from before 2.4.0 has no `click`.
+                    Ok(Some(item)) if item["checked"].is_u64() && x.find(item["key"].as_str().unwrap_or("")).is_some_and(|e| e["version"] == item["version"] && (e["click"] == true || item["click"] != true)) => {
                         discard(&item);
                         x.note = Some(format!("{} is up to date.", item["name"].as_str().unwrap_or("It")));
                         if let Some(e) = x.list.iter_mut().find(|e| e["key"] == item["key"]) {
@@ -668,12 +679,12 @@ impl App {
                 }
             }
             // "right:id": the button's right edge.
-            "ext" | "ext-menu" => {
+            "ext" | "ext-click" | "ext-menu" => {
                 let Some((right, id)) = arg.split_once(':').and_then(|(r, id)| Some((r.parse().ok()?, id))) else { return Ok(true) };
                 let Some(e) = self.s.extensions.list.iter().find(|e| e["id"] == id && e["on"] == true).cloned() else { return Ok(true) };
                 let win = &mut self.wins[w];
                 win.hide_overlay()?;
-                if cmd == "ext" { win.open_popup(&mut self.s, &e, right)? } else { win.extension_menu(&e, right)? }
+                if cmd == "ext-menu" { win.extension_menu(&e, right)? } else { win.open_popup(&mut self.s, &e, right)? }
             }
             "ext-options" | "ext-shown" => {
                 self.wins[w].close_menu()?;
@@ -760,11 +771,13 @@ impl Win {
         self.menu(Overlay::Menu, json!({ "items": items, "origin": "top right" }), right.saturating_sub(240), self.rows() - 6, 240)
     }
 
-    /// Its pop-up, under its button. It waits out of sight until it says how big it is.
+    /// Its pop-up, under its button. It waits out of sight until it says how big it is. Without one, a page of it that only
+    /// passes the click on (CLICK_JS) and never shows.
     fn open_popup(&mut self, s: &mut Shared, e: &Value, right: u32) -> wry::Result<()> {
         self.close_popup()?;
         let (Some(id), Some(popup), Some(tab)) = (e["id"].as_str(), e["popup"].as_str(), self.tabs.get(self.active)) else { return Ok(()) };
         let home = format!("chrome-extension://{id}/");
+        let (popup, script) = if popup.is_empty() { ("manifest.json", CLICK_JS) } else { (popup, POPUP_JS) };
         let (win, n, url) = (self.id(), s.next_tab, format!("{home}{popup}"));
         s.next_tab += 1;
         let on = json!({ "url": tab.url(), "title": tab.title });
@@ -777,11 +790,11 @@ impl Win {
         };
         let link2 = link.clone();
         let view = self.host.build(
-            downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy)
+            downloads(WebViewBuilder::new_with_web_context(&mut s.context), &s.proxy, None)
                 .with_bounds(parked(800, 600))
                 .with_initialization_script(format!("window.__nookTab = {on};"))
                 .with_initialization_script(TABS_JS)
-                .with_initialization_script(POPUP_JS)
+                .with_initialization_script(script)
                 .with_ipc_handler(move |req| drop(said.send_event(Msg::Extension(Event::Popup(win, n, req.into_body())))))
                 .with_navigation_handler(move |url| {
                     let stays = url.starts_with(&home);
@@ -798,9 +811,12 @@ impl Win {
         )?;
         #[cfg(target_os = "windows")]
         downloads::watch_end(&view, &s.proxy);
-        view.focus()?;
+        if script == POPUP_JS {
+            view.focus()?;
+            self.bar.evaluate_script("menuIs(true)")?;
+        }
         self.popup = Some(Popup { view, n, right });
-        self.bar.evaluate_script("menuIs(true)")
+        Ok(())
     }
 
     fn place_popup(&self, width: f64, height: f64) -> wry::Result<()> {
@@ -918,6 +934,16 @@ mod tests {
         assert!(worker.starts_with("'use strict';") && worker.ends_with("go()") && worker.contains("BroadcastChannel"));
         assert_ne!(read_json(&dir.join("manifest.json")).unwrap()["key"], "c29tZW9uZSBlbHNl", "a file can't take another extension's id");
         assert!(!dir.join("_metadata").exists());
+        assert_eq!((&item["click"], &item["wide"]), (&json!(false), &json!(false)), "its button opens its pop-up");
+        let mut button = json!({ "manifest_version": 3, "name": "B", "version": "1", "permissions": ["activeTab", "scripting"], "background": { "service_worker": "w.js" }, "action": {} });
+        std::fs::write(dir.join("manifest.json"), button.to_string()).unwrap();
+        let item = prepare(&dir, None, None).unwrap();
+        assert_eq!((&item["click"], &item["wide"], &item["sites"]), (&json!(true), &json!(true), &json!(["*"])), "you're asked about all sites");
+        assert_eq!(read_json(&dir.join("manifest.json")).unwrap()["host_permissions"], json!(["<all_urls>"]));
+        button["permissions"] = json!(["storage"]);
+        std::fs::write(dir.join("manifest.json"), button.to_string()).unwrap();
+        let item = prepare(&dir, None, None).unwrap();
+        assert_eq!((&item["click"], &item["wide"], &item["sites"]), (&json!(true), &json!(false), &json!([])), "one that didn't ask for the page gets none");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

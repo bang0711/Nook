@@ -149,7 +149,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
                 "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "languages": translate::LANGUAGES, "services": translate::SERVICES, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom, "safe_browsing": start.safe_browsing, "js_optimize": start.js_optimize, "cookies": start.cookies },
                 "shortcuts": keys::list(), "colors": GROUP_COLORS, "windows": cfg!(target_os = "windows"), "os": std::env::consts::OS,
                 // The first three lists are annoyances, the rest regional (store::FILTERS' order).
-                "filters": store::FILTERS.iter().enumerate().map(|(i, f)| json!({ "id": f.0, "name": f.1, "about": f.2, "regional": i >= 3 })).collect::<Vec<_>>(), "folder": store::config_dir(), "download_place": downloads::place(&settings), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
+                "filters": store::FILTERS.iter().enumerate().map(|(i, f)| json!({ "id": f.0, "name": f.1, "about": f.2, "regional": i >= 3 })).collect::<Vec<_>>(), "folder": store::config_dir(), "program": mcp::program(), "download_place": downloads::place(&settings), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
             });
             page!("pages/settings.html").replacen("/*STATE*/{}", &data(state), 1)
         }
@@ -188,7 +188,8 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
     let html = dress(&html);
     wry::http::Response::builder()
         .header("Content-Type", "text/html; charset=utf-8")
-        .header("Content-Security-Policy", "frame-ancestors 'none'") // no website or extension shows one inside its own page
+        // No website or extension shows one inside its own page, and what you type in one can't be sent by its scripts.
+        .header("Content-Security-Policy", "frame-ancestors 'none'; connect-src 'none'")
         .body(std::borrow::Cow::Owned(html.into_bytes()))
         .expect("static headers are valid")
 }

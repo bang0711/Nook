@@ -13,15 +13,26 @@ const picture = (e) => {
   if (e.icon) box.append(el('img', { src: e.icon, alt: '' })); else box.innerHTML = PUZZLE;
   return box;
 };
-const button = (text, onclick, more) => el('button', { className: 'text', type: 'button', textContent: text, onclick, ...more });
+
+const ICONS = {
+  globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.5 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10 5.7 8S6.4 4.1 8 2.5z"/>',
+  shield: '<path d="M8 1.8 13 3.6v4c0 3.2-2.1 5.5-5 6.6-2.9-1.1-5-3.4-5-6.6v-4z"/><path d="m5.8 7.9 1.6 1.6 2.9-3"/>',
+  key: '<circle cx="5.3" cy="10.7" r="2.8"/><path d="m7.3 8.7 5.9-5.9M10.6 5.4l2 2"/>',
+  pin: '<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5V14"/>',
+  settings: '<path d="M2.5 5h6m3 0h2m-11 6h2m3 0h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/>',
+  check: '<path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/>',
+  trash: '<path d="M2.5 4.5h11M6.5 7.5v4M9.5 7.5v4M3.8 4.5l.7 9h7l.7-9M6 4.5v-2h4v2"/>',
+};
+const svg = (name) => `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[name]}</svg>`;
+const tool = (icon, text, onclick, more) => el('button', { className: 'icon', type: 'button', title: text, ariaLabel: text, innerHTML: svg(icon), onclick, ...more });
 
 // What it can do, a line each.
 function abilities(e) {
-  const sites = e.sites.includes('*') ? ['Read and change everything on all websites, including what you type']
-    : e.sites.length ? ['Read and change everything on ' + e.sites.join(', ')] : [];
-  const all = [...sites, ...e.access];
-  return all.length ? all : ['Nothing on the websites you visit'];
+  const sites = e.sites.includes('*') ? 'all websites, including what you type' : e.sites.join(', ');
+  const line = (icon, text) => { const li = el('li', { innerHTML: svg(icon) }); li.append(text); return li; };
+  return [...(sites ? [line('globe', 'Read and change everything on ' + sites)] : []), ...e.access.map((t) => line('key', t))];
 }
+const where = (e) => e.sites.includes('*') ? 'All websites' : e.sites.length > 1 ? e.sites.length + ' websites' : e.sites[0] || 'No websites';
 
 let asking = '', now, open = new Set();
 window.__nookExtensions = (s) => {
@@ -51,24 +62,31 @@ function keyed(node, key) { node.dataset.key = key; return node; }
 function age(e) {
   const days = Math.floor((Date.now() / 1000 - e.checked) / 86400);
   const when = days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago';
-  return 'From the Chrome store, checked ' + when + (days >= 30 ? '. There may be a newer version.' : '');
+  return 'Chrome store · checked ' + when + (days >= 30 ? '. There may be a newer version.' : '');
 }
 
+// Added before Nook could click it, and it does nothing on its own: getting it again asks for what it needs.
+const buttonless = (e) => !e.popup && e.click === undefined && !e.sites.length;
+
 function card(e) {
-  const flip = (cmd) => (ev) => send(`${cmd}:${e.key},${ev.target.checked ? 1 : 0}`);
-  const can = el('details', { open: open.has(e.key) }, keyed(el('summary', { textContent: 'What it can do' }), 'can ' + e.key), el('ul', {}, ...abilities(e).map((t) => el('li', { textContent: t }))));
+  const lines = abilities(e), none = el('li', { innerHTML: svg('shield') });
+  none.append('It can’t read or change the websites you visit');
+  const can = el('details', { open: open.has(e.key) },
+    keyed(el('summary', {}, 'What it can do', el('span', { className: e.sites.includes('*') ? 'reach all' : 'reach', textContent: where(e) })), 'can ' + e.key),
+    el('ul', {}, ...(lines.length ? lines : [none])));
   can.ontoggle = () => (can.open ? open.add(e.key) : open.delete(e.key));
-  const actions = el('div', { className: 'do' });
-  if (e.update) actions.append(keyed(button(now.busy === e.key ? 'Getting it…' : `Update to ${e.update}`, () => send('ext-get:' + e.key), { disabled: !!now.busy, title: 'It wants to do more than before, so Nook asks first' }), 'update ' + e.key));
-  if (e.checked) actions.append(keyed(button(now.busy === e.key ? 'Checking…' : 'Check for a new version', () => send('ext-get:' + e.key), { disabled: !!now.busy }), 'check ' + e.key));
-  if (e.options && e.on) actions.append(keyed(button('Options', () => send('ext-options:' + e.key)), 'options ' + e.key));
-  actions.append(keyed(button('Remove', () => remove(e)), 'remove ' + e.key));
-  if (e.popup && e.on) {
-    actions.append(el('label', {}, keyed(el('input', { type: 'checkbox', checked: e.shown, onchange: flip('ext-shown') }), 'shown ' + e.key), 'Show in the toolbar'));
-  }
-  return el('section', { className: 'card ext' + (e.on ? '' : ' off') }, picture(e),
-    el('div', { className: 'what' }, el('div', { className: 'name' }, el('strong', { textContent: e.name }), el('span', { textContent: e.version })), el('p', { textContent: e.about }), ...(e.checked ? [el('p', { className: 'from', textContent: age(e) })] : []), can, actions),
-    keyed(el('input', { type: 'checkbox', className: 'switch', role: 'switch', checked: e.on, ariaLabel: e.name, onchange: flip('ext-on') }), 'on ' + e.key));
+  const busy = now.busy === e.key, get = () => send('ext-get:' + e.key), actions = el('div', { className: 'do' });
+  const ask = e.update ? `Update to ${e.update}` : e.checked && buttonless(e) ? 'Make its button work' : '';
+  if (ask) actions.append(keyed(el('button', { className: 'ask', type: 'button', textContent: busy ? 'Getting it…' : ask, onclick: get, disabled: !!now.busy, title: 'It wants to do more than before, so Nook asks first' }), 'update ' + e.key));
+  if ((e.popup || e.click) && e.on) actions.append(keyed(tool('pin', 'Show in the toolbar', () => send(`ext-shown:${e.key},${e.shown ? 0 : 1}`), { ariaPressed: String(e.shown) }), 'shown ' + e.key));
+  if (e.options && e.on) actions.append(keyed(tool('settings', 'Options', () => send('ext-options:' + e.key)), 'options ' + e.key));
+  if (e.checked && !ask) actions.append(keyed(tool('check', busy ? 'Checking…' : 'Check for a new version', get, { disabled: !!now.busy, ariaBusy: String(busy) }), 'check ' + e.key));
+  actions.append(keyed(tool('trash', 'Remove', () => remove(e)), 'remove ' + e.key));
+  return el('section', { className: 'card ext' + (e.on ? '' : ' off') },
+    el('div', { className: 'about' }, picture(e),
+      el('div', { className: 'what' }, el('div', { className: 'name' }, el('strong', { textContent: e.name }), el('span', { textContent: e.version })), el('p', { textContent: e.about }), ...(e.checked ? [el('p', { className: 'from', textContent: age(e) })] : [])),
+      keyed(el('input', { type: 'checkbox', className: 'switch', role: 'switch', checked: e.on, ariaLabel: e.name, onchange: (ev) => send(`ext-on:${e.key},${ev.target.checked ? 1 : 0}`) }), 'on ' + e.key)),
+    el('div', { className: 'foot' }, can, actions));
 }
 
 // One dialog for both questions; `done` gets the answer.
@@ -76,7 +94,7 @@ let done = null;
 function show(title, sub, lines, yes, answer) {
   $('ask-title').textContent = title;
   $('ask-sub').textContent = sub;
-  $('ask-list').replaceChildren(...lines.map((t) => el('li', { textContent: t })));
+  $('ask-list').replaceChildren(...lines);
   $('ask-yes').textContent = yes;
   done = answer;
   $('ask').returnValue = '';
@@ -90,7 +108,10 @@ function ask(p) {
   asking = id;
   if (!p) { done = null; $('ask').close(); return; } // answered in another tab
   const old = now.list.find((e) => e.key === p.key);
-  show(old ? `Replace ${old.name} ${old.version} with ${p.version}?` : `Add ${p.name} ${p.version}?`, 'It will be able to:', abilities(p), old ? 'Replace' : 'Add', (yes) => send(yes ? 'ext-add' : 'ext-cancel'));
+  const same = old && old.version === p.version && p.click && !old.click; // only its button is new
+  const title = same ? `Add ${p.name}’s button?` : old ? `Replace ${old.name} ${old.version} with ${p.version}?` : `Add ${p.name} ${p.version}?`;
+  const lines = abilities(p);
+  show(title, p.wide ? 'It works on the page you’re on when you click its button. Nook can’t limit it to that page, so it will be able to:' : lines.length ? 'It will be able to:' : 'It can’t read or change the websites you visit.', lines, old && !same ? 'Replace' : 'Add', (yes) => send(yes ? 'ext-add' : 'ext-cancel'));
 }
 function remove(e) {
   show(`Remove ${e.name}?`, 'What it saved, such as its settings, goes too.', [], 'Remove', (yes) => { if (yes) send('ext-remove:' + e.key); });

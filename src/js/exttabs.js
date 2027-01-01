@@ -5,7 +5,7 @@
   const chrome = globalThis.chrome, real = chrome?.tabs?.query?.bind(chrome.tabs);
   if (!real) return;
   const popup = globalThis.__nookTab, line = new BroadcastChannel('nook-tab');
-  const itself = new URL(chrome.runtime.getManifest().action?.default_popup || ' ', location.origin).href; // a tab too, to the engine
+  const itself = new URL(chrome.runtime.getManifest().action?.default_popup || 'manifest.json', location.origin).href; // a tab too, to the engine
   let heard, asking;
   line.onmessage = (e) => {
     if (e.data) heard?.(e.data);
@@ -31,6 +31,10 @@
       : tabs.find((t) => on && t.url === on.url) || tabs[0];
     return here ? [now].filter(Boolean) : [now, ...tabs.filter((t) => t !== now)].filter(Boolean);
   };
+  // A click on its button, from extclick.js. Its own scripts may have this event already, so it's fired, not replaced.
+  if (!globalThis.document) chrome.runtime.onConnect.addListener((from) => {
+    if (from.name === 'nook-click') from.onMessage.addListener((tab) => { from.disconnect(); chrome.action.onClicked.dispatch(tab); });
+  });
   const put = (on, name, value) => { try { Object.defineProperty(on, name, { configurable: true, value }); } catch { /* stays as it was */ } };
   const views = popup && chrome.extension?.getViews?.bind(chrome.extension);
   for (const api of new Set([chrome, globalThis.browser])) {
