@@ -3,6 +3,7 @@
 #   scripts/windows.sh       -> target/x86_64-pc-windows-msvc/dist/nook.exe (small, ~25 s after a change)
 #   scripts/windows.sh fast  -> target/x86_64-pc-windows-msvc/release/nook.exe (bigger, ~8 s: for trying changes)
 #   scripts/windows.sh tiny  -> target/tiny/x86_64-pc-windows-msvc/dist/nook.exe (nightly, see scripts/tiny.sh)
+#   scripts/windows.sh setup -> target/packages/nook_<version>_x64-setup.exe, the installer of that tiny build
 # The build folder lives on C: (%LOCALAPPDATA%\nook-target): Windows cargo writing into WSL's disk is ~40% slower.
 # The exe is copied back here, to the same place as before.
 set -e
@@ -16,10 +17,11 @@ case "$1" in
     export WSLENV=RUSTFLAGS/w RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none"
     "$CARGO" +nightly build --profile dist -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --target $TARGET --target-dir "$(wslpath -w "$OUT/tiny")"
     BUILT="$OUT/tiny/$TARGET/dist/nook.exe" EXE=target/tiny/$TARGET/dist/nook.exe ;;
-  setup) # the installer of the tiny build, into target/packages (used by scripts/release.sh; needs cargo-packager.exe)
-    WSLENV="CARGO_TARGET_DIR/p${WSLENV:+:$WSLENV}" CARGO_TARGET_DIR="$OUT/tiny" "$CARGO" packager --profile dist --target $TARGET --formats nsis
-    ls -l target/packages/*-setup.exe
-    exit ;;
+  setup) # the installer (setup/) of the tiny build, into target/packages: run `tiny` first
+    VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+    export NOOK_EXE="$PWD"/target/tiny/$TARGET/dist/nook.exe WSLENV=NOOK_EXE/p:RUSTFLAGS/w RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none"
+    "$CARGO" +nightly build --locked --manifest-path setup/Cargo.toml --profile dist -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --target $TARGET --target-dir "$(wslpath -w "$OUT/setup")"
+    BUILT="$OUT/setup/$TARGET/dist/nook-setup.exe" EXE=target/packages/nook_${VERSION}_x64-setup.exe ;;
   fast)
     "$CARGO" build --release --target $TARGET --target-dir "$(wslpath -w "$OUT")"
     BUILT="$OUT/$TARGET/release/nook.exe" EXE=target/$TARGET/release/nook.exe ;;

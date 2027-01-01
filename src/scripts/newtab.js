@@ -1,15 +1,7 @@
 // Filled in by pages.rs: { tiles: [{ url, name, icon, pinned }], background, most, picture: the end of yours’ address, or null }.
 const STATE = /*STATE*/{};
-const send = (m) => window.ipc.postMessage(m);
-const $ = (id) => document.getElementById(id);
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
-const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
-function el(tag, props, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
 const nameOf = (site) => site.name || host(site.url);
 
 // The sites, pinned ones first. What you pinned, its order and the background are kept by Nook (start.rs).

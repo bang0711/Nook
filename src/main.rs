@@ -1,18 +1,26 @@
 // Release builds on Windows: no console window next to the browser. Debug builds keep it for error output.
 #![recursion_limit = "256"] // Settings::to_json's json! has more keys than the default allows
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-/// A script from src/js, or a style sheet, as build.rs made it: no comments or indentation.
-macro_rules! asset {
+/// What build.rs made of a file, packed.
+macro_rules! packed {
     ($path:literal) => {
-        include_str!(concat!(env!("OUT_DIR"), "/", $path))
+        include_bytes!(concat!(env!("OUT_DIR"), "/", $path, ".z"))
     };
 }
-/// The same for a page (src/ui, src/pages, with its CSS and JavaScript in it) or base.css, which are packed: a String.
+/// A page (src/ui, src/pages, with its CSS and JavaScript in it) or a style sheet: a String.
 macro_rules! page {
     ($path:literal) => {
-        crate::pages::unpack(include_bytes!(concat!(env!("OUT_DIR"), "/", $path, ".z")))
+        crate::pages::unpack(packed!($path))
     };
 }
+macro_rules! script {
+    ($path:literal) => {
+        crate::scripts::Script(packed!($path))
+    };
+}
+
+#[macro_use]
+mod json;
 
 mod actions;
 mod adblock;
@@ -33,8 +41,12 @@ mod pages;
 mod passwords;
 mod picks;
 mod platform;
+#[cfg(target_os = "windows")]
+mod profile;
 mod scripts;
 mod secure;
+#[cfg(target_os = "windows")]
+mod setup;
 mod shields;
 mod site;
 mod spaces;
@@ -44,6 +56,7 @@ mod start;
 mod store;
 mod suggest;
 mod tear;
+mod tor;
 mod translate;
 mod update;
 mod window;
@@ -59,7 +72,7 @@ use platform::*;
 use scripts::*;
 use window::*;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -73,6 +86,14 @@ use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
     dpi::{LogicalPosition, LogicalSize},
 };
+
+/// Runs `work` beside everything else. Nook's only way to: each kind of work given to std's own spawn is another copy of it.
+pub(crate) fn spawn(work: impl FnOnce() + Send + 'static) {
+    fn start(work: Box<dyn FnOnce() + Send>) {
+        std::thread::spawn(work);
+    }
+    start(Box::new(work));
+}
 
 fn main() -> wry::Result<()> {
     // On WSLg, WebKitGTK's DMA-BUF renderer kills the Wayland connection ("Error 71 (Protocol error)").
@@ -88,6 +109,9 @@ fn main() -> wry::Result<()> {
         mcp::run();
         return Ok(());
     }
+
+    #[cfg(target_os = "windows")]
+    setup::run()?;
 
     // After an update: let the old Nook (and its web engine) finish closing before taking over its profile.
     // shortcut: a fixed wait, not waiting on its process; enough for WebView2's shutdown in practice.
@@ -105,6 +129,10 @@ fn main() -> wry::Result<()> {
     }
 
     #[cfg(target_os = "windows")]
+    if let Some(dir) = store::config_dir() {
+        profile::arrive(&dir);
+    }
+    #[cfg(target_os = "windows")]
     one_taskbar_button();
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
     #[cfg(target_os = "macos")]
@@ -112,7 +140,7 @@ fn main() -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
     // A new profile gets the welcome page (import, search engine) instead of the start page, once.
     let first_run = store::file("settings.json").is_some_and(|p| !p.exists());
-    let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
+    let settings = Settings::saved();
     adblock::configure(&settings);
     // Linux: JavaScriptCore reads its options from the environment, and the engine's page processes inherit it.
     #[cfg(target_os = "linux")]
@@ -122,10 +150,12 @@ fn main() -> wry::Result<()> {
     }
     downloads::configure(&settings);
     let _ = STARTUP.set(settings.clone());
+    let told = proxy.clone();
+    tor::start(&settings, move || drop(told.send_event(Msg::Tor)));
     // Cookies, cache and site data live next to settings.json (on Windows that's %APPDATA%, which
     // is writable even when Nook is installed in Program Files).
     let context = WebContext::new(store::web_dir());
-    let mut marks = store::file("bookmarks.json").map(|p| store::read_list(&p)).unwrap_or_default();
+    let mut marks = store::saved_list("bookmarks.json");
     bookmarks::tidy(&mut marks);
     let s = Shared {
         proxy: proxy.clone(),
@@ -152,8 +182,8 @@ fn main() -> wry::Result<()> {
         adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
     }
     passwords::load(proxy.clone());
-    let mut app = App { wins: Vec::new(), s, saved: String::new(), saving: false, titles: Vec::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None, tearing: None, #[cfg(target_os = "windows")] started: Instant::now() };
-    let restored = restore(&mut app.s);
+    let mut app = App { wins: Vec::new(), s, saved: String::new(), saving: false, titles: Vec::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None, #[cfg(target_os = "windows")] profile: None, tearing: None, #[cfg(target_os = "windows")] started: Instant::now() };
+    let restored = restore(&mut app.s, relaunched);
     let welcome = first_run && restored.is_empty();
     if restored.is_empty() {
         app.new_window(&event_loop, false, Saved::default())?;
@@ -172,7 +202,7 @@ fn main() -> wry::Result<()> {
         single::listen(path, proxy.clone());
     }
     let tick = proxy.clone();
-    std::thread::spawn(move || {
+    crate::spawn(move || {
         // Sleep first: at startup the toolbar isn't loaded yet to run fetchLists (its "ready" asks instead).
         loop {
             std::thread::sleep(Duration::from_secs(60));
@@ -213,6 +243,7 @@ fn main() -> wry::Result<()> {
         }
         app.forget_closed();
         if app.wins.is_empty() {
+            tor::stop();
             *control_flow = ControlFlow::Exit;
         }
     });

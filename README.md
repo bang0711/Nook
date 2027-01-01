@@ -29,17 +29,21 @@ after Zen (tabs down the side) and the settings after Brave.
 - Reopens your tabs from last time; private windows are never saved
 
 **Privacy** (Shields)
-- Shields, like Brave's: blocks ads and trackers and hides the boxes they leave, with EasyList and EasyPrivacy (updated every few days, plus optional annoyance and regional lists), skips YouTube's video ads, stops many “turn off your ad blocker” walls, blocks third-party cookies and fingerprinting, can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
+- Shields, like Brave's: blocks ads and trackers and hides the boxes they leave, with EasyList and EasyPrivacy (updated every few days, plus optional annoyance and regional lists), skips YouTube's video ads, stops many “turn off your ad blocker” walls, blocks third-party cookies and fingerprinting (sites see a common computer, slightly different on each), can block scripts, and can forget a site when you close it. A Shields button puts them down on a site that breaks
 - Site permissions under the address bar's lock: location, camera, microphone, notifications, clipboard and sound (macOS: camera, microphone and sound; Linux: all but the clipboard)
 - Skips click-tracking redirects (Google, Facebook, YouTube and others) and AMP pages
+- Removes trackers from links (fbclid, gclid, utm_source and others)
 - Sites only see your main language, to make you harder to fingerprint
-- Optional Do Not Track; WebRTC IP handling and secure DNS (DNS over HTTPS) on Windows
+- Global Privacy Control, which asks sites not to sell or share your data; optional Do Not Track
+- Hide my IP: a button that sends everything Nook does through Tor, which it downloads from the Tor Project the first time and runs by itself (Windows and Linux)
+- Or a proxy of your own, or Tor Browser's
+- WebRTC IP handling and secure DNS (DNS over HTTPS) on Windows
 - Always uses secure connections: sites open over https:// when they can, with a warning before one that can't; optional Safe Browsing (SmartScreen) on Windows, and a switch to turn off the JavaScript optimizer
 - Delete browsing data by time range, and choose how long history is kept
 
 **Extensions** (Windows)
 - Dark Reader, uBlock Origin Lite, Bitwarden, SponsorBlock, Stylus and Return YouTube Dislike in one click from their makers' GitHub releases, kept up to date; others with “Add to Nook”, or the store’s own button, on their page in the Chrome Web Store, or from a `.zip` or `.crx` file (Manifest V3)
-- Each has its button in the toolbar. One without a pop-up does its thing on the page you're on
+- The puzzle button in the toolbar lists them, and the pin beside each gives it a button of its own there; Settings › Extensions is where you add and manage them. One without a pop-up does its thing on the page you're on
 - Nook says what each can do before adding it, and asks again if an update wants more. Nothing comes from the Chrome store without your click, so you check for new versions of those yourself
 - They can't reach Nook's own pages (passwords, history, settings) or its toolbar, and don't run in private windows
 
@@ -67,7 +71,7 @@ after Zen (tabs down the side) and the settings after Brave.
 - Light, dark or your computer's theme, an accent colour (or each workspace's own), and a toolbar with only the buttons you want (right-click it)
 - Can be your default browser (Settings › Get started); links from other apps open in the Nook that's running
 - A page that crashes says so and loads again with a click; its neighbours stay open. One that can't be reached says why, and loads by itself once you're back online (macOS: without that)
-- Updates itself from GitHub Releases (Settings › About), only with files signed with Nook's key
+- Updates itself from GitHub Releases (Settings › About)
 
 ## Install
 
@@ -75,7 +79,7 @@ Get the latest version from the [releases page](https://github.com/bang0711/Nook
 
 | System | File | Notes |
 |---|---|---|
-| Windows 10/11 | `Nook_<version>_x64-setup.exe`, or the bare `nook-windows-x86_64.exe` | Uses WebView2, which Windows already has |
+| Windows 10/11 | `nook_<version>_x64-setup.exe`, or the bare `nook-windows-x86_64.exe` | Uses WebView2, which Windows already has |
 | Linux (x86-64) | `.deb`, `.AppImage`, or the bare `nook-linux-x86_64` | Needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`) |
 | macOS 11+ | `.dmg` for Apple Silicon (`aarch64`) or Intel (`x64`) | |
 
@@ -91,6 +95,9 @@ Everything stays on your computer, as small JSON files plus the engine's own coo
 | Windows | `%APPDATA%\nook` |
 | Linux | `~/.config/nook` (or `$XDG_CONFIG_HOME/nook`) |
 | macOS | `~/Library/Application Support/nook` |
+
+To take it along, Settings › Get started › Export everything (Windows) puts all of it in one file, locked with a password
+(AES-256), with the cookies that keep you signed in. Import it in another Nook, or after installing again.
 
 Saved passwords are the exception: they're never written as plain text. Windows keeps them in that folder as
 `passwords.dat`, encrypted for your Windows account (DPAPI); macOS keeps them in your Keychain, and Linux in your
@@ -114,6 +121,7 @@ On macOS, use ⌘ for Ctrl. Settings › Keyboard shortcuts lists them and lets 
 | Ctrl+N / Ctrl+Shift+N | New window / new private window |
 | Ctrl+L | Search or type an address |
 | Ctrl+Tab, Ctrl+1…9 | Next tab, go to a tab |
+| Ctrl+click or middle-click on a link | Open it in a new tab behind this one; with Shift, go to it |
 | Shift+click on a link | Peek at it over the page |
 | Ctrl+click, Shift+click on a tab | Pick several tabs, to drag, group, move or close together |
 | Alt+← / Alt+→ | Back / forward |
@@ -154,14 +162,15 @@ Scripts in `scripts/` cover the rest:
 
 | Script | Builds |
 |---|---|
-| `scripts/windows.sh` | The Windows exe from WSL, with the Windows Rust toolchain (`fast` and `tiny` variants) |
+| `scripts/windows.sh` | The Windows exe from WSL, with the Windows Rust toolchain (`fast` and `tiny` variants), and the installer (`setup`) |
 | `scripts/macos.sh` | macOS binaries and `.dmg` files (run on a Mac) |
 | `scripts/release.sh` | Every installer this machine can make, into `./release` |
 | `scripts/tiny.sh` | The smallest build, on nightly Rust with `build-std` |
-| `scripts/sign.sh` | Nothing: it signs the programs of a release (the workflow runs it) |
+| `scripts/sign.sh` | Nothing: it signs the programs of a release for Nook 2.1.0 to 2.4.0 (the workflow runs it) |
 
-Installers are made with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
-(`cargo install cargo-packager --locked`).
+Linux's and macOS's installers are made with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
+(`cargo install cargo-packager --locked`). Windows has Nook's own: `setup/` packs nook.exe into one small file, and
+Nook does the rest (`src/setup.rs`). With `/S` it installs without a window.
 
 ## Releasing
 
@@ -177,10 +186,9 @@ bare binaries: Linux and Windows after a few minutes, both kinds of Mac added on
 up waiting for one, run the failed jobs again. Nook's update check reads that release and swaps in the binary
 named for its system.
 
-Nook only installs an update signed with the key whose public half is `KEY` in `src/update.rs`. The workflow signs with
-the secret half, from the repository secret `MINISIGN_KEY` (the text of the [minisign](https://jedisct1.github.io/minisign/)
-key file); without it nothing is published. Keep a copy of that key somewhere safe: if it's lost, no Nook out there can
-update itself any more, and everyone has to download the next version by hand.
+Nook 2.1.0 to 2.4.0 only install an update signed with Nook's [minisign](https://jedisct1.github.io/minisign/) key, so the
+workflow signs with it as long as the repository secret `MINISIGN_KEY` is there. Later versions don't check: without the
+key a release still goes out, and only those old versions have to download it by hand.
 
 ## Project layout
 
@@ -209,10 +217,12 @@ update itself any more, and everyone has to download the next version by hand.
 | `src/packs.rs` | Translating on your computer: downloading, checking and removing languages |
 | `src/import.rs`, `src/sqlite.rs` | Importing from other browsers, and a tiny read-only SQLite reader for it |
 | `src/update.rs` | Updates from GitHub Releases |
+| `src/profile.rs` | Everything in one locked file, and back (Windows) |
 | `src/default.rs` | Being the default browser |
+| `src/setup.rs`, `setup/` | Windows: installing and uninstalling, and the small program people download for it |
 | `src/platform.rs` | Windows, Linux and macOS specifics |
 | `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
-| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, extensions, welcome, the insecure-site warning, and what shows when a site can't be reached |
+| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome, the insecure-site warning, and what shows when a site can't be reached |
 | `src/styles/` | The CSS of `src/ui` and `src/pages`, one file per page; `base.css` and `accent.css` are shared. The build puts it into the pages |
 | `src/scripts/` | The JavaScript of those pages, one file per page; put in the same way |
 | `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) and to extensions' pop-ups |

@@ -181,7 +181,7 @@ pub(crate) fn download(packs: Vec<String>, changed: impl Fn() + Send + 'static) 
         return;
     }
     drop(s);
-    std::thread::spawn(move || {
+    crate::spawn(move || {
         refresh();
         loop {
             let mut s = state();
@@ -226,7 +226,7 @@ fn refresh() {
 
 /// The list for Settings, fetched aside.
 pub(crate) fn look_up(changed: impl Fn() + Send + 'static) {
-    std::thread::spawn(move || {
+    crate::spawn(move || {
         refresh();
         let mut s = state();
         s.error = if s.list.is_empty() { "No list of languages. Are you online?".into() } else { String::new() };
@@ -323,13 +323,15 @@ pub(crate) fn to_json(to: &str) -> Value {
         (_, Some(l)) => format!("English to {}", l.1),
         _ => pack.to_string(),
     };
+    // The one that isn't English, for its flag.
+    let code = |pack: &str| pack.strip_suffix("-en").or_else(|| pack.strip_prefix("en-")).and_then(language).map(|l| l.0);
     let s = state();
     let more = translate::LANGUAGES.iter().filter(|l| l.0 != to && !s.list.is_empty()).filter_map(|l| {
         let packs: Vec<_> = missing(&s.path(l.0, to)?).into_iter().filter(|p| !s.queue.contains(p)).collect();
         packs.iter().any(|p| p != ENGINE).then(|| json!([l.0, l.1, megabytes(s.size(&packs))]))
     });
     json!({
-        "have": have.iter().map(|p| json!([p, title(p), megabytes(bytes(p))])).collect::<Vec<_>>(),
+        "have": have.iter().map(|p| json!([p, title(p), megabytes(bytes(p)), code(p)])).collect::<Vec<_>>(),
         "total": megabytes(have.iter().map(|p| bytes(p)).sum::<u64>() + bytes(ENGINE)),
         "more": more.collect::<Vec<_>>(),
         "ready": !s.list.is_empty(),

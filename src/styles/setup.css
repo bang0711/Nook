@@ -1,0 +1,33 @@
+/* The installer's window (setup.rs). Windows 11 puts its own glass behind it (.glass); older ones get the page's background. */
+html, body { height: 100%; overflow: hidden; }
+.glass { background: none; }
+body { display: grid; grid-template-columns: 236px minmax(0, 1fr); user-select: none; cursor: default; }
+.glass body { background: color-mix(in srgb, var(--base) 70%, transparent); } /* enough to read on, whatever is behind */
+
+/* The doorway of Nook's icon. Its lamp is off, low or on (body's data-lamp, setup.js), and shines into the window. */
+#door { width: 236px; height: 100%; stroke: none; }
+#lamp { transform-origin: 118px 196px; transform: scale(.84); opacity: .3; }
+.light { opacity: 0; }
+.light, #lamp { transition: opacity 1.1s ease, transform 1.1s cubic-bezier(.2, .8, .2, 1); }
+[data-lamp=low] #lamp { transform: scale(.94); opacity: .85; }
+[data-lamp=low] #door .light { opacity: .4; }
+[data-lamp=on] #lamp { transform: none; opacity: 1; }
+[data-lamp=on] .light { opacity: 1; }
+#spill { position: fixed; inset: 0 0 0 236px; pointer-events: none; background: radial-gradient(420px 330px at 0 58%, rgb(255 190 92 / .3), transparent); }
+
+main { position: relative; max-width: none; display: flex; flex-direction: column; padding: 54px 30px 24px; }
+#close { position: fixed; z-index: 1; top: 10px; right: 10px; }
+h1 { margin: 0 0 8px; font-size: 26px; font-weight: 650; line-height: 1.15; letter-spacing: -.018em; text-wrap: balance; }
+#about, #folder { color: color-mix(in srgb, var(--text) 78%, transparent); overflow-wrap: anywhere; }
+#about { margin: 0; line-height: 1.5; text-wrap: pretty; }
+#about.bad { color: var(--warn); }
+#options { margin-top: 14px; }
+#options .row { min-height: 48px; padding: 8px 0; }
+
+.actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: auto; padding-top: 14px; }
+.actions button { height: 38px; padding: 0 20px; border-radius: 19px; }
+.actions .text { padding: 0 14px; }
+.actions .primary:not(:disabled):hover { filter: brightness(1.07); }
+button:disabled { cursor: default; }
+.busy .primary { opacity: .75; }
+@media (prefers-reduced-motion: reduce) { .light, #lamp { transition: none; } }

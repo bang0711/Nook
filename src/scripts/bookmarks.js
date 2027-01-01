@@ -3,21 +3,9 @@
 // (__nookBookmarks), as it does when a bookmark changes anywhere else.
 const BOOKMARKS = /*BOOKMARKS*/[];
 const ICONS = /*ICONS*/{};
-const send = (m) => window.ipc.postMessage(m);
-const $ = (id) => document.getElementById(id);
-function el(tag, props, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-const svg = (html) => Object.assign(document.createElement('span'), { innerHTML: html }).firstChild;
-const GLOBE = '<svg class="fav" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c-2 2-2 11 0 13M8 1.5c2 2 2 11 0 13"/></svg>';
 const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
 const OPEN = '<svg viewBox="0 0 24 24"><path d="M3 17.5v-11A1.5 1.5 0 0 1 4.5 5H9l2 2h7.5A1.5 1.5 0 0 1 20 8.5V10M3.4 18.6 6 11.2a1.5 1.5 0 0 1 1.4-1h13.2a1 1 0 0 1 1 1.3l-2 6.5a1.5 1.5 0 0 1-1.4 1H4.5a1.5 1.5 0 0 1-1.1-.4z"/></svg>';
 const ARROW = '<svg viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
-const DOTS = '<svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="8" cy="12.5" r=".8"/></svg>';
-const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
-const origin = (u) => { try { return new URL(u).origin + '/'; } catch { return ''; } };
 $('import').href = location.href.replace(/bookmarks\/?.*$/, 'welcome/#import');
 $('more').append(svg(DOTS));
 $('export').onclick = (e) => {
@@ -124,7 +112,7 @@ function showList() {
   for (const b of shown) {
     const name = b.title || b.url;
     const icon = b.icon || ICONS[origin(b.url)];
-    const fav = icon ? el('img', { className: 'fav', src: icon, alt: '', draggable: false, onerror() { this.replaceWith(svg(GLOBE)); } }) : svg(GLOBE);
+    const fav = siteIcon(icon);
     const row = el('div', { className: 'entry' }, fav, el('a', { href: b.url, target: '_blank', title: b.url, textContent: name, draggable: false }),
       words.length ? about(host(b.url) + ' · ' + nameOf(b.folder), shownPath(b.folder)) : about(host(b.url)), more(name, b));
     row.dataset.key = 'u' + b.url;
@@ -241,7 +229,7 @@ function openMenu(it, button, x, y, own) {
   const sort = ['Sort by name', () => change({ do: 'sort', folder: it.folder }, 'Sorted ' + quoted(nameOf(it.folder)))];
   const add = [['Add bookmark…', () => edit(null, false, it.folder)], ['New folder…', () => edit(null, true, it.folder)], sort];
   const own_ = [['Edit…', () => edit(it, !it.url)], ['Delete', () => remove(it)]];
-  const items = it.url ? [['Open in new tab', () => window.open(it.url, '_blank', 'noopener')], null, ...own_] : it.folder ? (own ? [...add, null, ...own_] : [...own_, null, ...add]) : add;
+  const items = it.url ? [['Open in new tab', () => send('open:' + it.url)], null, ...own_] : it.folder ? (own ? [...add, null, ...own_] : [...own_, null, ...add]) : add;
   const m = $('menu');
   m.replaceChildren(...items.map((i) => i ? el('button', { type: 'button', role: 'menuitem', textContent: i[0], onclick: () => { closeMenu(true); i[1](); } }) : el('hr')));
   m.hidden = false;

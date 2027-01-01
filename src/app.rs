@@ -79,12 +79,21 @@ pub(crate) enum Msg {
     Older(WindowId, String, Vec<Value>),
     /// An update finished downloading, or failed (update::install).
     UpdateDone,
+    /// Exporting or importing everything got further (profile.rs).
+    #[cfg(target_os = "windows")]
+    Profile(profile::Event),
+    /// The installer's window (setup.rs), which has its own loop.
+    #[cfg(target_os = "windows")]
+    Setup(setup::Ask),
     /// The saved passwords, read from the system keystore (passwords::load), or why they couldn't be.
     Vault(Result<Value, String>),
     /// The service's answer (or why there's none) for a tab's page: the tab, its run, the ask's number (translate.rs).
     Translated(u32, u32, u32, Result<Vec<translate::Placed>, String>),
     /// Languages being downloaded for translating on this computer got further, or finished (packs.rs).
     Packs,
+    /// "Hide my IP" got on, or has an address now (tor.rs). / Tor is downloaded: restart with it.
+    Tor,
+    TorReady,
     /// About a browser extension (extensions.rs).
     Extension(extensions::Event),
     /// Another `nook` was started: open its links here (or a new window if it had none).
@@ -127,6 +136,9 @@ pub(crate) struct App {
     pub(crate) open_sites: Vec<(String, Vec<String>)>,
     /// The bookmarks before the last change made on nook://bookmarks, for its Undo; None once anything else changes them.
     pub(crate) bookmarks_before: Option<Vec<Value>>,
+    /// The profile picked to import (profile.rs).
+    #[cfg(target_os = "windows")]
+    pub(crate) profile: Option<PathBuf>,
     /// The tab that follows the pointer, dragged out of its window (tear.rs).
     pub(crate) tearing: Option<tear::Tearing>,
     #[cfg(target_os = "windows")]
@@ -177,9 +189,7 @@ impl App {
             win.downloads_menu(&self.s, true)?;
         }
         let list = Download::list(&self.s.downloads);
-        for view in self.wins.iter().flat_map(|w| &w.tabs).filter(|t| internal(&t.url()) == Some("downloads")).filter_map(|t| t.view.as_ref()) {
-            view.evaluate_script(&format!("window.__nookDownloads?.({list})"))?;
-        }
+        self.tell_pages("downloads", &format!("window.__nookDownloads?.({list})"))?;
         self.render_all()
     }
 
@@ -279,6 +289,12 @@ impl App {
                 }
                 return Ok(());
             }
+            // The "Hide my IP" button (arg: its right edge).
+            "hide-ip" => {
+                let told = self.s.proxy.clone();
+                tor::ask_ip(move || drop(told.send_event(Msg::Tor)));
+                return self.wins[w].hide_ip_card(arg.parse().unwrap_or(0));
+            }
             // From a tab's menu: the other of the two (Settings › Appearance › Tab layout).
             "tab-layout" => {
                 let other = store::TAB_LAYOUTS.iter().find(|l| **l != self.s.settings.tab_layout).unwrap_or(&store::TAB_LAYOUTS[0]);
@@ -362,7 +378,7 @@ impl App {
     pub(crate) fn save_soon(&mut self) {
         if !std::mem::replace(&mut self.saving, true) {
             let proxy = self.s.proxy.clone();
-            std::thread::spawn(move || {
+            crate::spawn(move || {
                 std::thread::sleep(Duration::from_secs(1));
                 let _ = proxy.send_event(Msg::Save);
             });
@@ -370,7 +386,7 @@ impl App {
     }
 
     /// `all`: the titles that can wait too.
-    fn save(&mut self, all: bool) {
+    pub(crate) fn save(&mut self, all: bool) {
         self.saving = false;
         let (now, later) = std::mem::take(&mut self.titles).into_iter().partition(|t| all || !t.3);
         self.titles = later;
@@ -378,6 +394,23 @@ impl App {
             record_history(&url, &title, self.s.settings.history_days);
         }
         self.save_session();
+    }
+
+    /// Starts Nook again, with everything going through Tor (tor.rs) or not any more. Its tabs come back (restore).
+    fn hide_ip(&mut self, on: bool) {
+        let s = &mut self.s.settings;
+        let was = std::mem::replace(&mut s.proxy, if on { "nook".into() } else { s.proxy_before.clone() });
+        if on && was != "nook" {
+            s.proxy_before = was.clone();
+        }
+        self.s.save_settings();
+        self.save(true);
+        if update::relaunch() {
+            self.wins.clear(); // the event loop exits once no window is left
+        } else {
+            self.s.settings.proxy = was;
+            self.s.save_settings();
+        }
     }
 
     /// Writes session.json when the open tabs changed. Skipped while no normal window is open, so closing the
@@ -440,7 +473,9 @@ impl App {
     }
 
     /// Runs `script` in every open tab showing Nook's page `name`.
+    /// Not in a website whose tab is only on its way there.
     pub(crate) fn tell_pages(&self, name: &str, script: &str) -> wry::Result<()> {
+        let script = &format!("if (location.protocol === 'nook:') {{ {script} }}");
         for view in self.wins.iter().flat_map(|w| &w.tabs).filter(|t| internal(&t.url()) == Some(name)).filter_map(|t| t.view.as_ref()) {
             view.evaluate_script(script)?;
         }
@@ -481,8 +516,22 @@ impl App {
             #[cfg(target_os = "windows")]
             Msg::Processes(now) => self.measured(&now)?,
             Msg::UpdateDone => self.update_changed()?,
+            #[cfg(target_os = "windows")]
+            Msg::Profile(event) => self.profile_event(event)?,
+            #[cfg(target_os = "windows")]
+            Msg::Setup(_) => {}
             Msg::Tell(name, script) => self.tell_pages(name, &script)?,
             Msg::Packs => self.packs_changed()?,
+            Msg::Tor => {
+                for win in &mut self.wins {
+                    win.render(&self.s)?;
+                    if win.ip_card && win.overlay_mode == Overlay::Menu {
+                        win.hide_ip_card(0)?;
+                    }
+                }
+                self.tell_pages("settings", &format!("window.__nookTor?.({})", tor::to_json()))?;
+            }
+            Msg::TorReady => self.hide_ip(true),
             Msg::Translated(tab, run, id, result) => self.translated(tab, run, id, result)?,
             Msg::Hints(id, query, hints) => {
                 if let Some(w) = self.win_index(id) {
@@ -882,8 +931,8 @@ impl App {
                     "minimize" => win.host.window.set_minimized(true),
                     "maximize" => win.host.window.set_maximized(!win.host.window.is_maximized()),
                     "quit" => self.close_window(w),
-                    "update-info" | "install-update" | "relaunch" => {
-                        if cmd != "update-info" { // nobody clicked that: a menu that's open stays
+                    "update-info" | "install-update" | "relaunch" | "tor" => {
+                        if cmd != "update-info" && cmd != "tor" { // nobody clicked that: a menu that's open stays
                             win.hide_overlay()?;
                         }
                         self.internal_message(w, 0, cmd, arg)?;
@@ -898,6 +947,8 @@ impl App {
     pub(crate) fn page_message(&mut self, tab: u32, msg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
         let Some((w, i)) = self.find_tab(tab) else { return Ok(()) };
         let url = self.wins[w].tabs[i].url();
+        let ours = msg.strip_prefix(key());
+        let msg = ours.unwrap_or(msg);
         let (cmd, arg) = msg.split_once(':').unwrap_or((msg, ""));
         if cfg!(target_os = "macos") && cmd == "media" {
             self.sound(tab, arg == "1")?; // MEDIA_JS
@@ -925,6 +976,11 @@ impl App {
             let win = &mut self.wins[w];
             if let (true, Ok(c)) = (i == win.active && in_use(&win.host.window), serde_json::from_str::<Value>(arg)) {
                 win.context_menu(&self.s, &c)?;
+            }
+        } else if cmd == "link" {
+            // SHORTCUTS_JS: Ctrl+click or a middle click on a link.
+            if let Some((behind, link)) = keys::link(arg) {
+                self.wins[w].open_link(&mut self.s, tab, link, behind)?;
             }
         } else if matches!(cmd, "peek-link" | "peek-close" | "peek-tab" | "peek-split") {
             // PEEK_JS, in the page on top or the one under it.
@@ -975,7 +1031,7 @@ impl App {
                 }
                 self.run(w, cmd, arg, target)?;
             }
-        } else if internal(&url).is_some() {
+        } else if ours.is_some() && internal(&url).is_some() {
             // Nook's own pages only: any website could post the same text.
             self.internal_message(w, i, cmd, arg)?;
         }
@@ -1053,6 +1109,8 @@ impl App {
     pub(crate) fn internal_message(&mut self, w: usize, i: usize, cmd: &str, arg: &str) -> wry::Result<()> {
         let download = arg.parse::<usize>().ok().filter(|&d| d < self.s.downloads.len());
         match cmd {
+            // nook://bookmarks
+            "open" => drop(self.wins[w].command(&mut self.s, cmd, arg)?),
             // nook://downloads
             "reveal" => {
                 if let Some(path) = Download::finished(&self.s.downloads, arg) {
@@ -1091,9 +1149,11 @@ impl App {
                 let (id, what) = arg.split_once(',').unwrap_or((arg, "hb"));
                 if let Some(source) = import::find(id) {
                     let (history, bookmarks, proxy) = (what.contains('h'), what.contains('b'), self.s.proxy.clone());
-                    std::thread::spawn(move || drop(proxy.send_event(Msg::Imported(source.name, import::read(&source, history, bookmarks)))));
+                    crate::spawn(move || drop(proxy.send_event(Msg::Imported(source.name, import::read(&source, history, bookmarks)))));
                 }
             }
+            #[cfg(target_os = "windows")]
+            "profile" => self.profile_message(arg)?,
             // nook://passwords. Its logins come only on request, to that page (internal pages only reach here).
             "pw-list" => {
                 if let Some(view) = &self.wins[w].tabs[i].view {
@@ -1198,6 +1258,17 @@ impl App {
                     self.wins.clear(); // the event loop exits once no window is left
                 }
             }
+            // "Hide my IP", from its card or Settings.
+            "tor" => match arg {
+                "on" => {
+                    let (told, ready) = (self.s.proxy.clone(), self.s.proxy.clone());
+                    tor::turn_on(move || drop(told.send_event(Msg::Tor)), move || drop(ready.send_event(Msg::TorReady)));
+                }
+                "off" => self.hide_ip(false),
+                "cancel" => tor::cancel(),
+                "new" => tor::stop_process(),
+                _ => {}
+            },
             "open-downloads" => open_path(&Download::folder(&self.s.downloads)),
             // Settings › AI assistants: the folder it may give websites files from; "ai-folder:" with "none" takes it back.
             "ai-folder" => {
@@ -1248,7 +1319,7 @@ impl App {
             // The history page has the newest ones; the rest can be many, so they're read meanwhile.
             "older-history" => {
                 let (proxy, days) = (self.s.proxy.clone(), self.s.settings.history_days);
-                std::thread::spawn(move || {
+                crate::spawn(move || {
                     let older = store::file("history.json").map(|p| store::older_history(&p, store::now_secs(), days)).unwrap_or_default();
                     drop(proxy.send_event(Msg::Tell("history", format!("window.__nookOlder?.({})", Value::Array(older)))));
                 });
@@ -1406,9 +1477,10 @@ pub(crate) fn record_history(url: &str, title: &str, keep_days: u32) {
     }
 }
 
-/// Tabs from session.json: every window's tabs when restoring is on, otherwise only pinned tabs (one window).
-pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
+/// Tabs from session.json: every window's tabs when restoring is on or Nook started itself `again`, otherwise only pinned tabs (one window).
+pub(crate) fn restore(s: &mut Shared, again: bool) -> Vec<Saved> {
     let session = store::file("session.json").map(|p| store::read(&p)).unwrap_or(Value::Null);
+    let all = s.settings.restore || again;
     let mut windows = Vec::new();
     for w in session["windows"].as_array().into_iter().flatten() {
         let (mut tabs, mut ids) = (Vec::new(), Vec::new());
@@ -1416,7 +1488,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
         for (i, t) in w["tabs"].as_array().into_iter().flatten().enumerate() {
             let pinned = t["pinned"].as_bool().unwrap_or(false);
             let url = t["url"].as_str().unwrap_or_default();
-            if url.is_empty() || (!s.settings.restore && !pinned) {
+            if url.is_empty() || (!all && !pinned) {
                 if i < active && active > 0 {
                     active -= 1;
                 }
@@ -1449,7 +1521,7 @@ pub(crate) fn restore(s: &mut Shared) -> Vec<Saved> {
             windows.push(Saved { tabs, active, groups, pins_collapsed: w["pinsCollapsed"] == true, space, pairs });
         }
     }
-    if !s.settings.restore && !windows.is_empty() {
+    if !all && !windows.is_empty() {
         // Pinned tabs only: gather them into one window, with a start page to begin on.
         let pins_collapsed = windows.iter().any(|w| w.pins_collapsed);
         let mut tabs: Vec<Tab> = windows.into_iter().flat_map(|w| w.tabs).collect();

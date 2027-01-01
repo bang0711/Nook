@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Settings</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='a' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23a98bff'/%3E%3Cstop offset='1' stop-color='%235d3bc9'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%23fff7d6'/%3E%3Cstop offset='1' stop-color='%23ffd27a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23a)'/%3E%3Cpath d='M17 51V30a15 15 0 0 1 30 0v21z' fill='%232a1f45'/%3E%3Ccircle cx='32' cy='34' r='6.5' fill='url(%23b)'/%3E%3Cpath d='M17 51h30' stroke='%23fff' stroke-opacity='.9' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="../../assets/icon.svg">
 <link rel="stylesheet" href="../styles/base.css">
 <link rel="stylesheet" href="../styles/settings.css">
 </head>
@@ -25,6 +25,7 @@
     <a href="#performance"><svg viewBox="0 0 24 24"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13" r="1"/></svg>Performance</a>
     <a href="#downloads"><svg viewBox="0 0 24 24"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/></svg>Downloads</a>
     <a href="#privacy"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Privacy and security</a>
+    <a href="#extensions"><svg viewBox="0 0 24 24"><path d="M9.5 6.5v-1a2.2 2.2 0 0 1 4.4 0v1h4v4.3h.9a2.2 2.2 0 0 1 0 4.4h-.9V20h-12v-4.6h.8a2.2 2.2 0 0 0 0-4.4h-.8V6.5z"/></svg>Extensions</a>
     <a href="#ai"><svg viewBox="0 0 24 24"><path d="m12 4 1.900 5.100L19 11l-5.100 1.900L12 18l-1.900-5.100L5 11l5.100-1.900zM18.500 3v4m-2-2h4M5.500 17v3M4 18.500h3"/></svg>AI assistants</a>
     <hr>
     <a href="#about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>About Nook</a>
@@ -48,6 +49,21 @@
             <p>From Brave, Chrome, Edge, Vivaldi, Opera or Firefox.</p></div>
           <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
         </a>
+      </div>
+      <div data-os="windows">
+        <h3>Your Nook in a file</h3>
+        <div class="card">
+          <div class="row">
+            <div>Export everything
+              <p id="profile-note" aria-live="polite">Bookmarks, history, passwords, settings, extensions, open tabs, and the sites you’re signed in to.</p></div>
+            <button type="button" class="change" id="profile-export">Export</button>
+          </div>
+          <div class="row">
+            <div>Import it
+              <p>On a new computer, or to go back to how it was. It replaces what’s in this Nook.</p></div>
+            <button type="button" class="change" id="profile-import">Import</button>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -159,7 +175,7 @@
         </label>
         <label class="row">
           <div>Block fingerprinting
-            <p>Slightly randomizes what your canvas, audio and processor reveal, differently on each site and each time you start Nook, so sites can’t recognize you by your device.</p></div>
+            <p>Slightly randomizes what your canvas, audio and processor reveal, differently on each site and each time you start Nook, and tells sites about a common computer instead of yours, so they can’t recognize you by your device.</p></div>
           <input type="checkbox" class="switch" role="switch" id="fingerprinting">
         </label>
         <div class="row" id="cookies-row">
@@ -368,10 +384,22 @@
           <input type="checkbox" class="switch" role="switch" id="debounce">
         </label>
         <label class="row">
+          <svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+          <div>Remove trackers from links
+            <p>Takes out the parts that tell a site who sent you and which click was yours, like fbclid, gclid and utm_source.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="clean_links">
+        </label>
+        <label class="row">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
           <div>Prevent sites from fingerprinting me based on my language preferences
             <p>Sites see only your main language, not your whole list.</p></div>
           <input type="checkbox" class="switch" role="switch" id="one_language">
+        </label>
+        <label class="row">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m6 6 12 12"/></svg>
+          <div>Tell sites not to sell or share my data
+            <p>Sends the Global Privacy Control signal. In some places, such as California, companies have to follow it.</p></div>
+          <input type="checkbox" class="switch" role="switch" id="gpc">
         </label>
         <label class="row" data-os="windows">
           <svg viewBox="0 0 24 24"><path d="M4 12h11M11 7l5 5-5 5M20 5v14"/></svg>
@@ -424,6 +452,18 @@
             <p class="bad" id="dns-bad" role="alert" hidden>Enter an address that starts with https://</p>
           </div>
         </div>
+        <div class="row dns" id="proxy-row">
+          <svg viewBox="0 0 24 24"><rect x="9" y="9" width="6" height="6" rx="1.5"/><path d="M2 12h7M15 12h7m-3-3 3 3-3 3"/></svg>
+          <div><label for="proxy">Use a proxy</label>
+            <p>Hides your IP address: sites see the proxy’s instead. If it stops, pages don’t open rather than go around it. Nook can run Tor for you, a free network. It’s slower, and some sites turn it away. For real anonymity use Tor Browser itself.
+              <span class="restart" id="tor-note" role="status"></span>
+              <span class="restart" id="proxy-restart" hidden>Restart Nook to apply.</span></p></div>
+          <select id="proxy"><option value="off">None</option><option value="nook">Hide my IP (Tor, in Nook)</option><option value="tor-browser">Tor Browser (while it’s open)</option><option value="tor">Tor on this computer</option><option value="custom">Your own proxy</option></select>
+          <div class="dns-custom" id="proxy-custom-box" hidden>
+            <input id="proxy-custom" type="url" placeholder="socks5://127.0.0.1:1080" aria-label="Your proxy’s address" spellcheck="false" autocomplete="off">
+            <p class="bad" id="proxy-bad" role="alert" hidden>Enter an address like socks5://127.0.0.1:1080 or http://proxy.example:3128</p>
+          </div>
+        </div>
         <label class="row" id="jit-row">
           <svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5"/></svg>
           <div>Optimize JavaScript
@@ -435,6 +475,26 @@
           <div>Manage certificates<p>The HTTPS certificates your system trusts</p></div>
           <svg class="chev" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
         </button>
+      </div>
+    </section>
+
+    <section id="extensions">
+      <h2>Extensions</h2>
+      <p class="error" id="error" role="alert" hidden></p>
+      <p class="error fine" id="said" role="status" hidden></p>
+      <div id="mine" hidden><h3>Your extensions</h3><div id="list"></div></div>
+      <div id="more" hidden>
+        <h3>Get one</h3>
+        <p class="sub">Free and open source. Nook downloads them from their makers’ pages on GitHub and keeps them up to date.</p>
+        <div class="card" id="catalog"></div>
+      </div>
+      <div id="other">
+        <h3>Get another</h3>
+        <div class="card">
+          <div class="row"><div>Chrome Web Store<p>Open an extension’s page there and press “Add to Nook” in the address bar, or the store’s own button. Some won’t fully work in Nook. These don’t update by themselves: check for a new version here now and then.</p></div><button type="button" id="browse">Open the store</button></div>
+          <div class="row"><div>From a file<p>A .zip or .crx file from an extension’s makers.</p></div><button type="button" id="file">Choose a file…</button></div>
+        </div>
+        <p class="note">Extensions don’t work in private windows, and can’t see Nook’s own pages, such as your passwords.</p>
       </div>
     </section>
 
@@ -520,6 +580,31 @@
     </div>
   </form>
 </dialog>
+<dialog id="profile" aria-labelledby="profile-title">
+  <form class="fields">
+    <h3 id="profile-title"></h3>
+    <p class="sub" id="profile-sub"></p>
+    <label>Password<input id="profile-pw" type="password" minlength="8" maxlength="500" required autocomplete="new-password"></label>
+    <label id="profile-again">Password again<input id="profile-pw2" type="password" autocomplete="new-password"></label>
+    <p class="bad" id="profile-bad" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" id="profile-cancel">Cancel</button>
+      <button class="primary" id="profile-go"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="ask" aria-labelledby="ask-title">
+  <form method="dialog">
+    <h3 id="ask-title"></h3>
+    <p class="sub" id="ask-sub"></p>
+    <ul id="ask-list"></ul>
+    <div class="actions">
+      <button value="cancel">Cancel</button>
+      <button class="primary" id="ask-yes" value="yes"></button>
+    </div>
+  </form>
+</dialog>
+<script src="../scripts/page.js"></script>
 <script src="../scripts/settings.js"></script>
 <script src="../scripts/pick.js"></script>
 </body>

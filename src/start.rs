@@ -2,7 +2,7 @@
 //! first, in your order; then, with `most`, the ones you visit most (sites.json).
 
 use crate::{shields, store};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{path::Path, sync::OnceLock};
 
 /// Tiles without pins; with more pins than this, all of those.

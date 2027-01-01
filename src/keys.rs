@@ -2,7 +2,7 @@
 //! written as js/shortcuts.js reads it from a key press: "ctrl+shift+t", with ⌘ as "ctrl".
 
 use crate::{Settings, scripts::SHORTCUTS_JS, shields};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, sync::OnceLock};
 
 /// Command, what Settings calls it, its keys (the first is the one shown). The commands are all in PAGE_SHORTCUTS.
@@ -119,10 +119,17 @@ fn token() -> u64 {
 
 /// SHORTCUTS_JS for a new webview.
 pub fn script(s: &Settings) -> String {
-    SHORTCUTS_JS.replacen("/*KEYS*/{}", &s.key_map().to_string(), 1).replacen("/*TOKEN*/", &format!("'{}'", token()), 1)
+    String::from(SHORTCUTS_JS).replacen("/*KEYS*/{}", &s.key_map().to_string(), 1).replacen("/*TOKEN*/", &format!("'{}'", token()), 1)
 }
 
-/// The same for one that has it already, after a change.
+/// What it says of a link clicked for a new tab ("word,behind,address"): whether that goes behind, and the address. None if a
+/// page made it up.
+pub fn link(said: &str) -> Option<(bool, &str)> {
+    let (place, url) = said.strip_prefix(&token().to_string())?.strip_prefix(',')?.split_once(',')?;
+    crate::is_web(url).then_some((place == "behind", url))
+}
+
+/// The shortcuts for a webview that has the script already, after a change.
 pub fn change(s: &Settings) -> String {
     format!("window.__nookShortcuts?.('{}', {})", token(), s.key_map())
 }
@@ -135,6 +142,16 @@ pub fn list() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_only_from_nooks_own_script() {
+        let says = |rest: &str| format!("{}{rest}", token());
+        assert_eq!(link(&says(",behind,https://a.example/?x=1,2")), Some((true, "https://a.example/?x=1,2")));
+        assert_eq!(link(&says(",front,http://a.example/")), Some((false, "http://a.example/")));
+        for bad in [says(",behind,javascript:alert(1)"), says("1,behind,https://a.example/"), says(""), "1,behind,https://a.example/".into(), ",behind,https://a.example/".into()] {
+            assert_eq!(link(&bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn combos_you_may_pick() {

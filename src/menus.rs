@@ -12,6 +12,7 @@ const BOOKMARK_W: u32 = 320;
 const LOGIN_H: u32 = 176; // the "Save password?" card's form, .bm in toolbar.css
 const SHIELDS_H: u32 = 176; // the Shields panel, .sh in toolbar.css
 const SHIELDS_W: u32 = 300;
+const IP_H: u32 = 206; // the "Hide my IP" panel, .ip in toolbar.css
 const SITE_H: u32 = 36 + 9 + 36; // the site card's connection line, separator and Reset, .sc in toolbar.css
 const SITE_ROW: u32 = 40; // and each permission
 pub(crate) const SITE_W: u32 = 320;
@@ -24,7 +25,7 @@ const SUB_GAP: u32 = 4; // between it and the menu
 const PREVIEW_W: u32 = 300; // the tab preview card, must match --preview-w in toolbar.css
 
 /// Heights of menu rows, as toolbar.html draws them.
-fn rows_height(items: &[Value]) -> u32 {
+pub(crate) fn rows_height(items: &[Value]) -> u32 {
     items.iter().map(|it| if it["sep"] == true { MENU_SEP } else if it["detail"].is_string() { MENU_ROW2 } else { MENU_ROW }).sum()
 }
 
@@ -39,6 +40,8 @@ fn menu_height(spec: &Value) -> u32 {
         LOGIN_H
     } else if spec["shields"].is_object() {
         SHIELDS_H
+    } else if spec["ip"].is_object() {
+        IP_H
     } else if let Some(perms) = spec["site"]["perms"].as_array() {
         SITE_H + SITE_ROW * perms.len() as u32
     } else if let Some(h) = spec["tabsearch"]["h"].as_u64() {
@@ -151,6 +154,7 @@ impl Win {
         self.dialog = None;
         self.bubble = false;
         self.logins = false;
+        self.ip_card = false;
         self.older = Default::default(); // not kept: what's in it may be deleted meanwhile
         self.over_peek = None;
         self.overlay_at = None;
@@ -218,6 +222,7 @@ impl Win {
         self.let_go()?;
         self.bubble = false;
         self.logins = false;
+        self.ip_card = false;
         self.over_peek = None;
         self.over_panel = false;
         self.dialog = spec["dialog"]["id"].as_u64().map(|id| id as u32);
@@ -443,6 +448,18 @@ impl Win {
         self.menu(Overlay::Menu, spec, x.saturating_sub(SHIELDS_W), self.rows() - 6, SHIELDS_W)
     }
 
+    /// The "Hide my IP" panel, under its button (`right`: the button's right edge; 0 redraws it where it is).
+    pub(crate) fn hide_ip_card(&mut self, right: u32) -> wry::Result<()> {
+        let update = right == 0 && self.ip_card;
+        if right > 0 {
+            self.shields_right = right;
+        }
+        let spec = json!({ "title": "Hide my IP", "close": true, "items": [], "ip": tor::to_json(), "origin": "top right", "update": update });
+        self.menu(Overlay::Menu, spec, (self.shields_right + 8).saturating_sub(SHIELDS_W), self.rows() - 6, SHIELDS_W)?;
+        self.ip_card = true;
+        Ok(())
+    }
+
     /// Tab search (its toolbar button, or Ctrl+Shift+A): this window's tabs, then recently closed ones, which
     /// toolbar.js filters as you type. Under its button, the toolbar's second (8px padding, 32px buttons, 2px gaps).
     /// shortcut: one window's tabs, not every window's as in Brave; fine while most people use one window.
@@ -512,11 +529,15 @@ impl Win {
             own("home", "Home", "home_button", s.settings.home_button),
             item("star", "Bookmark this tab"),
             sometimes(item("shields", "Shields"), "on websites"),
+            item("hide-ip", "Hide my IP"),
+            item("all-exts", "Extensions"),
             item("all-marks", "All bookmarks"),
             sometimes(item("dl", "Downloads"), "when there are any"),
             json!({ "sep": true }),
             sometimes(json!({ "icon": "window", "label": "Bookmarks bar", "on": self.bar_on(), "cmd": "marks-bar" }), if self.bar_empty { "when not empty" } else { "" }),
         ]);
+        items.retain(|it| tor::HERE || it["label"] != "Hide my IP");
+        items.retain(|it| (cfg!(target_os = "windows") && !self.private) || it["label"] != "Extensions");
         let (x, y) = at.unwrap_or((self.menu_at.0, self.menu_at.1));
         self.menu(Overlay::Menu, json!({ "items": items, "update": at.is_none() }), x, y, 270)
     }
@@ -657,7 +678,7 @@ impl Win {
         if self.private {
             return items;
         }
-        let list = |name| store::file(name).map(|p| store::read_list(&p)).unwrap_or_default();
+        let list = store::saved_list;
         // History keeps no icons; the start page's sites list has one per site.
         let sites = list("sites.json");
         let icon = |url: &str| {
@@ -696,7 +717,7 @@ impl Win {
             return if self.overlay_mode == Overlay::Suggest { self.hide_overlay() } else { Ok(()) };
         }
         // Private windows don't show history either.
-        let list = |name| if self.private { Vec::new() } else { store::file(name).map(|p| store::read_list(&p)).unwrap_or_default() };
+        let list = |name| if self.private { Vec::new() } else { store::saved_list(name) };
         let (sites, history) = (list("sites.json"), list("history.json"));
         let icon = |url: &str| {
             let origin = store::origin(url)?;
@@ -755,7 +776,7 @@ impl Win {
         if pages.len() < 5 && !self.private {
             if self.older.0 != text {
                 let (proxy, win, query, days) = (s.proxy.clone(), self.host.window.id(), text.to_string(), s.settings.history_days);
-                std::thread::spawn(move || {
+                crate::spawn(move || {
                     let found = store::file("history.json").map(|p| store::suggest_older(&p, &query, 10, store::now_secs(), days)).unwrap_or_default();
                     drop(proxy.send_event(Msg::Older(win, query, found)));
                 });

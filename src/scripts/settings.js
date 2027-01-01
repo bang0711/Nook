@@ -1,13 +1,6 @@
 // Filled in by pages.rs: { settings, engines: [{ id, name, logo }], webrtc: [{ id, name }], dns: [{ id, name, policy }],
 // started: { webrtc, dns } (what the engine runs with), windows, folder, program, version }.
 const STATE = /*STATE*/{};
-const send = (m) => window.ipc.postMessage(m);
-const $ = (id) => document.getElementById(id);
-function el(tag, props, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
 
 // Search engines: each one's logo (built into Nook, see pages.rs), and Brave's picker dialog.
 const engineOf = (id) => STATE.engines.find((e) => e.id === id) || STATE.engines[0];
@@ -91,7 +84,7 @@ $('key-edit').querySelector('form').addEventListener('submit', (e) => {
   saveKeys(editing ? keys.map((k) => k === editing ? made : k) : [...keys, made]);
 });
 drawKeys();
-for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'search_suggest', 'save_passwords', 'memory_saver', 'heavy_tabs', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass', 'translate_offer', 'accent_space', 'ai_bookmarks', 'ai_history']) {
+for (const key of ['restore', 'amp', 'debounce', 'one_language', 'dnt', 'gpc', 'clean_links', 'search_suggest', 'save_passwords', 'memory_saver', 'heavy_tabs', 'download_ask', 'download_show', 'js_optimize', 'blocked_count', 'block_scripts', 'fingerprinting', 'forget_sites', 'home_button', 'tab_search_button', 'tab_pictures', 'tab_slide', 'sidebar_glass', 'toolbar_glass', 'translate_offer', 'accent_space', 'ai_bookmarks', 'ai_history']) {
   $(key).checked = STATE.settings[key];
   $(key).addEventListener('change', () => send('set:' + key + '=' + ($(key).checked ? 1 : 0)));
 }
@@ -189,21 +182,37 @@ if (!isMac) $('shortcuts-note').append(' Ctrl+1 to Ctrl+9 go to a tab and F11 is
 drawShortcuts();
 // Rows for what only Windows' engine can do.
 if (!STATE.windows) for (const row of document.querySelectorAll('[data-os="windows"]')) row.hidden = true;
+if (isMac) $('proxy-row').hidden = true; // shortcut: its engine takes one from macOS 14 on, untried
+if (!STATE.windows) for (const gone of document.querySelectorAll('#extensions, .side a[href="#extensions"]')) gone.remove();
 for (const option of STATE.webrtc) $('webrtc').append(el('option', { value: option.id, textContent: option.name }));
 // Logos show in the dropdown (see dropdown()); OS default and custom get drawn icons.
 const glyph = (d) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8496" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`);
-$('dns').options[0].dataset.logo = glyph('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>');
-$('dns').options[1].dataset.logo = glyph('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>');
+$('dns').options[0].dataset.logo = $('translate_to').options[0].dataset.logo = glyph('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>');
+$('dns').options[1].dataset.logo = $('pack-add').options[0].dataset.logo = glyph('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>');
 for (const option of STATE.dns) {
   const o = el('option', { value: option.id, textContent: option.name });
   o.dataset.logo = option.logo || '';
   $('dns').append(o);
 }
-for (const [value, textContent] of STATE.languages) $('translate_to').append(el('option', { value, textContent }));
+// A language's flag, with an edge, so a white one shows on a light page.
+const flag = (code) => STATE.flags[code] ? 'data:image/svg+xml,' + encodeURIComponent(STATE.flags[code].replace('</svg>', '<circle cx="256" cy="256" r="244" fill="none" stroke="#808080" stroke-opacity=".4" stroke-width="24"/></svg>')) : glyph('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3.5 3.5 14.5 0 18-3.5-3.5-3.5-14.5 0-18z"/>');
+const language = (value, textContent) => {
+  const o = el('option', { value, textContent });
+  o.dataset.logo = flag(value);
+  return o;
+};
+for (const [code, name] of STATE.languages) $('translate_to').append(language(code, name));
 for (const [value, textContent] of STATE.services) $('translate_with').append(el('option', { value, textContent }));
-for (const key of ['history_days', 'webrtc', 'dns', 'sleep_minutes', 'cookies', 'theme', 'tab_layout', 'bookmarks_bar', 'page_zoom', 'translate_to', 'translate_with']) {
+for (const key of ['history_days', 'webrtc', 'dns', 'proxy', 'sleep_minutes', 'cookies', 'theme', 'tab_layout', 'bookmarks_bar', 'page_zoom', 'translate_to', 'translate_with']) {
   $(key).value = String(STATE.settings[key]);
-  $(key).addEventListener('change', () => { send('set:' + key + '=' + $(key).value); notes(); });
+  $(key).addEventListener('change', () => {
+    if (key === 'proxy' && $(key).value === 'nook' && STATE.started.proxy !== 'nook') return send('tor:on'); // gets Tor first, then restarts
+    if (key === 'proxy') send('tor:cancel'); // another choice while it's on its way
+    if ($(key).value === String(STATE.settings[key])) return notes();
+    STATE.settings[key] = typeof STATE.settings[key] === 'number' ? +$(key).value : $(key).value;
+    send('set:' + key + '=' + $(key).value);
+    notes();
+  });
 }
 // The engine reads the WebRTC policy and secure DNS only when it starts; the policy link follows the provider.
 function notes() {
@@ -217,23 +226,39 @@ function notes() {
   $('jit-restart').hidden = $('js_optimize').checked === (started.js_optimize ?? $('js_optimize').checked);
   $('dns-custom-box').hidden = !custom;
   if (!custom) $('dns-bad').hidden = true;
+  const mine = $('proxy').value === 'custom', proxied = $('proxy').value !== 'off' && (!mine || STATE.settings.proxy_custom);
+  $('proxy-restart').hidden = (mine && !proxied) || ($('proxy').value === (started.proxy ?? $('proxy').value) && (!mine || STATE.settings.proxy_custom === started.proxy_custom));
+  $('proxy-custom-box').hidden = !mine;
   const provider = STATE.dns.find((d) => d.id === $('dns').value);
   $('dns-policy-line').hidden = !provider;
   if (provider) $('dns-policy').href = provider.policy;
 }
-// A custom provider: checked here as Nook checks it (https, no spaces), saved when you leave the field or press Enter.
-$('dns-custom').value = STATE.settings.dns_custom || '';
-$('dns-custom').addEventListener('change', () => {
-  const url = $('dns-custom').value.trim();
-  const ok = /^https:\/\/[^\/\s]/.test(url) && url.length <= 500 && !/[\s\x00-\x1f]/.test(url);
-  $('dns-bad').hidden = ok || !url;
-  $('dns-custom').setAttribute('aria-invalid', String(!ok && !!url));
-  if (!ok) return;
-  STATE.settings.dns_custom = url;
-  send('set:dns_custom=' + url);
-  notes();
-});
-$('dns').addEventListener('change', () => { if ($('dns').value === 'custom') $('dns-custom').focus(); });
+// An address of your own, for a select's "custom": checked here as Nook checks it, saved when you leave the field or press Enter.
+function ownAddress(id, good) {
+  const field = $(id + '-custom'), key = id + '_custom';
+  field.value = STATE.settings[key] || '';
+  field.addEventListener('change', () => {
+    const url = field.value.trim().replace(/^\w+:/, (scheme) => scheme.toLowerCase()), ok = good(url);
+    $(id + '-bad').hidden = ok || !url;
+    field.setAttribute('aria-invalid', String(!ok && !!url));
+    if (!ok) return;
+    STATE.settings[key] = url;
+    send('set:' + key + '=' + url);
+    notes();
+  });
+  $(id).addEventListener('change', () => { if ($(id).value === 'custom') field.focus(); });
+}
+ownAddress('dns', (url) => /^https:\/\/[^\/\s]/.test(url) && url.length <= 500 && !/[\s\x00-\x1f]/.test(url));
+// "Hide my IP" (tor.rs): how far it is, or why it didn't work.
+window.__nookTor = (t) => {
+  $('tor-note').textContent = t.error || { getting: 'Downloading Tor, ' + t.percent + '%. Nook then restarts.', connecting: 'Connecting to Tor, ' + t.percent + '%.', on: t.ip ? 'On: sites see other addresses, like ' + t.ip + '.' : 'On.' }[t.state] || '';
+  if (t.state || $('proxy').value !== 'nook' || STATE.settings.proxy === 'nook') return;
+  $('proxy').value = STATE.settings.proxy; // it didn't come, or you cancelled it
+  $('proxy').dispatchEvent(new Event('change'));
+};
+if (STATE.started.tor) window.__nookTor(STATE.started.tor);
+else $('proxy').querySelector('[value="nook"]').remove();
+ownAddress('proxy', (url) => /^(socks5|http):\/\/([\w.-]+|\[[\da-f:.]+\]):[1-9]\d{0,4}$/i.test(url) && url.length <= 300 && URL.canParse(url.replace('socks5', 'http')));
 
 // Translation: what each service gets and needs. Your key goes to the system's keystore; Nook only says there is one.
 let savedKeys = [], keysKept = true;
@@ -272,7 +297,7 @@ window.__nookKeys = (ids, kept) => {
   keysKept = kept;
   drawService();
 };
-// Languages for translating on this computer (packs.rs): { have: [[pack, name, size]], total, more: [[code, name, size]],
+// Languages for translating on this computer (packs.rs): { have: [[pack, name, size, code]], total, more: [[code, name, size]],
 // ready, without: the language you translate to, if it can't be done here, busy: [names, percent] or null, error }.
 let packs = null;
 function drawPacks() {
@@ -295,16 +320,16 @@ function drawPacks() {
   $('pack-add-pick')?.toggleAttribute('hidden', !local || !ready || !more.length);
   if (add.dataset.shown !== options) {
     add.dataset.shown = options;
-    add.replaceChildren(add.options[0], ...more.map(([value, name, size]) => el('option', { value, textContent: name + ' (' + size + ')' })));
+    add.replaceChildren(add.options[0], ...more.map(([value, name, size]) => language(value, name + ' (' + size + ')')));
     add.value = '';
     add.dispatchEvent(new Event('change'));
   }
   if ($('packs').dataset.shown === rows) return;
   $('packs').dataset.shown = rows;
-  $('packs').replaceChildren(...have.map(([pack, name, size]) => {
+  $('packs').replaceChildren(...have.map(([pack, name, size, code]) => {
     const remove = el('button', { type: 'button', className: 'change', textContent: 'Remove', ariaLabel: 'Remove ' + name });
     remove.addEventListener('click', () => { send('pack-remove:' + pack); ($('pack-add-pick') || remove).focus(); });
-    return el('li', {}, el('span', { textContent: name }), el('span', { className: 'size', textContent: size }), remove);
+    return el('li', {}, el('img', { className: 'logo', src: flag(code), alt: '' }), el('span', { textContent: name }), el('span', { className: 'size', textContent: size }), remove);
   }));
 }
 $('pack-add').addEventListener('change', (e) => {
@@ -490,6 +515,10 @@ $('passwords-link').href = location.href.replace(/settings\/?.*$/, 'passwords/')
 const sections = [...document.querySelectorAll('section')];
 function route() {
   const asked = location.hash === '#clear'; // "clear history" in the address bar
+  if (location.hash === '#import-profile') { // from the welcome page
+    history.replaceState(null, '', '#startup');
+    setTimeout(() => $('profile-import').click());
+  }
   if (asked) history.replaceState(null, '', '#privacy');
   const id = sections.some((s) => s.id === location.hash.slice(1)) ? location.hash.slice(1) : 'startup';
   for (const s of sections) s.classList.toggle('on', s.id === id);
@@ -505,7 +534,7 @@ function route() {
     next.animate([{ transform: `translateY(${from - next.offsetTop}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22, 1, .36, 1)', pseudoElement: '::before' }); // as the tabs' does
   }
 }
-addEventListener('hashchange', route);
+addEventListener('hashchange', () => { $('q').value = ''; search(); route(); });
 for (const a of document.querySelectorAll('.side a')) a.addEventListener('click', () => { $('q').value = ''; search(); });
 route();
 
@@ -515,7 +544,7 @@ function search() {
   let any = false;
   for (const s of sections) {
     let found = false;
-    for (const row of s.querySelectorAll('.row')) {
+    for (const row of s.querySelectorAll('.row, .ext')) {
       const text = (s.querySelector('h2').textContent + ' ' + row.textContent).toLowerCase();
       const match = words.every((w) => text.includes(w));
       row.classList.toggle('match', match);
@@ -527,6 +556,50 @@ function search() {
   $('none').hidden = !words.length || any;
 }
 $('q').addEventListener('input', search);
+
+// Everything in one file (profile.rs). Exporting asks for a password, then where to; importing picks the file first.
+let exporting = true;
+function askProfile(out, name) {
+  exporting = out;
+  $('profile-title').textContent = out ? 'Export everything' : 'Import this profile?';
+  $('profile-sub').textContent = out
+    ? 'Anyone who opens this file is signed in as you, so it’s locked with a password. Nook can’t open it without that password either, so don’t lose it.'
+    : `“${name}” replaces everything in this Nook: bookmarks, history, passwords, settings and the sites you’re signed in to. Nook restarts to finish. Only import a file you made yourself.`;
+  $('profile-again').hidden = !out;
+  $('profile-go').textContent = out ? 'Choose where to save' : 'Replace and restart';
+  for (const id of ['profile-pw', 'profile-pw2']) $(id).value = '';
+  profileBusy(false);
+  $('profile').showModal();
+}
+function profileBusy(on, error) {
+  for (const x of $('profile').querySelectorAll('input, button')) x.disabled = on;
+  $('profile-bad').hidden = !error;
+  $('profile-bad').textContent = error || '';
+}
+$('profile-export').addEventListener('click', () => askProfile(true));
+$('profile-import').addEventListener('click', () => send('profile:pick'));
+$('profile-cancel').addEventListener('click', () => $('profile').close());
+$('profile').addEventListener('cancel', (e) => { if ($('profile-go').disabled) e.preventDefault(); });
+$('profile').querySelector('form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const password = $('profile-pw').value;
+  if (exporting && password !== $('profile-pw2').value) {
+    profileBusy(false, 'The two passwords aren’t the same.');
+    return $('profile-pw2').focus();
+  }
+  profileBusy(true);
+  send('profile:' + (exporting ? 'export:' : 'import:') + password);
+});
+// Nook's answers: { picked } a file, { saved } there, { error }, or {} when you changed your mind.
+window.__nookProfile = (r) => {
+  if (r.picked) return askProfile(false, r.picked);
+  if (!$('profile').open) return;
+  profileBusy(false, r.error);
+  if (r.error) return $('profile-pw').select();
+  if (!r.saved) return;
+  $('profile').close();
+  $('profile-note').textContent = 'Saved as ' + r.saved;
+};
 
 // Delete browsing data: the dialog sends `clear-browsing:<seconds back, 0 = all>,<letters for what>`.
 const boxes = [...$('clear').querySelectorAll('.check input')];
@@ -543,3 +616,119 @@ $('clear').querySelector('form').addEventListener('submit', (e) => {
   status.setAttribute('role', 'status');
   statusTimer = setTimeout(() => { status.textContent = 'Delete history, cookies, cache, and more'; }, 3000);
 });
+
+// Settings › Extensions. extensions.rs sends everything it shows
+// (window.__nookExtensions), first when asked ("ext-list"): { list, catalog, pending, busy, error, note }. Names and texts are the extensions' own: text only, never HTML.
+const PUZZLE = '<svg viewBox="0 0 24 24"><path d="M9.5 6.5v-1a2.2 2.2 0 0 1 4.4 0v1h4v4.3h.9a2.2 2.2 0 0 1 0 4.4h-.9V20h-12v-4.6h.8a2.2 2.2 0 0 0 0-4.4h-.8V6.5z"/></svg>';
+const picture = (e) => {
+  const box = el('span', { className: 'kind', ariaHidden: 'true' });
+  if (e.icon) box.append(el('img', { src: e.icon, alt: '' })); else box.innerHTML = PUZZLE;
+  return box;
+};
+
+const ICONS = {
+  globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.5 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10 5.7 8S6.4 4.1 8 2.5z"/>',
+  shield: '<path d="M8 1.8 13 3.6v4c0 3.2-2.1 5.5-5 6.6-2.9-1.1-5-3.4-5-6.6v-4z"/><path d="m5.8 7.9 1.6 1.6 2.9-3"/>',
+  key: '<circle cx="5.3" cy="10.7" r="2.8"/><path d="m7.3 8.7 5.9-5.9M10.6 5.4l2 2"/>',
+  pin: '<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5V14"/>',
+  settings: '<path d="M2.5 5h6m3 0h2m-11 6h2m3 0h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/>',
+  check: '<path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/>',
+  trash: '<path d="M2.5 4.5h11M6.5 7.5v4M9.5 7.5v4M3.8 4.5l.7 9h7l.7-9M6 4.5v-2h4v2"/>',
+};
+const drawn = (name) => `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[name]}</svg>`;
+const tool = (icon, text, onclick, more) => el('button', { className: 'icon', type: 'button', title: text, ariaLabel: text, innerHTML: drawn(icon), onclick, ...more });
+
+// What it can do, a line each.
+function abilities(e) {
+  const sites = e.sites.includes('*') ? 'all websites, including what you type' : e.sites.join(', ');
+  const line = (icon, text) => { const li = el('li', { innerHTML: drawn(icon) }); li.append(text); return li; };
+  return [...(sites ? [line('globe', 'Read and change everything on ' + sites)] : []), ...e.access.map((t) => line('key', t))];
+}
+const where = (e) => e.sites.includes('*') ? 'All websites' : e.sites.length > 1 ? e.sites.length + ' websites' : e.sites[0] || 'No websites';
+
+let asking = '', now, open = new Set();
+window.__nookExtensions = (s) => {
+  now = s;
+  $('file').disabled = !!s.busy;
+  $('error').hidden = !s.error;
+  $('error').textContent = s.error || '';
+  const coming = s.busy?.startsWith('store-') && !s.list.some((e) => e.key === s.busy);
+  $('said').hidden = !s.note && !coming;
+  $('said').textContent = s.note || (coming ? 'Getting it from the Chrome store…' : '');
+  const focused = document.activeElement?.dataset?.key;
+  $('mine').hidden = !s.list.length;
+  $('list').replaceChildren(...s.list.map(card));
+  $('more').hidden = !s.catalog.length;
+  $('catalog').replaceChildren(...s.catalog.map((c) => el('div', { className: 'row' },
+    el('div', {}, c.name, el('p', { textContent: c.about }), el('p', { className: 'from', textContent: 'github.com/' + c.repo })),
+    keyed(el('button', { type: 'button', textContent: s.busy === c.key ? 'Getting it…' : 'Get', disabled: !!s.busy, ariaLabel: 'Get ' + c.name, onclick: () => send('ext-get:' + c.key) }), 'get ' + c.key))));
+  if (focused) document.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
+  search(); // one that's on shows what changed too
+  ask(s.pending);
+};
+// Redrawing keeps the focus on the same control.
+function keyed(node, key) { node.dataset.key = key; return node; }
+
+// From Google's store, which Nook only asks when you do.
+function age(e) {
+  const days = Math.floor((Date.now() / 1000 - e.checked) / 86400);
+  const when = days < 1 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago';
+  return 'Chrome store · checked ' + when + (days >= 30 ? '. There may be a newer version.' : '');
+}
+
+// Added before Nook could click it, and it does nothing on its own: getting it again asks for what it needs.
+const buttonless = (e) => !e.popup && e.click === undefined && !e.sites.length;
+
+function card(e) {
+  const lines = abilities(e), none = el('li', { innerHTML: drawn('shield') });
+  none.append('It can’t read or change the websites you visit');
+  const can = el('details', { open: open.has(e.key) },
+    keyed(el('summary', {}, 'What it can do', el('span', { className: e.sites.includes('*') ? 'reach all' : 'reach', textContent: where(e) })), 'can ' + e.key),
+    el('ul', {}, ...(lines.length ? lines : [none])));
+  can.ontoggle = () => (can.open ? open.add(e.key) : open.delete(e.key));
+  const busy = now.busy === e.key, get = () => send('ext-get:' + e.key), actions = el('div', { className: 'do' });
+  const ask = e.update ? `Update to ${e.update}` : e.checked && buttonless(e) ? 'Make its button work' : '';
+  if (ask) actions.append(keyed(el('button', { className: 'ask', type: 'button', textContent: busy ? 'Getting it…' : ask, onclick: get, disabled: !!now.busy, title: 'It wants to do more than before, so Nook asks first' }), 'update ' + e.key));
+  if ((e.popup || e.click) && e.on) actions.append(keyed(tool('pin', 'Show in the toolbar', () => send(`ext-shown:${e.key},${e.shown ? 0 : 1}`), { ariaPressed: String(e.shown) }), 'shown ' + e.key));
+  if (e.options && e.on) actions.append(keyed(tool('settings', 'Options', () => send('ext-options:' + e.key)), 'options ' + e.key));
+  if (e.checked && !ask) actions.append(keyed(tool('check', busy ? 'Checking…' : 'Check for a new version', get, { disabled: !!now.busy, ariaBusy: String(busy) }), 'check ' + e.key));
+  actions.append(keyed(tool('trash', 'Remove', () => remove(e)), 'remove ' + e.key));
+  return el('div', { className: 'card ext' + (e.on ? '' : ' off') },
+    el('div', { className: 'about' }, picture(e),
+      el('div', { className: 'what' }, el('div', { className: 'name' }, el('strong', { textContent: e.name }), el('span', { textContent: e.version })), el('p', { textContent: e.about }), ...(e.checked ? [el('p', { className: 'from', textContent: age(e) })] : [])),
+      keyed(el('input', { type: 'checkbox', className: 'switch', role: 'switch', checked: e.on, ariaLabel: e.name, onchange: (ev) => send(`ext-on:${e.key},${ev.target.checked ? 1 : 0}`) }), 'on ' + e.key)),
+    el('div', { className: 'foot' }, can, actions));
+}
+
+// One dialog for both questions; `done` gets the answer.
+let done = null;
+function show(title, sub, lines, yes, answer) {
+  $('ask-title').textContent = title;
+  $('ask-sub').textContent = sub;
+  $('ask-list').replaceChildren(...lines);
+  $('ask-yes').textContent = yes;
+  done = answer;
+  $('ask').returnValue = '';
+  if (!$('ask').open) $('ask').showModal();
+}
+$('ask').onclose = () => { const f = done; done = null; f?.($('ask').returnValue === 'yes'); };
+
+function ask(p) {
+  const id = p ? p.folder : '';
+  if (id === asking) return;
+  asking = id;
+  if (!p) { done = null; $('ask').close(); return; } // answered in another tab
+  const old = now.list.find((e) => e.key === p.key);
+  const same = old && old.version === p.version && p.click && !old.click; // only its button is new
+  const title = same ? `Add ${p.name}’s button?` : old ? `Replace ${old.name} ${old.version} with ${p.version}?` : `Add ${p.name} ${p.version}?`;
+  const lines = abilities(p);
+  show(title, p.wide ? 'It works on the page you’re on when you click its button. Nook can’t limit it to that page, so it will be able to:' : lines.length ? 'It will be able to:' : 'It can’t read or change the websites you visit.', lines, old && !same ? 'Replace' : 'Add', (yes) => send(yes ? 'ext-add' : 'ext-cancel'));
+}
+function remove(e) {
+  show(`Remove ${e.name}?`, 'What it saved, such as its settings, goes too.', [], 'Remove', (yes) => { if (yes) send('ext-remove:' + e.key); });
+}
+if ($('extensions')) { // Windows only (settings.js)
+  $('file').onclick = () => send('ext-file');
+  $('browse').onclick = () => send('ext-browse');
+  send('ext-list');
+}

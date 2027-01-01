@@ -1,14 +1,14 @@
 [package]
 name = "nook"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2024"
 
 [dependencies]
 serde_json = "1.0.157"
+# Already pulled in by serde_json: names what json! (json.rs) takes.
+serde_core = { version = "1", default-features = false }
 # The right-click menu's "Create QR code": only the encoder and its SVG output, no image crates.
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
-# Checks that an update is signed with Nook's key (update.rs). No dependencies of its own.
-minisign-verify = "0.2"
 # Checks the languages downloaded for translating on this computer.
 sha2 = { version = "0.11", default-features = false }
 tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
@@ -38,7 +38,7 @@ block2 = "0.6"
 [target.'cfg(target_os = "windows")'.dependencies]
 # Already pulled in by wry; used directly for ad blocking.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com_StructuredStorage", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_Security"] } # rounded menus, foreground check, tab pictures, saved passwords (DPAPI), file dialogs, installed version, one Nook at a time (named pipe)
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Com_StructuredStorage", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Registry", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_IO", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_Security"] } # rounded menus, foreground check, tab pictures, saved passwords (DPAPI), file dialogs, installed version, one Nook at a time (named pipe)
 
 # Debug builds keep only file:line for panics, not full debugger info: target/ held ~45-80 MB per build of nook.
 [profile.dev]
@@ -55,7 +55,7 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# Installers, built by `cargo packager --profile dist --target <triple> --formats <...>` (see .github/workflows/build.yml).
+# Linux's and macOS's installers (Windows has Nook's own: setup/), built by `cargo packager --profile dist --target <triple> --formats <...>` (see .github/workflows/build.yml).
 [package.metadata.packager]
 product-name = "Nook"
 identifier = "app.nook.browser"
@@ -69,16 +69,6 @@ out-dir = "target/packages"
 # Lists Nook as a web browser (and HTML viewer) in the system's default-apps settings.
 desktop-template = "assets/nook.desktop"
 depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0"]
-
-[package.metadata.packager.nsis]
-# The uninstaller takes out what src/default.rs wrote: Nook in Windows' list of browsers.
-preinstall-section = """
-Section "un.NookBrowser"
-  DeleteRegValue HKCU "Software\\RegisteredApplications" "Nook"
-  DeleteRegKey HKCU "Software\\Clients\\StartMenuInternet\\Nook"
-  DeleteRegKey HKCU "Software\\Classes\\NookHTML"
-SectionEnd
-"""
 
 [package.metadata.packager.macos]
 # Lists Nook in System Settings > Default web browser.

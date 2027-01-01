@@ -1,0 +1,23 @@
+# What people download to install Nook on Windows: nook.exe packed, and just enough to unpack and start it. Everything you see is
+# Nook itself (../src/setup.rs). scripts/windows.sh setup builds it.
+[package]
+name = "nook-setup"
+version = "0.0.0" # the file gets Nook's (build.rs)
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+windows = { version = "0.62", features = ["Win32_Storage_Compression", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+windows = { version = "0.62", features = ["Win32_Storage_Compression"] }
+embed-resource = "3"
+
+[profile.dist]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

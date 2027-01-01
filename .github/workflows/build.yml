@@ -1,5 +1,5 @@
 # Tests and builds Nook on Linux, Windows and macOS (Apple Silicon and Intel), plus installers:
-# .deb and AppImage (Linux), an NSIS setup .exe (Windows), .app and .dmg (macOS).
+# .deb and AppImage (Linux), Nook's own setup .exe (Windows, setup/), .app and .dmg (macOS).
 # Each run uploads them; download them from the run's summary page. A version tag also publishes them.
 name: Build
 
@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, bin: nook, formats: "deb,appimage" }
-          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, bin: nook.exe, formats: nsis }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, bin: nook.exe }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -64,9 +64,33 @@ jobs:
           chmod 755 ~/.cache/.cargo-packager/AppImage/AppRun-x86_64
 
       - name: Installers
+        if: runner.os == 'Linux'
         run: |
           cargo install cargo-packager --locked
           cargo packager --profile dist --target ${{ matrix.target }} --formats ${{ matrix.formats }}
+
+      # As scripts/windows.sh setup.
+      - name: Installer
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          RUSTFLAGS: -Zunstable-options -Cpanic=immediate-abort -Zlocation-detail=none
+          NOOK_EXE: ${{ github.workspace }}/target/${{ matrix.target }}/dist/nook.exe
+        run: |
+          cargo +nightly-2026-12-22 build --locked --manifest-path setup/Cargo.toml --profile dist -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --target ${{ matrix.target }} --target-dir target/setup
+          mkdir -p target/packages
+          cp target/setup/${{ matrix.target }}/dist/nook-setup.exe "target/packages/nook_$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)_x64-setup.exe"
+
+      - name: Installs and uninstalls
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Nook'
+          $setup = Start-Process (Get-Item target/packages/*-setup.exe) /S -PassThru -Wait
+          if ($setup.ExitCode -ne 0 -or !(Test-Path "$env:LOCALAPPDATA\Nook\nook.exe") -or !(Test-Path $key)) { throw "not installed: $($setup.ExitCode)" }
+          cmd /c (Get-ItemProperty $key).QuietUninstallString
+          foreach ($i in 1..60) { if (!(Test-Path "$env:LOCALAPPDATA\Nook") -and !(Test-Path $key)) { exit 0 }; Start-Sleep -Milliseconds 500 }
+          throw 'not uninstalled'
 
       - uses: actions/upload-artifact@v4
         with:

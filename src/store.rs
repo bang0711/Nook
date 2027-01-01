@@ -1,6 +1,6 @@
 //! Everything Nook remembers between runs, as small JSON files next to each other in the config folder.
 use crate::translate;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -51,6 +51,10 @@ pub fn read_list(path: &Path) -> Vec<Value> {
         Value::Array(list) => list,
         _ => Vec::new(),
     }
+}
+
+pub fn saved_list(name: &str) -> Vec<Value> {
+    file(name).map(|p| read_list(&p)).unwrap_or_default()
 }
 
 /// Search engines offered in settings: (id, name, URL the query is appended to).
@@ -201,6 +205,16 @@ pub struct Settings {
     pub page_zoom: u32,
     /// Windows: send "DNT: 1".
     pub dnt: bool,
+    /// Global Privacy Control: pages are told not to sell or share your data (Windows: each request says so too).
+    pub gpc: bool,
+    /// Take out what ties a link to you (TRACKERS) before the page opens.
+    pub clean_links: bool,
+    /// Windows and Linux: an id from PROXIES, "custom" (proxy_custom) or "off", read when the engine starts.
+    pub proxy: String,
+    /// A proxy of your own (valid_proxy), for proxy "custom".
+    pub proxy_custom: String,
+    /// What `proxy` was before the "Hide my IP" button turned Tor on, to go back to.
+    pub proxy_before: String,
     /// Windows: "off" (the system's DNS), "custom" (dns_custom) or an id from DNS, read when the engine starts.
     pub dns: String,
     /// A DNS over HTTPS address of your own (valid_doh), for dns "custom".
@@ -226,6 +240,31 @@ pub const DNS: &[(&str, &str, &str, &str)] = &[
 /// A DNS over HTTPS address someone typed: https, a host, no spaces or control characters, not absurdly long.
 pub fn valid_doh(url: &str) -> bool {
     url.len() <= 500 && url.strip_prefix("https://").is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/')) && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn proxy_ok(id: &str) -> bool {
+    id == "off" || id == "custom" || PROXIES.iter().any(|p| p.0 == id)
+}
+
+/// Proxies with an address everyone has: Nook's own Tor (tor.rs), Tor's, which Tor Browser opens while it runs, and Tor by itself.
+pub const PROXIES: &[(&str, &str)] = &[("nook", crate::tor::ADDRESS), ("tor-browser", "socks5://127.0.0.1:9150"), ("tor", "socks5://127.0.0.1:9050")];
+
+/// A proxy address someone typed: socks5:// or http://, a host and a port, nothing else (it goes in a command line).
+pub fn valid_proxy(url: &str) -> bool {
+    let Some((host, port)) = url.strip_prefix("socks5://").or_else(|| url.strip_prefix("http://")).and_then(|rest| rest.rsplit_once(':')) else { return false };
+    let named = !host.is_empty() && host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
+    let v6 = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).is_some_and(|h| h.parse::<std::net::Ipv6Addr>().is_ok());
+    url.len() <= 300 && (named || v6) && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p > 0)
+}
+
+/// Chromium's switches for a proxy. It never goes around one that's down. The rules stop it from looking names up itself
+/// (the proxy does), and the policy stops calls from going straight out, which would show your address.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn proxy_switches(proxy: &str) -> String {
+    let host = proxy.split_once("://").and_then(|(_, at)| at.rsplit_once(':')).map_or("", |(host, _)| host);
+    // This computer's own addresses never go through a proxy.
+    let own = ["localhost", "*.localhost", "127.0.0.1", "[::1]", "::1", host, host.trim_matches(['[', ']'])].map(|h| format!(" , EXCLUDE {h}")).concat();
+    format!("--proxy-server={proxy} --webrtc-ip-handling-policy=disable_non_proxied_udp --host-resolver-rules=\"MAP * ~NOTFOUND{own}\"")
 }
 
 fn translate_to_ok(code: &str) -> bool {
@@ -356,7 +395,7 @@ pub const BOOKMARKS_BARS: &[&str] = &["always", "newtab", "never"];
 
 /// Toolbar buttons that can be hidden, by their ids in toolbar.html. Not ⋯: it's the way to Settings. Home and tab
 /// search have settings of their own.
-pub const BUTTONS: &[&str] = &["collapse", "back", "forward", "reload", "star", "shields", "all-marks", "dl"];
+pub const BUTTONS: &[&str] = &["collapse", "back", "forward", "reload", "star", "shields", "hide-ip", "all-exts", "all-marks", "dl"];
 
 /// The hidden_buttons list from what was sent or saved: known ones only, once each.
 fn buttons<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -422,7 +461,7 @@ fn sites<'a>(typed: impl Iterator<Item = &'a str>) -> Vec<String> {
 /// Choices for keeping history, in days (0 = forever).
 pub const HISTORY_DAYS: &[u32] = &[7, 30, 90, 365, 0];
 
-/// Chromium's WebRTC IP handling policies (the --force-webrtc-ip-handling-policy values) and their names.
+/// Chromium's WebRTC IP handling policies (the --webrtc-ip-handling-policy values) and their names.
 pub const WEBRTC: &[(&str, &str)] = &[
     ("default", "Default"),
     ("default_public_and_private_interfaces", "Default public and private interfaces"),
@@ -452,7 +491,7 @@ impl Default for Settings {
             permissions: Permissions::new(),
             restore: true,
             history_days: 0,
-            webrtc: "default".into(),
+            webrtc: "default_public_interface_only".into(), // calls work, and can't tell your other networks' addresses (around a VPN, say)
             amp: true,
             debounce: true,
             one_language: true,
@@ -487,6 +526,11 @@ impl Default for Settings {
             toolbar_glass: true,
             page_zoom: 100,
             dnt: false,
+            gpc: true,
+            clean_links: true,
+            proxy: "off".into(),
+            proxy_custom: String::new(),
+            proxy_before: "off".into(),
             dns: "off".into(),
             dns_custom: String::new(),
             translate_with: "google".into(),
@@ -497,73 +541,82 @@ impl Default for Settings {
     }
 }
 
+/// Settings by name, which load, to_json and set all go through.
+macro_rules! named {
+    ($($field:ident $(: $ok:expr)?),* $(,)?) => { &[$((stringify!($field), |s| &mut s.$field $(, $ok)?)),*] };
+}
+type Field<T> = fn(&mut Settings) -> &mut T;
+
+/// The on/off ones the settings page can change. A new one only has to be added here (and in Default).
+const SWITCHES: &[(&str, Field<bool>)] = named![
+    block_ads, aggressive, block_scripts, fingerprinting, forget_sites, blocked_count, restore, amp, debounce, one_language, search_suggest,
+    save_passwords, memory_saver, heavy_tabs, safe_browsing, js_optimize, download_ask, download_show, ai, ai_bookmarks, ai_history,
+    accent_space, home_button, tab_search_button, tab_pictures, tab_slide, sidebar_glass, toolbar_glass, dnt, gpc, clean_links,
+    translate_offer,
+];
+
+/// The ones with a word or an address, and what it may be.
+const TEXTS: &[(&str, Field<String>, fn(&str) -> bool)] = named![
+    search: |t| ENGINES.iter().any(|e| e.0 == t),
+    search_private: |t| ENGINES.iter().any(|e| e.0 == t),
+    cookies: |t| COOKIES.contains(&t),
+    webrtc: |t| WEBRTC.iter().any(|e| e.0 == t),
+    secure_connections: |t| SECURE.contains(&t),
+    theme: |t| THEMES.contains(&t),
+    accent: |t| crate::window::GROUP_COLORS.contains(&t),
+    tab_layout: |t| TAB_LAYOUTS.contains(&t),
+    bookmarks_bar: |t| BOOKMARKS_BARS.contains(&t),
+    proxy: proxy_ok,
+    proxy_custom: valid_proxy,
+    dns: |t| t == "off" || t == "custom" || DNS.iter().any(|e| e.0 == t),
+    dns_custom: valid_doh,
+    translate_with: |t| translate::SERVICES.iter().any(|e| e.0 == t),
+    translate_to: translate_to_ok,
+    translate_server: |t| t.is_empty() || translate::valid_server(t),
+];
+
 impl Settings {
+    pub fn saved() -> Settings {
+        file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default()
+    }
+
     pub fn load(path: &Path) -> Settings {
         let v = read(path);
         let d = Settings::default();
-        let engine = |key: &str| v[key].as_str().filter(|s| ENGINES.iter().any(|e| e.0 == *s)).map(String::from);
-        Settings {
+        let number = |key: &str, ok: &dyn Fn(u32) -> bool, or: u32| v[key].as_u64().map(|n| n as u32).filter(|n| ok(*n)).unwrap_or(or);
+        let words = |key: &str| v[key].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let mut s = Settings {
             sidebar_collapsed: v["sidebar_collapsed"].as_bool().unwrap_or(d.sidebar_collapsed),
-            sidebar_width: v["sidebar_width"].as_u64().map(|n| n as u32).filter(|n| SIDEBAR.contains(n)).unwrap_or(d.sidebar_width),
-            search: engine("search").unwrap_or(d.search),
-            search_private: engine("search_private").unwrap_or(d.search_private),
+            sidebar_width: number("sidebar_width", &|n| SIDEBAR.contains(&n), d.sidebar_width),
+            sleep_minutes: number("sleep_minutes", &|n| SLEEP_MINUTES.contains(&n), d.sleep_minutes),
+            history_days: number("history_days", &|n| HISTORY_DAYS.contains(&n), d.history_days),
+            page_zoom: number("page_zoom", &page_zoom_ok, d.page_zoom),
             search_keys: if v["search_keys"].is_array() { search_keys(&v["search_keys"]) } else { d.search_keys },
             zooms: v["zooms"].as_object().into_iter().flatten().filter_map(|(site, z)| Some((site.clone(), z.as_f64().filter(|z| (0.25..=5.0).contains(z))?))).collect(),
             keys: crate::keys::read(&v["keys"]),
-            block_ads: v["block_ads"].as_bool().unwrap_or(d.block_ads),
-            aggressive: v["aggressive"].as_bool().unwrap_or(d.aggressive),
-            block_scripts: v["block_scripts"].as_bool().unwrap_or(d.block_scripts),
-            fingerprinting: v["fingerprinting"].as_bool().unwrap_or(d.fingerprinting),
-            cookies: v["cookies"].as_str().filter(|c| COOKIES.contains(c)).map_or(d.cookies, String::from),
-            forget_sites: v["forget_sites"].as_bool().unwrap_or(d.forget_sites),
-            blocked_count: v["blocked_count"].as_bool().unwrap_or(d.blocked_count),
-            filters: v["filters"].as_array().map_or(d.filters, |a| filters(a.iter().filter_map(Value::as_str))),
-            shields_down: v["shields_down"].as_array().map_or(d.shields_down, |a| sites(a.iter().filter_map(Value::as_str))),
+            filters: filters(words("filters")),
+            shields_down: sites(words("shields_down")),
+            keep_active: sites(words("keep_active")),
+            hidden_buttons: buttons(words("hidden_buttons")),
             permissions: permissions(&v["permissions"]),
-            restore: v["restore"].as_bool().unwrap_or(d.restore),
-            history_days: v["history_days"].as_u64().map(|n| n as u32).filter(|n| HISTORY_DAYS.contains(n)).unwrap_or(d.history_days),
-            webrtc: v["webrtc"].as_str().filter(|s| WEBRTC.iter().any(|e| e.0 == *s)).map_or(d.webrtc, String::from),
-            amp: v["amp"].as_bool().unwrap_or(d.amp),
-            debounce: v["debounce"].as_bool().unwrap_or(d.debounce),
-            one_language: v["one_language"].as_bool().unwrap_or(d.one_language),
-            search_suggest: v["search_suggest"].as_bool().unwrap_or(d.search_suggest),
-            save_passwords: v["save_passwords"].as_bool().unwrap_or(d.save_passwords),
-            memory_saver: v["memory_saver"].as_bool().unwrap_or(d.memory_saver),
-            sleep_minutes: v["sleep_minutes"].as_u64().map(|n| n as u32).filter(|n| SLEEP_MINUTES.contains(n)).unwrap_or(d.sleep_minutes),
-            keep_active: v["keep_active"].as_array().map_or(d.keep_active, |a| sites(a.iter().filter_map(Value::as_str))),
             spaces: crate::spaces::read(&v["spaces"]),
-            heavy_tabs: v["heavy_tabs"].as_bool().unwrap_or(d.heavy_tabs),
-            download_dir: v["download_dir"].as_str().map_or(d.download_dir, String::from),
-            download_ask: v["download_ask"].as_bool().unwrap_or(d.download_ask),
-            safe_browsing: v["safe_browsing"].as_bool().unwrap_or(d.safe_browsing),
-            secure_connections: v["secure_connections"].as_str().filter(|m| SECURE.contains(m)).map_or(d.secure_connections, String::from),
-            js_optimize: v["js_optimize"].as_bool().unwrap_or(d.js_optimize),
-            download_show: v["download_show"].as_bool().unwrap_or(d.download_show),
-            ai: v["ai"].as_bool().unwrap_or(d.ai),
-            ai_bookmarks: v["ai_bookmarks"].as_bool().unwrap_or(d.ai_bookmarks),
-            ai_history: v["ai_history"].as_bool().unwrap_or(d.ai_history),
-            ai_folder: v["ai_folder"].as_str().map_or(d.ai_folder, String::from),
-            theme: v["theme"].as_str().filter(|t| THEMES.contains(t)).map_or(d.theme, String::from),
-            accent: v["accent"].as_str().filter(|c| crate::window::GROUP_COLORS.contains(c)).map_or(d.accent, String::from),
-            accent_space: v["accent_space"].as_bool().unwrap_or(d.accent_space),
-            tab_layout: v["tab_layout"].as_str().filter(|t| TAB_LAYOUTS.contains(t)).map_or(d.tab_layout, String::from),
-            bookmarks_bar: v["bookmarks_bar"].as_str().filter(|t| BOOKMARKS_BARS.contains(t)).map_or(d.bookmarks_bar, String::from),
-            hidden_buttons: v["hidden_buttons"].as_array().map_or(d.hidden_buttons, |a| buttons(a.iter().filter_map(Value::as_str))),
-            home_button: v["home_button"].as_bool().unwrap_or(d.home_button),
-            tab_search_button: v["tab_search_button"].as_bool().unwrap_or(d.tab_search_button),
-            tab_pictures: v["tab_pictures"].as_bool().unwrap_or(d.tab_pictures),
-            tab_slide: v["tab_slide"].as_bool().unwrap_or(d.tab_slide),
-            sidebar_glass: v["sidebar_glass"].as_bool().unwrap_or(d.sidebar_glass),
-            toolbar_glass: v["toolbar_glass"].as_bool().unwrap_or(d.toolbar_glass),
-            page_zoom: v["page_zoom"].as_u64().map(|n| n as u32).filter(|n| page_zoom_ok(*n)).unwrap_or(d.page_zoom),
-            dnt: v["dnt"].as_bool().unwrap_or(d.dnt),
-            dns: v["dns"].as_str().filter(|s| *s == "custom" || DNS.iter().any(|e| e.0 == *s)).map_or(d.dns, String::from),
-            dns_custom: v["dns_custom"].as_str().filter(|s| valid_doh(s)).map_or(d.dns_custom, String::from),
-            translate_with: v["translate_with"].as_str().filter(|s| translate::SERVICES.iter().any(|e| e.0 == *s)).map_or(d.translate_with, String::from),
-            translate_to: v["translate_to"].as_str().filter(|s| translate_to_ok(s)).map_or(d.translate_to, String::from),
-            translate_server: v["translate_server"].as_str().filter(|s| translate::valid_server(s)).map_or(d.translate_server, String::from),
-            translate_offer: v["translate_offer"].as_bool().unwrap_or(d.translate_offer),
+            download_dir: v["download_dir"].as_str().unwrap_or_default().into(),
+            ai_folder: v["ai_folder"].as_str().unwrap_or_default().into(),
+            proxy_before: v["proxy_before"].as_str().filter(|p| proxy_ok(p)).map_or(d.proxy_before, String::from),
+            ..d
+        };
+        for (key, field) in SWITCHES {
+            if let Some(on) = v[key].as_bool() {
+                *field(&mut s) = on;
+            }
         }
+        // "default" was webrtc's default before gpc came: only what was chosen since counts.
+        for (key, field, ok) in TEXTS.iter().filter(|t| t.0 != "webrtc" || v[t.0] != "default" || v["gpc"].is_boolean()) {
+            if let Some(text) = v[key].as_str().filter(|t| ok(t)) {
+                *field(&mut s) = text.into();
+            }
+        }
+        s
     }
 
     /// The zoom new tabs start at (page_zoom as a factor).
@@ -596,24 +649,35 @@ impl Settings {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
-            "sidebar_collapsed": self.sidebar_collapsed, "sidebar_width": self.sidebar_width, "keys": self.keys, "search": self.search, "search_private": self.search_private, "search_keys": self.search_keys, "zooms": self.zooms, "block_ads": self.block_ads, "restore": self.restore,
-            "history_days": self.history_days, "webrtc": self.webrtc, "amp": self.amp, "debounce": self.debounce,
-            "one_language": self.one_language, "search_suggest": self.search_suggest, "save_passwords": self.save_passwords, "memory_saver": self.memory_saver, "sleep_minutes": self.sleep_minutes, "keep_active": self.keep_active, "heavy_tabs": self.heavy_tabs, "spaces": crate::spaces::json(&self.spaces),
-            "aggressive": self.aggressive, "block_scripts": self.block_scripts, "fingerprinting": self.fingerprinting, "cookies": self.cookies,
-            "forget_sites": self.forget_sites, "blocked_count": self.blocked_count, "filters": self.filters, "shields_down": self.shields_down, "permissions": self.permissions,
-            "download_dir": self.download_dir, "download_ask": self.download_ask, "download_show": self.download_show, "ai": self.ai, "ai_bookmarks": self.ai_bookmarks, "ai_history": self.ai_history, "ai_folder": self.ai_folder,
-            "safe_browsing": self.safe_browsing, "secure_connections": self.secure_connections, "js_optimize": self.js_optimize, "dnt": self.dnt, "dns": self.dns, "dns_custom": self.dns_custom,
-            "translate_with": self.translate_with, "translate_to": self.translate_to, "translate_server": self.translate_server, "translate_offer": self.translate_offer,
-            "theme": self.theme, "accent": self.accent, "accent_space": self.accent_space, "tab_layout": self.tab_layout, "bookmarks_bar": self.bookmarks_bar, "home_button": self.home_button, "hidden_buttons": self.hidden_buttons, "tab_search_button": self.tab_search_button, "tab_pictures": self.tab_pictures, "tab_slide": self.tab_slide, "sidebar_glass": self.sidebar_glass, "toolbar_glass": self.toolbar_glass, "page_zoom": self.page_zoom,
-        })
+        let mut all = json!({
+            "sidebar_collapsed": self.sidebar_collapsed, "sidebar_width": self.sidebar_width, "sleep_minutes": self.sleep_minutes, "history_days": self.history_days, "page_zoom": self.page_zoom,
+            "search_keys": self.search_keys, "zooms": self.zooms, "keys": self.keys, "filters": self.filters, "shields_down": self.shields_down, "keep_active": self.keep_active,
+            "hidden_buttons": self.hidden_buttons, "permissions": self.permissions, "spaces": crate::spaces::json(&self.spaces),
+            "download_dir": self.download_dir, "ai_folder": self.ai_folder, "proxy_before": self.proxy_before,
+        });
+        let mut s = self.clone(); // the lists' fields are &mut
+        for (key, field) in SWITCHES {
+            all[key] = Value::Bool(*field(&mut s));
+        }
+        for (key, field, _) in TEXTS {
+            all[key] = Value::String(std::mem::take(field(&mut s)));
+        }
+        all
     }
 
     /// Applies one `key=value` from the settings page. Returns false for anything unknown.
     pub fn set(&mut self, key: &str, value: &str) -> bool {
+        if let Some((_, field)) = SWITCHES.iter().find(|s| s.0 == key) {
+            *field(self) = value == "1";
+            return true;
+        }
+        if let Some((_, field, ok)) = TEXTS.iter().find(|t| t.0 == key) {
+            if ok(value) {
+                *field(self) = value.into();
+            }
+            return ok(value);
+        }
         match key {
-            "search" if ENGINES.iter().any(|e| e.0 == value) => self.search = value.into(),
-            "search_private" if ENGINES.iter().any(|e| e.0 == value) => self.search_private = value.into(),
             // The whole list, as JSON.
             "search_keys" => match serde_json::from_str::<Value>(value) {
                 Ok(list) if list.is_array() => self.search_keys = search_keys(&list),
@@ -623,65 +687,24 @@ impl Settings {
                 Ok(list) if list.is_object() => self.keys = crate::keys::read(&list),
                 _ => return false,
             },
-            "block_ads" => self.block_ads = value == "1",
             "trackers" => match value {
                 "off" => self.block_ads = false,
                 "standard" | "aggressive" => (self.block_ads, self.aggressive) = (true, value == "aggressive"),
                 _ => return false,
             },
-            "block_scripts" => self.block_scripts = value == "1",
-            "fingerprinting" => self.fingerprinting = value == "1",
-            "cookies" if COOKIES.contains(&value) => self.cookies = value.into(),
-            "forget_sites" => self.forget_sites = value == "1",
-            "blocked_count" => self.blocked_count = value == "1",
             // The whole set, comma-separated; unknown ids are dropped.
             "filters" => self.filters = filters(value.split(',')),
-            "restore" => self.restore = value == "1",
-            "amp" => self.amp = value == "1",
-            "debounce" => self.debounce = value == "1",
-            "one_language" => self.one_language = value == "1",
-            "search_suggest" => self.search_suggest = value == "1",
-            "save_passwords" => self.save_passwords = value == "1",
-            "memory_saver" => self.memory_saver = value == "1",
-            "heavy_tabs" => self.heavy_tabs = value == "1",
-            "download_ask" => self.download_ask = value == "1",
-            "safe_browsing" => self.safe_browsing = value == "1",
-            "secure_connections" if SECURE.contains(&value) => self.secure_connections = value.into(),
-            "js_optimize" => self.js_optimize = value == "1",
-            "download_show" => self.download_show = value == "1",
-            "ai" => self.ai = value == "1",
-            "ai_bookmarks" => self.ai_bookmarks = value == "1",
-            "ai_history" => self.ai_history = value == "1",
             // The whole list, comma-separated; what isn't a site is dropped.
             "keep_active" => self.keep_active = sites(value.split(',')),
             "sleep_minutes" => match value.parse() {
                 Ok(n) if SLEEP_MINUTES.contains(&n) => self.sleep_minutes = n,
                 _ => return false,
             },
-            "dnt" => self.dnt = value == "1",
-            "theme" if THEMES.contains(&value) => self.theme = value.into(),
-            "accent" if crate::window::GROUP_COLORS.contains(&value) => self.accent = value.into(),
-            "accent_space" => self.accent_space = value == "1",
-            "tab_layout" if TAB_LAYOUTS.contains(&value) => self.tab_layout = value.into(),
-            "bookmarks_bar" if BOOKMARKS_BARS.contains(&value) => self.bookmarks_bar = value.into(),
             "hidden_buttons" => self.hidden_buttons = buttons(value.split(',')), // the whole list, comma-separated
-            "home_button" => self.home_button = value == "1",
-            "tab_search_button" => self.tab_search_button = value == "1",
-            "tab_pictures" => self.tab_pictures = value == "1",
-            "tab_slide" => self.tab_slide = value == "1",
-            "sidebar_glass" => self.sidebar_glass = value == "1",
-            "toolbar_glass" => self.toolbar_glass = value == "1",
             "page_zoom" => match value.parse() {
                 Ok(n) if page_zoom_ok(n) => self.page_zoom = n,
                 _ => return false,
             },
-            "webrtc" if WEBRTC.iter().any(|e| e.0 == value) => self.webrtc = value.into(),
-            "dns" if value == "off" || value == "custom" || DNS.iter().any(|e| e.0 == value) => self.dns = value.into(),
-            "dns_custom" if valid_doh(value) => self.dns_custom = value.into(),
-            "translate_with" if translate::SERVICES.iter().any(|e| e.0 == value) => self.translate_with = value.into(),
-            "translate_to" if translate_to_ok(value) => self.translate_to = value.into(),
-            "translate_server" if value.is_empty() || translate::valid_server(value) => self.translate_server = value.into(),
-            "translate_offer" => self.translate_offer = value == "1",
             "history_days" => match value.parse() {
                 Ok(n) if HISTORY_DAYS.contains(&n) => self.history_days = n,
                 _ => return false,
@@ -689,6 +712,15 @@ impl Settings {
             _ => return false,
         }
         true
+    }
+
+    /// The proxy everything goes through, if any.
+    pub fn proxy_url(&self) -> Option<&str> {
+        match self.proxy.as_str() {
+            "nook" => Some(crate::tor::address()),
+            "custom" => Some(self.proxy_custom.as_str()).filter(|p| !p.is_empty()),
+            id => PROXIES.iter().find(|p| p.0 == id).map(|p| p.1),
+        }
     }
 
     /// The search engine (an ENGINES entry) for normal or private windows.
@@ -970,6 +1002,31 @@ pub fn skip_redirect(url: &str, debounce: bool, amp: bool) -> Option<String> {
         return None;
     };
     (target.starts_with("https://") || target.starts_with("http://")).then_some(target).filter(|t| t.len() > "https://".len())
+}
+
+/// What ad and mail companies add to links to know who clicked, and utm_… (which campaign it was from).
+pub const TRACKERS: &[&str] = &[
+    "fbclid", "gclid", "dclid", "gbraid", "wbraid", "gad_source", "gad_campaignid", "srsltid", "msclkid", "twclid", "ttclid", "yclid", "ysclid", "li_fat_id", "igshid", "igsh", "epik", "ScCid", "rdt_cid", "mc_eid", "mkt_tok",
+    "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp", "hsCtaTracking", "oly_anon_id", "oly_enc_id", "vero_id", "vero_conv", "wickedid", "rb_clickid", "ml_subscriber", "ml_subscriber_hash", "_openstat",
+];
+
+/// The address without TRACKERS, the rest of it as it was. None when it has none of them. Links to unsubscribe keep
+/// them: some mail companies find you by nothing else.
+pub fn clean_link(url: &str) -> Option<String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return None;
+    }
+    let (bare, hash) = url.split_at(url.find('#').unwrap_or(url.len()));
+    let (page, query) = bare.split_once('?')?;
+    let tracks = |p: &&str| {
+        let name = p.split('=').next().unwrap_or(p);
+        name.starts_with("utm_") || TRACKERS.contains(&name)
+    };
+    if page.to_ascii_lowercase().contains("unsubscribe") || !query.split('&').any(|p| tracks(&p)) {
+        return None;
+    }
+    let kept: Vec<_> = query.split('&').filter(|p| !tracks(p)).collect();
+    Some(format!("{page}{}{}{hash}", if kept.is_empty() { "" } else { "?" }, kept.join("&")))
 }
 
 /// `%XX` escapes to bytes (`+` stays, as it's rare in a URL and wrong to turn into a space there).
@@ -1398,6 +1455,40 @@ mod tests {
         assert!(google.ends_with("Templates/https%3A%2F%2Fdns.google%2Fdns-query%7B%3Fdns%7D"), "{google}");
         assert!(google.contains("Fallback/false"), "no plain-DNS fallback");
         assert_eq!(google.split(' ').count(), 3, "three switches, nothing else");
+    }
+
+    #[test]
+    fn links_are_cleaned() {
+        let clean = |u| clean_link(u);
+        assert_eq!(clean("https://a.com/x?fbclid=1&id=a%20b&utm_source=n#top").as_deref(), Some("https://a.com/x?id=a%20b#top"));
+        assert_eq!(clean("https://a.com/?gclid=1").as_deref(), Some("https://a.com/"), "no ? left behind");
+        for same in ["https://a.com/x?id=1", "https://a.com/x", "https://a.com/?q=fbclid", "https://a.com/#a?fbclid=1", "https://a.com/Unsubscribe?mkt_tok=1", "nook://settings/?utm_a=1"] {
+            assert_eq!(clean(same), None, "{same}");
+        }
+    }
+
+    #[test]
+    fn proxies() {
+        for good in ["socks5://127.0.0.1:1080", "http://proxy.example:3128", "socks5://[::1]:9050"] {
+            assert!(valid_proxy(good), "{good}");
+        }
+        for bad in ["127.0.0.1:1080", "socks5://a", "socks5://:1", "socks5://a:0", "socks5://a:+1", "socks5://a:1 --no-sandbox", "http://u:p@a:1", "http://a:1/", "http://a\"b:1", "https://a:1"] {
+            assert!(!valid_proxy(bad), "{bad}");
+        }
+        let mut s = Settings::default();
+        assert!(s.proxy_url().is_none() && !s.set("proxy", "evil") && !s.set("proxy_custom", "evil"));
+        assert!(s.set("proxy", "custom") && s.proxy_url().is_none(), "no address yet");
+        assert!(s.set("proxy_custom", "http://a:1") && s.proxy_url() == Some("http://a:1"));
+        assert!(s.set("proxy", "tor") && s.proxy_url() == Some("socks5://127.0.0.1:9050"));
+        assert!(proxy_switches("socks5://[fd00::2]:9050").contains("EXCLUDE [fd00::2] , EXCLUDE fd00::2\""));
+        assert!(proxy_switches("http://proxy.example:3128").contains("EXCLUDE proxy.example"));
+        let path = temp("proxy");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"webrtc":"default"}"#).unwrap();
+        assert_eq!(Settings::load(&path).webrtc, "default_public_interface_only", "the old default");
+        std::fs::write(&path, r#"{"webrtc":"default","gpc":true}"#).unwrap();
+        assert_eq!(Settings::load(&path).webrtc, "default", "chosen since");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

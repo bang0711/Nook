@@ -1096,12 +1096,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "minisign-verify"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
-
-[[package]]
 name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1148,19 +1142,19 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nook"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "block2",
  "cairo-rs",
  "embed-resource",
  "gtk",
- "minisign-verify",
  "miniz_oxide",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
  "qrcode",
+ "serde_core",
  "serde_json",
  "sha2",
  "tao",

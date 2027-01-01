@@ -25,10 +25,10 @@ const CATALOG: &[(&str, &str, &str, &str, &str, &str, &str)] = &[
 ];
 
 /// Tells a pop-up, and the extension's worker, which tab you're on (see the file).
-const TABS_JS: &str = asset!("js/exttabs.js");
+const TABS_JS: Script = script!("js/exttabs.js");
 /// How big a pop-up wants to be, and when it's done.
-const POPUP_JS: &str = asset!("js/extpopup.js");
-const CLICK_JS: &str = asset!("js/extclick.js");
+const POPUP_JS: Script = script!("js/extpopup.js");
+const CLICK_JS: Script = script!("js/extclick.js");
 
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -39,7 +39,7 @@ pub(crate) struct Extensions {
     /// shown, update, checked}. click: it has a button but no pop-up; wide: and only asked for the page you click it on.
     /// tag: only from GitHub; checked: only from the store, when it was last got from there (seconds).
     list: Vec<Value>,
-    /// Unpacked, waiting for your yes on nook://extensions.
+    /// Unpacked, waiting for your yes in Settings › Extensions.
     pending: Option<Value>,
     /// You said yes, and the toolbars are on their way out of its reach first (Win::rebuild).
     waiting: Vec<Value>,
@@ -79,7 +79,7 @@ pub(crate) struct Popup {
 
 impl Extensions {
     pub(crate) fn load() -> Self {
-        let list = store::file("extensions.json").map(|p| store::read_list(&p)).unwrap_or_default();
+        let list = store::saved_list("extensions.json");
         // The folder too: the engine may still have one that the list has lost.
         APART.store(!list.is_empty() || root().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|mut d| d.next().is_some()), Ordering::Relaxed);
         Extensions { list, ..Default::default() }
@@ -97,13 +97,13 @@ impl Extensions {
 
     /// The toolbar's buttons.
     fn buttons(&self) -> Value {
-        let shown = self.list.iter().filter(|e| e["on"] == true && e["shown"] == true && (e["popup"] != "" || e["click"] == true) && e["id"].is_string());
+        let shown = self.list.iter().filter(|e| e["on"] == true && e["shown"] == true && has_button(e) && e["id"].is_string());
         shown.map(|e| json!({ "id": e["id"], "name": e["name"], "icon": e["icon"], "popup": e["popup"] != "" })).collect()
     }
 
     fn to_page(&self) -> Value {
         let catalog: Vec<_> = CATALOG.iter().filter(|c| self.find(c.0).is_none()).map(|c| json!({ "key": c.0, "name": c.1, "about": c.2, "repo": c.3 })).collect();
-        json!({ "works": cfg!(target_os = "windows"), "list": self.list, "catalog": catalog, "pending": self.pending, "busy": self.busy, "error": self.error, "note": self.note })
+        json!({ "list": self.list, "catalog": catalog, "pending": self.pending, "busy": self.busy, "error": self.error, "note": self.note })
     }
 
     /// The address bar's button on the store's page of an extension.
@@ -111,6 +111,11 @@ impl Extensions {
         let id = store_id(url).filter(|_| cfg!(target_os = "windows"))?;
         Some(if self.list.iter().any(|e| e["id"] == id) { "added" } else if self.busy.is_some() { "busy" } else { "add" })
     }
+}
+
+/// Whether clicking it does something: it opens its pop-up, or acts on the page.
+fn has_button(e: &Value) -> bool {
+    e["popup"] != "" || e["click"] == true
 }
 
 /// The extension whose page in Google's store this is.
@@ -211,7 +216,7 @@ fn prepare(dir: &Path, key: Option<&str>, public: Option<String>) -> Result<Valu
     let click = popup.is_empty() && manifest["action"].is_object() && manifest["background"]["service_worker"].is_string();
     let (mut sites, access) = access(&manifest);
     // The engine opens the page you're on to it only for a click on a button of its own, which it doesn't have here. So it
-    // gets them all, once you agree (nook://extensions says why).
+    // gets them all, once you agree (Settings › Extensions says why).
     let wide = click && sites != ["*"] && manifest["permissions"].as_array().is_some_and(|p| p.iter().any(|p| p == "activeTab"));
     if wide {
         sites = vec!["*".into()];
@@ -294,9 +299,8 @@ fn unpack(file: &Path, key: Option<&str>) -> Result<Value, String> {
     let result = (|| {
         std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&packed, zip)).map_err(|e| e.to_string())?;
         // It leaves out files that would land outside the folder.
-        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join(r"System32\tar.exe");
         #[allow(unused_mut)]
-        let mut tar = std::process::Command::new(tar);
+        let mut tar = system("tar");
         #[cfg(target_os = "windows")]
         std::os::windows::process::CommandExt::creation_flags(&mut tar, 0x0800_0000); // CREATE_NO_WINDOW
         let done = tar.arg("-xf").arg(&packed).arg("-C").arg(&dir).status().map_err(|e| format!("Couldn’t unpack it: {e}"))?;
@@ -476,7 +480,7 @@ mod engine {
 
 impl App {
     /// A page of the profile extensions live in.
-    fn ext_view(&self) -> Option<&WebView> {
+    pub(crate) fn ext_view(&self) -> Option<&WebView> {
         self.wins.iter().filter(|w| !w.private).flat_map(|w| &w.tabs).find_map(|t| t.view.as_ref())
     }
 
@@ -488,7 +492,7 @@ impl App {
     }
 
     fn tell_extensions(&self) -> wry::Result<()> {
-        self.tell_pages("extensions", &format!("window.__nookExtensions?.({})", self.s.extensions.to_page()))
+        self.tell_pages("settings", &format!("window.__nookExtensions?.({})", self.s.extensions.to_page()))
     }
 
     /// Once a normal window is up: the engine remembers what it had, but not if its own data was deleted. And folders
@@ -502,7 +506,7 @@ impl App {
         let used: Vec<_> = list.iter().filter_map(top).collect();
         let old: Vec<_> = root().and_then(|r| std::fs::read_dir(r).ok()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| !used.contains(p)).collect();
         if !old.is_empty() {
-            std::thread::spawn(move || old.iter().for_each(|p| drop(if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) })));
+            crate::spawn(move || old.iter().for_each(|p| drop(if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) })));
         }
         let mine: Vec<_> = list.iter().filter_map(|e| Some((e["key"].as_str()?.to_string(), e["id"].as_str()?.to_string()))).collect();
         if let (Some(view), false) = (self.ext_view(), mine.is_empty()) {
@@ -543,7 +547,7 @@ impl App {
     fn ext_fetch(&mut self, key: &str, quiet: bool) {
         let (proxy, key) = (self.s.proxy.clone(), key.to_string());
         let have = self.s.extensions.find(&key).and_then(|e| e["tag"].as_str()).map(String::from).filter(|_| quiet);
-        std::thread::spawn(move || {
+        crate::spawn(move || {
             let result = fetch(&key, have.as_deref());
             let _ = proxy.send_event(Msg::Extension(Event::Fetched(key, quiet, result)));
         });
@@ -662,14 +666,14 @@ impl App {
     /// From the toolbar.
     pub(crate) fn extension_command(&mut self, w: usize, cmd: &str, arg: &str) -> wry::Result<bool> {
         match cmd {
-            "extensions" => self.wins[w].open_page(&mut self.s, "extensions")?,
+            "extensions" => self.wins[w].open_extensions(&mut self.s)?,
             // The address is the tab's own, not anything a page says.
             "ext-store" => {
                 let win = &self.wins[w];
                 let url = win.tabs.get(win.active).map(Tab::url).unwrap_or_default();
                 let private = win.private;
                 let (Some(id), Some(state)) = (store_id(&url), self.s.extensions.store_button(&url)) else { return Ok(true) };
-                self.wins[w].open_page(&mut self.s, "extensions")?;
+                self.wins[w].open_extensions(&mut self.s)?;
                 if private {
                     // Only the store's own button gets here: the address bar's isn't shown.
                     self.s.extensions.error = Some("Open the store in a normal window to add this: private windows have no extensions.".into());
@@ -686,6 +690,12 @@ impl App {
                 win.hide_overlay()?;
                 if cmd == "ext-menu" { win.extension_menu(&e, right)? } else { win.open_popup(&mut self.s, &e, right)? }
             }
+            // The puzzle button's list, which stays open as you pin in it.
+            "ext-all" => self.wins[w].extensions_menu(&self.s, arg.parse().ok())?,
+            "ext-pin" => {
+                self.extension_message(w, "ext-shown", arg)?;
+                self.wins[w].extensions_menu(&self.s, None)?;
+            }
             "ext-options" | "ext-shown" => {
                 self.wins[w].close_menu()?;
                 self.extension_message(w, cmd, arg)?;
@@ -695,7 +705,7 @@ impl App {
         Ok(true)
     }
 
-    /// From nook://extensions.
+    /// From Settings › Extensions.
     pub(crate) fn extension_message(&mut self, w: usize, cmd: &str, arg: &str) -> wry::Result<()> {
         let (key, on) = arg.split_once(',').map_or((arg, false), |(k, v)| (k, v == "1"));
         let at = self.s.extensions.list.iter().position(|e| e["key"] == key);
@@ -716,7 +726,7 @@ impl App {
                 if let Some(file) = open_dialog(&downloads::place(&self.s.settings), "Browser extensions", "*.zip;*.crx") {
                     self.s.extensions.busy = Some("file".into());
                     let proxy = self.s.proxy.clone();
-                    std::thread::spawn(move || drop(proxy.send_event(Msg::Extension(Event::Fetched(String::new(), false, unpack(&file, None).map(Some))))));
+                    crate::spawn(move || drop(proxy.send_event(Msg::Extension(Event::Fetched(String::new(), false, unpack(&file, None).map(Some))))));
                 }
             }
             "ext-add" => {
@@ -756,6 +766,47 @@ impl App {
 impl Win {
     pub(crate) fn show_extensions(&self, s: &Shared) -> wry::Result<()> {
         self.bar.evaluate_script(&format!("extensions({})", if self.private { json!([]) } else { s.extensions.buttons() }))
+    }
+
+    /// Settings, at its extensions.
+    fn open_extensions(&mut self, s: &mut Shared) -> wry::Result<()> {
+        let Some(i) = self.tabs.iter().position(|t| t.space == self.space && internal(&t.url()) == Some("settings")) else { return self.open(s, EXTENSIONS) };
+        match &self.tabs[i].view {
+            Some(view) => view.load_url(EXTENSIONS)?,
+            None => self.tabs[i].url = EXTENSIONS.into(), // asleep
+        }
+        self.select(s, i)
+    }
+
+    /// The puzzle button's list, like Brave's: the ones that are on, each with a pin that puts it in the toolbar.
+    /// `right`: the button's right edge; None redraws the open list.
+    fn extensions_menu(&mut self, s: &Shared, right: Option<u32>) -> wry::Result<()> {
+        const WIDTH: u32 = 300;
+        let edge = right.unwrap_or(self.menu_at.0 + self.menu_at.2);
+        let list = &s.extensions.list;
+        let mut items: Vec<Value> = list.iter().filter(|e| e["on"] == true && e["id"].is_string()).map(|e| {
+            let text = |k: &str| e[k].as_str().unwrap_or("");
+            let (key, button, options, shown) = (text("key"), has_button(e), !text("options").is_empty(), e["shown"] == true);
+            let mut tools = vec![];
+            if options {
+                tools.push(json!({ "icon": "settings", "tip": "Options", "cmd": format!("ext-options:{key}") }));
+            }
+            if button {
+                tools.push(json!({ "icon": "pin", "tip": "Show in the toolbar", "on": shown, "cmd": format!("ext-pin:{key},{}", u8::from(!shown)) }));
+            }
+            let cmd = if button { format!("ext:{edge}:{}", text("id")) } else { format!("ext-options:{key}") };
+            json!({ "icon": "puzzle", "img": e["icon"], "label": e["name"], "cmd": cmd, "disabled": !button && !options, "tools": tools })
+        }).collect();
+        if items.is_empty() {
+            items.push(json!({ "heading": if list.is_empty() { "No extensions yet" } else { "None are turned on" } }));
+        }
+        items.push(json!({ "sep": true }));
+        items.push(json!({ "icon": "settings", "label": if list.is_empty() { "Get extensions" } else { "Manage extensions" }, "cmd": "extensions" }));
+        // A long list scrolls in a short window.
+        let y = self.rows() - 6;
+        let room = self.host.size().1.saturating_sub(y + GAP + 44 + 14); // 44: the title, 14: menu_height()'s padding
+        let h = menus::rows_height(&items).min(room);
+        self.menu(Overlay::Menu, json!({ "title": "Extensions", "items": items, "h": h, "origin": "top right", "update": right.is_none() }), edge.saturating_sub(WIDTH), y, WIDTH)
     }
 
     /// A right-click on its button.

@@ -2,6 +2,36 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.5.0
+
+### New
+- **Harder to recognize**: Shields’ “Block fingerprinting” now tells sites about a common computer instead of yours. They see a usual graphics card, 8 GB of memory and plain Microsoft Edge. It also covers the scripts sites run in the background. (Graphics card, memory, Edge and background scripts: Windows. Linux and macOS already hide the card and the memory.)
+- **Trackers are removed from links**: fbclid, gclid, utm_source and about 30 others, which tell a site who sent you and which click was yours. (Linux and macOS: when you follow a link in the same tab, only the page’s scripts are kept from seeing them.)
+- **Sites are told not to sell or share your data**, with Global Privacy Control. In some places, such as California, companies have to follow it. (Linux and macOS: only sites whose scripts ask are told.)
+- **Hide my IP** (Windows and Linux): the onion button in the toolbar sends everything Nook does through Tor, a free network, so sites see another address than yours. No account and nothing to install: Nook downloads Tor (about 24 MB) from the Tor Project the first time, and restarts to turn it on or off, with your tabs. It’s slower, and some sites turn it away; “New address” often helps. To hide the button, right-click the toolbar.
+- **Use a proxy** (Windows and Linux): Settings › Privacy and security › Security › Use a proxy. Sites see its IP address instead of yours, and Nook’s own downloads go through it too. If it stops, pages don’t open rather than go around it.
+- **Windows: a puzzle button in the toolbar lists your extensions**, as in Brave. Click one to use it, even if it has no button of its own in the toolbar; the pin beside it puts that button there or takes it away. To hide the puzzle button, right-click the toolbar.
+- **Flags beside the languages** in Settings › Languages.
+- **Windows: take your whole Nook with you**: Settings › Get started › Export everything puts your bookmarks, history, passwords, settings, extensions, open tabs and the sites you’re signed in to in one file, locked with a password. Import it on a new computer, and you don’t have to sign in everywhere again. (A few sites, such as banks, may still ask on another computer.)
+- **Windows: a new installer**, in Nook’s own frosted glass and light or dark like the rest of it. The lamp in Nook’s doorway comes on when it’s in. It’s less than half the download (1 MB, was 2.2 MB), you can update over a Nook that’s open, and uninstalling looks the same. Nooks that update themselves get the new uninstaller too.
+
+### Changed
+- **A link you open in a new tab stays behind**, as in Brave: Ctrl+click it (⌘+click on a Mac), middle-click it or pick “Open link in new tab”, and it loads while you stay on your page. Add Shift to the click to go to the new tab.
+- When Nook restarts itself, after an update say, your tabs come back even if it doesn’t reopen them otherwise.
+- Windows: calls in websites now show sites only the address of the connection you use, so not one outside your VPN. Settings › Privacy and security › WebRTC IP handling policy has the other choices.
+- Extensions are now a part of Settings, and its search finds them too.
+- Windows: Nook is about 7% smaller, even with everything above.
+- Updates no longer need to be signed with a key of Nook’s own. They still come only from Nook’s releases on GitHub, over a secure connection.
+
+### Security
+- A website could pretend to be one of Nook’s own pages for a moment while it opened it, and so change your settings or save your passwords to a file. Seen on Linux. Nook’s pages now prove who they are, on every system.
+- Windows: a file named curl.exe beside nook.exe, in your downloads folder say, could run instead of the system’s. Nook now starts only the system’s own.
+- A website could work out the secret behind “Block fingerprinting” and recognize you on other sites until Nook restarted, or get around it. Both are closed.
+
+### Fixed
+- Windows: the WebRTC IP handling policy you chose had no effect. It does now.
+- The highlight no longer stutters as it slides between tabs.
+
 ## 2.4.0
 
 ### New

@@ -3,26 +3,16 @@
 
 use crate::*;
 
-/// Tells the taskbar these windows are the app the installer's shortcuts are for (product identifier in Cargo.toml), so they
+/// What Windows knows Nook's windows and shortcuts by.
+#[cfg(target_os = "windows")]
+pub(crate) const APP_ID: &str = "app.nook.browser";
+
+/// Tells the taskbar these windows are the app its shortcuts are for (setup.rs), so they
 /// stack on one button, the pinned one, however Nook was started: by a link, or by its own update. Before any window opens.
 #[cfg(target_os = "windows")]
 pub(crate) fn one_taskbar_button() {
     // SAFETY: a constant, 0-terminated text. A failure only leaves the button Windows picks.
-    let _ = unsafe { windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::w!("app.nook.browser")) };
-}
-
-#[cfg(all(test, target_os = "windows"))]
-#[test]
-fn the_taskbar_knows_the_installed_app() {
-    one_taskbar_button();
-    // SAFETY: Windows gives a text, freed right after.
-    let id = unsafe {
-        let text = windows::Win32::UI::Shell::GetCurrentProcessExplicitAppUserModelID().unwrap();
-        let id = text.to_string().unwrap();
-        windows::Win32::System::Com::CoTaskMemFree(Some(text.0.cast()));
-        id
-    };
-    assert!(include_str!("../Cargo.toml").lines().any(|l| l == format!("identifier = \"{id}\"")), "{id}: the shortcuts have this one");
+    let _ = unsafe { windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&windows::core::HSTRING::from(APP_ID)) };
 }
 
 /// Windows: clips the overlay's window to rounded rectangles (`panels`: logical x, y, width, height), or back to
@@ -139,13 +129,39 @@ pub(crate) fn pip(view: &WebView) {
         use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
         use windows::core::{HSTRING, w};
         use wry::WebViewExtWindows;
-        let ask = HSTRING::from(json!({ "expression": PIP_JS, "userGesture": true }).to_string());
+        let ask = HSTRING::from(json!({ "expression": String::from(PIP_JS), "userGesture": true }).to_string());
         let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
         // SAFETY: a COM call on a live webview, on the UI thread that owns it.
         let _ = unsafe { view.webview().CallDevToolsProtocolMethod(w!("Runtime.evaluate"), &ask, &done) };
     }
     #[cfg(not(target_os = "windows"))]
     let _ = view;
+}
+
+/// `open` runs before a page opens, with its address and whether a form is being sent there; false keeps it from opening. Not for
+/// what wry's own handler, which runs first and can't tell forms, has stopped already.
+#[cfg(target_os = "windows")]
+pub(crate) fn before_page(view: &WebView, open: impl Fn(String, bool) -> bool + 'static) {
+    use webview2_com::{NavigationStartingEventHandler, take_pwstr};
+    use windows::core::{BOOL, PWSTR, w};
+    use wry::WebViewExtWindows;
+    let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut url, mut stopped, mut form) = (PWSTR::null(), BOOL(0), BOOL(0));
+        // SAFETY: COM calls on the event WebView2 is raising, on its thread; `take_pwstr` frees the string.
+        unsafe {
+            args.Cancel(&mut stopped)?;
+            args.Uri(&mut url)?;
+            args.RequestHeaders()?.Contains(w!("Content-Type"), &mut form)?; // only something sent has one
+            let url = take_pwstr(url);
+            if !stopped.as_bool() && !open(url, form.as_bool()) {
+                args.SetCancel(true)?;
+            }
+        }
+        Ok(())
+    }));
+    // SAFETY: a COM call on a live webview.
+    let _ = unsafe { view.webview().add_NavigationStarting(&handler, &mut Default::default()) };
 }
 
 /// Tells `changed` when the tab sets off for a page (true), which is before the site answers, and when it's done with
@@ -220,6 +236,7 @@ pub(crate) fn show_failed(view: &WebView) {
                     COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "slow",
                     COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "offline",
                     COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE | COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => "down",
+                    COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN if STARTUP.get().is_some_and(|s| s.proxy_url().is_some()) => "down", // the proxy is
                     _ => return Ok(()),
                 };
                 if ok.as_bool() {
@@ -650,23 +667,42 @@ pub(crate) fn clear_site_data(view: &WebView, cookies: bool, cache: bool, secs: 
     }
 }
 
-/// Windows: adds "DNT: 1" to every request `view` makes (the setting's script sets navigator.doNotTrack).
+/// Windows: has the engine do something for a page, and gives its answer. `told` runs once, here if the engine can't be asked.
 #[cfg(target_os = "windows")]
-pub(crate) fn do_not_track(view: &WebView) {
-    use webview2_com::{Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler};
-    use windows::core::w;
+pub(crate) fn ask_engine(view: &WebView, method: &str, params: &Value, told: impl FnOnce(Result<Value, String>) + 'static) {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::HSTRING;
     use wry::WebViewExtWindows;
-    let handler = WebResourceRequestedEventHandler::create(Box::new(|_, args| {
-        // SAFETY: COM calls on the request WebView2 handed us.
-        if let Some(args) = args {
-            unsafe { args.Request()?.Headers()?.SetHeader(w!("DNT"), w!("1"))? };
+    let told = std::rc::Rc::new(Cell::new(Some(told)));
+    let answer = told.clone();
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+        if let Some(told) = answer.take() {
+            told(result.map_err(|e| e.message()).and_then(|_| serde_json::from_str(&json).map_err(|e| e.to_string())));
         }
         Ok(())
     }));
-    let (webview, mut token) = (view.webview(), Default::default());
-    // SAFETY: COM calls on a live webview. The "*" filter is also added for ad blocking; adding it twice is fine.
+    // SAFETY: a COM call on a live webview, on the UI thread, where WebView2 also calls the handler back.
+    if let Err(e) = unsafe { view.webview().CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler) }
+        && let Some(told) = told.take()
+    {
+        told(Err(e.message()));
+    }
+}
+
+/// Windows: has the engine do something, without waiting for its answer. `session`: a worker or frame it told of, or "".
+#[cfg(target_os = "windows")]
+pub(crate) fn tell_engine(webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2, session: &str, method: &str, params: &Value) {
+    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_11};
+    use windows::core::{HSTRING, Interface};
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+    let (method, params) = (HSTRING::from(method), HSTRING::from(params.to_string()));
+    // SAFETY: COM calls on a live webview, on the UI thread that owns it.
     let _ = unsafe {
-        webview.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL).and_then(|_| webview.add_WebResourceRequested(&handler, &mut token))
+        if session.is_empty() {
+            webview.CallDevToolsProtocolMethod(&method, &params, &done)
+        } else {
+            webview.cast::<ICoreWebView2_11>().and_then(|w| w.CallDevToolsProtocolMethodForSession(&HSTRING::from(session), &method, &params, &done))
+        }
     };
 }
 
@@ -891,13 +927,24 @@ pub(crate) fn open_devtools(view: &WebView) {
     view.open_devtools();
 }
 
+/// A program of the system's. On Windows by its whole path: by its name alone, one beside nook.exe would run instead, and that
+/// folder may be the one sites download to.
+pub(crate) fn system(name: &str) -> std::process::Command {
+    if !cfg!(target_os = "windows") {
+        return std::process::Command::new(name);
+    }
+    let root = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()));
+    std::process::Command::new(if name == "explorer" { root } else { root.join("System32") }.join(name).with_extension("exe"))
+}
+
 /// Shows a finished download in the system file manager.
 pub(crate) fn reveal(path: &std::path::Path) {
+    #[cfg(not(target_os = "windows"))]
     use std::process::Command;
     #[cfg(target_os = "windows")]
     let result = {
         use std::os::windows::process::CommandExt;
-        Command::new("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn()
+        system("explorer").raw_arg(format!("/select,\"{}\"", path.display())).spawn()
     };
     #[cfg(target_os = "macos")]
     let result = Command::new("open").arg("-R").arg(path).spawn();
@@ -912,7 +959,7 @@ pub(crate) fn reveal(path: &std::path::Path) {
 /// program from the web (its downloads carry the internet zone mark).
 pub(crate) fn open_path(dir: &std::path::Path) {
     let opener = if cfg!(target_os = "windows") { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    if let Err(e) = std::process::Command::new(opener).arg(dir).spawn() {
+    if let Err(e) = system(opener).arg(dir).spawn() {
         eprintln!("nook: could not open {}: {e}", dir.display());
     }
 }
@@ -1052,7 +1099,7 @@ pub(crate) mod single {
         use std::os::windows::io::FromRawHandle;
         use windows::{Win32::{Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND}, System::Pipes::*}, core::HSTRING};
         let name = HSTRING::from(pipe(&path));
-        std::thread::spawn(move || {
+        crate::spawn(move || {
             // The Nook this one replaces after an update may still have it: until it's gone.
             let handle = loop {
                 // SAFETY: a plain call with a 0-terminated name.
@@ -1087,7 +1134,7 @@ pub(crate) mod single {
             Ok(l) => l,
             Err(e) => return eprintln!("nook: can't take links from other launches: {e}"),
         };
-        std::thread::spawn(move || {
+        crate::spawn(move || {
             for stream in listener.incoming().flatten() {
                 if proxy.send_event(read(stream)).is_err() {
                     break;
@@ -1234,10 +1281,10 @@ fn file_dialog(path: &std::path::Path, folder: bool) -> Option<PathBuf> {
 /// Opens the system's certificate manager: the one Chrome opens on Windows, Keychain Access on macOS. Linux
 /// has no common one (Settings hides the row there).
 pub(crate) fn certificates() {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     use std::process::Command;
     #[cfg(target_os = "windows")]
-    let result = Command::new("rundll32.exe").arg("cryptui.dll,CryptUIStartCertMgr").spawn();
+    let result = system("rundll32").arg("cryptui.dll,CryptUIStartCertMgr").spawn();
     #[cfg(target_os = "macos")]
     let result = Command::new("open").args(["-b", "com.apple.keychainaccess"]).spawn();
     #[cfg(target_os = "linux")]

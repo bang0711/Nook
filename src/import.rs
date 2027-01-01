@@ -5,7 +5,7 @@
 // shortcut: one profile per browser (the last used Chromium one, Firefox's default). Add a profile picker if
 // people ask. Passwords and cookies aren't imported: Chromium encrypts them with keys only it can use.
 use crate::sqlite::{Db, Table, Val};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

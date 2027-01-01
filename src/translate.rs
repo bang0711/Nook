@@ -214,11 +214,20 @@ fn misread(runs: &[Run], answer: &Value, page: &str) -> (String, Vec<usize>) {
 }
 
 /// The system's curl, without a console window.
-pub(crate) fn hidden_curl() -> Command {
+pub(crate) fn plain_curl() -> Command {
     #[allow(unused_mut)]
-    let mut curl = Command::new("curl");
+    let mut curl = system("curl");
     #[cfg(target_os = "windows")]
     std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // CREATE_NO_WINDOW
+    curl
+}
+
+/// The same through the proxy Nook started with (which looks the names up: socks5h).
+pub(crate) fn hidden_curl() -> Command {
+    let mut curl = plain_curl();
+    if let Some(proxy) = STARTUP.get().and_then(Settings::proxy_url) {
+        curl.args(["--proxy", &proxy.replacen("socks5:", "socks5h:", 1), "--noproxy", "localhost,127.0.0.1,::1"]);
+    }
     curl
 }
 
@@ -537,7 +546,7 @@ impl App {
                     return win.bar.evaluate_script(&format!("localTranslate({job})"));
                 }
                 let proxy = self.s.proxy.clone();
-                std::thread::spawn(move || drop(proxy.send_event(Msg::Translated(tab, run, id, service.translate(&runs)))));
+                crate::spawn(move || drop(proxy.send_event(Msg::Translated(tab, run, id, service.translate(&runs)))));
                 Ok(())
             }
         }

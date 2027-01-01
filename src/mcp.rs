@@ -91,7 +91,7 @@ impl Browser {
                 let window = WindowBuilder::new()
                     .with_visible(false)
                     .with_title("Nook")
-                    .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon-64.rgba").to_vec(), 64, 64).ok())
+                    .with_window_icon(icon())
                     .with_inner_size(LogicalSize::new(SIZE.0, SIZE.1))
                     .build(target)
                     .map_err(|e| e.to_string())?;
@@ -126,6 +126,12 @@ impl Browser {
         if self.settings.fingerprinting {
             builder = builder.with_initialization_script_for_main_only(shields::fingerprint_js(down), false);
         }
+        if self.settings.one_language {
+            builder = builder.with_initialization_script_for_main_only(ONE_LANGUAGE_JS, false);
+        }
+        if self.settings.gpc {
+            builder = builder.with_initialization_script_for_main_only(GPC_JS, false);
+        }
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
         let view = host.build(
             builder
@@ -157,7 +163,10 @@ impl Browser {
         )?;
         site::mute(&view, true);
         #[cfg(target_os = "windows")]
-        adblock::install(&view, || ());
+        {
+            adblock::install(&view, || ());
+            shields::install(&view, &self.settings);
+        }
         #[cfg(not(target_os = "macos"))]
         {
             let p5 = self.proxy.clone();
@@ -184,20 +193,21 @@ impl Browser {
     fn dress(&self, host: &Host, view: &WebView) {
         #[cfg(target_os = "windows")]
         {
-            let look = self.look;
-            tell_engine(view, "Emulation.clearDeviceMetricsOverride", &json!({}));
+            use wry::WebViewExtWindows;
+            let (look, view) = (self.look, view.webview());
+            tell_engine(&view, "", "Emulation.clearDeviceMetricsOverride", &json!({}));
             if let Some((w, h)) = look.size {
-                tell_engine(view, "Emulation.setDeviceMetricsOverride", &json!({ "width": w, "height": h, "deviceScaleFactor": 0, "mobile": look.phone }));
+                tell_engine(&view, "", "Emulation.setDeviceMetricsOverride", &json!({ "width": w, "height": h, "deviceScaleFactor": 0, "mobile": look.phone }));
             }
-            tell_engine(view, "Emulation.setTouchEmulationEnabled", &json!({ "enabled": look.phone }));
+            tell_engine(&view, "", "Emulation.setTouchEmulationEnabled", &json!({ "enabled": look.phone }));
             let agent = if look.phone {
                 json!({ "userAgent": PHONE_AGENT, "userAgentMetadata": { "platform": "Android", "platformVersion": "15", "architecture": "", "model": "Pixel 9", "mobile": true } })
             } else {
                 json!({ "userAgent": "" }) // its own again
             };
-            tell_engine(view, "Emulation.setUserAgentOverride", &agent);
+            tell_engine(&view, "", "Emulation.setUserAgentOverride", &agent);
             let scheme = look.dark.map_or("", |dark| if dark { "dark" } else { "light" });
-            tell_engine(view, "Emulation.setEmulatedMedia", &json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }));
+            tell_engine(&view, "", "Emulation.setEmulatedMedia", &json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }));
             let _ = host;
         }
         #[cfg(not(target_os = "windows"))]
@@ -346,17 +356,6 @@ impl Browser {
     }
 }
 
-/// Windows: has the engine do something, without waiting for its answer.
-#[cfg(target_os = "windows")]
-fn tell_engine(view: &WebView, method: &str, params: &Value) {
-    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
-    use windows::core::HSTRING;
-    use wry::WebViewExtWindows;
-    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-    // SAFETY: a COM call on a live webview, on the UI thread that owns it.
-    let _ = unsafe { view.webview().CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &done) };
-}
-
 /// The browser's own right-click menu and file window, only while the user sees the page: an AI's click would open them
 /// on the user's screen, out of nowhere.
 fn own_menus(view: &WebView, on: bool, id: u32, proxy: &EventLoopProxy<Msg>) {
@@ -365,8 +364,8 @@ fn own_menus(view: &WebView, on: bool, id: u32, proxy: &EventLoopProxy<Msg>) {
         use wry::WebViewExtWindows;
         // SAFETY: COM calls on a live webview, on the UI thread that owns it.
         let _ = unsafe { view.webview().Settings().and_then(|s| s.SetAreDefaultContextMenusEnabled(on)) };
-        tell_engine(view, "Page.enable", &json!({})); // without it the next one does nothing
-        tell_engine(view, "Page.setInterceptFileChooserDialog", &json!({ "enabled": !on }));
+        tell_engine(&view.webview(), "", "Page.enable", &json!({})); // without it the next one does nothing
+        tell_engine(&view.webview(), "", "Page.setInterceptFileChooserDialog", &json!({ "enabled": !on }));
         let _ = (id, proxy);
     }
     #[cfg(target_os = "linux")]
@@ -408,6 +407,13 @@ fn setting(key: &str) -> Value {
 
 fn allowed() -> bool {
     setting("ai") == true
+}
+
+/// The user turned on "Hide my IP" or another proxy since this one started: the engine takes it only at its start, so pages here
+/// would still show the address.
+fn exposed() -> bool {
+    let now = Settings::saved();
+    now.proxy_url().is_some() && now.proxy_url() != STARTUP.get().and_then(Settings::proxy_url)
 }
 
 /// A file in the folder the user lets the AI give files from, and nowhere else, whatever links are in it.
@@ -477,26 +483,27 @@ pub(crate) fn run() {
         event_loop.set_activation_policy(ActivationPolicy::Accessory); // nothing in the Dock
     }
     let proxy = event_loop.create_proxy();
-    let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
+    let settings = Settings::saved();
     adblock::configure(&settings);
     let _ = STARTUP.set(settings.clone());
+    tor::start(&settings, || ());
     if let Some(dir) = store::config_dir() {
         let ready = proxy.clone();
         adblock::start(&dir.join("adblock"), Box::new(move || drop(ready.send_event(Msg::AdblockReady))));
     }
     let search = settings.search_url(false);
     let agent = Agent { ui: proxy.clone(), search };
-    std::thread::spawn(move || {
+    crate::spawn(move || {
         serve(std::io::stdin().lock(), std::io::stdout(), &agent);
         // Its app is gone.
         let _ = agent.ui.send_event(Msg::Agent(Box::new(|b, _| b.done = true)));
     });
-    // Turned off meanwhile: its pages close by themselves, not only at the AI's next move.
+    // Turned off or exposed meanwhile: its pages close by themselves, not only at the AI's next move.
     let off = proxy.clone();
-    std::thread::spawn(move || {
+    crate::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(2));
-            if OPEN.load(std::sync::atomic::Ordering::Relaxed) && !allowed() {
+            if OPEN.load(std::sync::atomic::Ordering::Relaxed) && (!allowed() || exposed()) {
                 let _ = off.send_event(Msg::Agent(Box::new(|b, _| {
                     b.pages.clear();
                     b.translator = None;
@@ -523,6 +530,7 @@ pub(crate) fn run() {
         if browser.done {
             browser.pages.clear();
             browser.translator = None;
+            tor::stop();
             *control_flow = ControlFlow::Exit;
         }
     });
@@ -602,71 +610,18 @@ fn offered(mut tools: Value, on: impl Fn(&str) -> bool) -> Value {
 
 const PRIVATE: &[&str] = &["bookmarks", "history"];
 
+/// All of them, from tools.json: [name, what it does, whether it only looks, its arguments, those it needs].
 fn tools() -> Value {
-    let tool = |name: &str, about: &str, looks: bool, fields: Value, needs: &[&str]| {
+    let number = r#"{ "type": "integer", "description": "The element's number in the page's text" }"#;
+    let reply = r#"{ "type": "string", "description": "What to answer if this makes the page ask something in a pop-up: \"yes\", or the text for its field. Without it: no" }"#;
+    let list: Vec<[Value; 5]> = serde_json::from_str(&page!("tools.json").replace("\"NUMBER\"", number).replace("\"REPLY\"", reply)).unwrap_or_default();
+    let tool = |[name, about, looks, fields, needs]: [Value; 5]| {
         json!({
             "name": name, "description": about, "annotations": { "readOnlyHint": looks, "openWorldHint": true },
             "inputSchema": { "type": "object", "properties": fields, "required": needs, "additionalProperties": false },
         })
     };
-    let number = json!({ "type": "integer", "description": "The element's number in the page's text" });
-    let reply = json!({ "type": "string", "description": "What to answer if this makes the page ask something in a pop-up: \"yes\", or the text for its field. Without it: no" });
-    json!([
-        tool("open", "Go to a web address, or search the web with other words. Gives the page's text.", false, json!({
-            "url": { "type": "string", "description": "An address like example.com or http://localhost:3000, or words to search for" },
-            "new_tab": { "type": "boolean", "description": "Keep the current page open too" },
-        }), &["url"]),
-        tool("read", "The current page's text, with a number on everything that can be clicked or typed in.", true, json!({
-            "from": { "type": "integer", "description": "Skip this many characters, to read on in a long page" },
-            "links": { "type": "boolean", "description": "Also give the addresses links lead to" },
-        }), &[]),
-        tool("click", "Click an element by its number, or a place on the page by x and y in the screenshot.", false, json!({
-            "ref": number, "x": { "type": "number" }, "y": { "type": "number" }, "how": { "type": "string", "enum": ["double", "right"], "description": "Another kind of click than the usual one" }, "answer": reply,
-        }), &[]),
-        tool("type", "Put text in a field, in place of what's there, or choose from a list.", false, json!({
-            "ref": number, "text": { "type": "string" }, "enter": { "type": "boolean", "description": "Press Enter after" }, "answer": reply,
-        }), &["ref", "text"]),
-        tool("fill", "Fill in several fields at once, each as type does: text, a choice from a list, or on/off for a box.", false, json!({
-            "fields": { "type": "array", "items": { "type": "object", "properties": { "ref": number, "text": { "type": "string" } }, "required": ["ref", "text"], "additionalProperties": false } },
-            "enter": { "type": "boolean", "description": "Press Enter after, in the last one" }, "answer": reply,
-        }), &["fields"]),
-        tool("upload", "Give files to the page's file field. Only files from the folder the user picked for this.", false, json!({
-            "files": { "type": "array", "items": { "type": "string" }, "description": "Their names in that folder" },
-            "ref": { "type": "integer", "description": "The field, or the button or box for it. Without it: the page's first" },
-        }), &["files"]),
-        tool("hover", "Put the mouse over an element, for menus and hints that show then.", false, json!({ "ref": number }), &["ref"]),
-        tool("drag", "Drag an element onto another, or by a distance in pixels: cards, sliders, lists to sort.", false, json!({
-            "ref": number, "to_ref": { "type": "integer" }, "by_x": { "type": "number" }, "by_y": { "type": "number" },
-        }), &["ref"]),
-        tool("press", "Press a key where the keyboard is.", false, json!({
-            "key": { "type": "string", "description": "Enter, Escape, Tab, Space, Backspace, Delete, ArrowDown, PageDown, Home, End, F5, a letter… with Control+, Shift+, Alt+ or Meta+ before it" }, "answer": reply,
-        }), &["key"]),
-        tool("scroll", "Scroll the page, which makes some pages load more, or scroll to an element.", true, json!({
-            "to": { "type": "string", "enum": ["down", "up", "top", "bottom"] }, "ref": number,
-        }), &[]),
-        tool("go", "Back, forward, or load the page again.", false, json!({ "to": { "type": "string", "enum": ["back", "forward", "reload"] } }), &["to"]),
-        tool("wait", "Wait until the page has a text, or for some seconds.", true, json!({
-            "text": { "type": "string" }, "seconds": { "type": "number", "description": "At most this long: 10 unless you say, up to 30" },
-        }), &[]),
-        tool("screenshot", "A picture of the page, for what its text doesn't tell.", true, json!({ "full": { "type": "boolean", "description": "The whole page, not only the part in the window" } }), &[]),
-        tool("find", "Where a page has some words: those lines only, with their numbers. For long pages.", true, json!({ "text": { "type": "string" } }), &["text"]),
-        tool("errors", "What went wrong in the page since it opened: script errors, console.error, and what didn't load. For testing a site.", true, json!({}), &[]),
-        tool("size", "Show sites another screen: a size, a phone, dark or light. Stays for every page; without arguments it's back to normal.", false, json!({
-            "width": { "type": "integer" }, "height": { "type": "integer" }, "phone": { "type": "boolean" }, "dark": { "type": "boolean" },
-        }), &[]),
-        tool("save_pdf", "Save the page as a PDF in the user's downloads folder.", false, json!({}), &[]),
-        tool("translate", "The page's text in another language, translated on the user's computer. For a language you don't know yourself.", true, json!({
-            "to": { "type": "string", "description": "A language or its code: English, fr" },
-            "from": { "type": "string", "description": "The page's language, if it says none or the wrong one" },
-            "skip": { "type": "integer", "description": "Skip this many characters, to go on in a long page" },
-        }), &["to"]),
-        tool("run_script", "Run JavaScript in the page: an expression, or lines with return. May use await. Gives the result as JSON.", false, json!({ "code": { "type": "string" } }), &["code"]),
-        tool("tabs", "The open tabs, after switching to one or closing one if asked.", false, json!({ "switch": { "type": "integer" }, "close": { "type": "integer" } }), &[]),
-        tool("open_for_user", "Open a page in the user's own Nook, in front of them: to hand over what you found.", false, json!({ "url": { "type": "string", "description": "Without it: the current page" } }), &[]),
-        tool("bookmarks", "The user's bookmarks, or those with some words in them.", true, json!({ "text": { "type": "string" } }), &[]),
-        tool("history", "Pages the user visited, newest first, or those with some words in their title or address.", true, json!({ "text": { "type": "string" } }), &[]),
-        tool("show", "Show the browser's window to the user, so they can sign in or solve a captcha themselves, or hide it again.", false, json!({ "visible": { "type": "boolean" } }), &["visible"]),
-    ])
+    list.into_iter().map(tool).collect()
 }
 
 /// The AI's side: runs on the thread that reads its messages, and has the pages' thread do things.
@@ -908,7 +863,7 @@ impl Agent {
 
     fn save_pdf(&self) -> Result<Vec<Value>, String> {
         let title = self.page("read", &json!({}))?["title"].as_str().unwrap_or_default().to_string();
-        let dir = downloads::place(&store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default());
+        let dir = downloads::place(&Settings::saved());
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = unique(&dir, file_name(&title).as_ref());
         let to = path.clone();
@@ -1070,6 +1025,9 @@ impl Agent {
     fn call(&self, name: &str, args: &Value) -> Result<Vec<Value>, String> {
         if !allowed() {
             return Err(OFF.into());
+        }
+        if exposed() {
+            return Err("The user now hides their IP address or uses another proxy, and this Nook started before that. Ask them to restart their AI app, or its “nook” MCP server.".into());
         }
         let said = |key: &str| args[key].as_str().ok_or_else(|| format!("“{key}” is missing."));
         match name {

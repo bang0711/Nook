@@ -300,12 +300,12 @@ pub fn webkit_rules(rules: &Rules, aggressive: bool) -> Vec<String> {
     // Web pages only, not Nook's own. WebKit skips any selector it can't parse, one rule each.
     let hide = |s: &str, on: &str| format!(r#"{{"trigger":{{"url-filter":"^https?://"{on}}},"action":{{"type":"css-display-none","selector":{}}}}}"#, text(s));
     let all_shown: Vec<_> = rules.net.iter().filter_map(|l| filters::shows_all(l)).map(|d| format!("*{d}")).collect();
-    let but = if all_shown.is_empty() { Vec::new() } else { vec![format!(r#"{{"trigger":{{"url-filter":".*","if-domain":{}}},"action":{{"type":"ignore-previous-rules"}}}}"#, serde_json::json!(all_shown))] };
+    let but = if all_shown.is_empty() { Vec::new() } else { vec![format!(r#"{{"trigger":{{"url-filter":".*","if-domain":{}}},"action":{{"type":"ignore-previous-rules"}}}}"#, json!(all_shown))] };
     // shortcut: a site's own "#@#" is left out, as WebKit can't show one thing again; such a rule for the same site is rare.
     let sites = rules.sites.iter().filter(|l| !l.contains("#@#")).filter_map(|l| l.split_once("##")).filter_map(|(on, selector)| {
         let on: Vec<_> = on.split(',').filter(|d| !d.is_empty() && !d.ends_with(".*")).collect();
         let named = !on.is_empty() && on.iter().all(|d| !d.starts_with('~')); // WebKit can't have both
-        named.then(|| hide(selector, &format!(r#","if-domain":{}"#, serde_json::json!(on.iter().map(|d| format!("*{d}")).collect::<Vec<_>>()))))
+        named.then(|| hide(selector, &format!(r#","if-domain":{}"#, json!(on.iter().map(|d| format!("*{d}")).collect::<Vec<_>>()))))
     });
     // An exception only undoes what's in the same list as it, so each gets them all.
     let lists = |rules: Vec<String>, last: &[String]| rules.chunks(50_000 - last.len()).map(|chunk| format!("[{}]", chunk.iter().chain(last).map(String::as_str).collect::<Vec<_>>().join(","))).collect::<Vec<_>>();
@@ -326,7 +326,7 @@ pub fn hide_script() -> Option<String> {
     // Nook's own pages aren't hidden from.
     let pages = crate::INTERNAL_PAGES.join("|");
     // Not on sites with Shields down (as they were when the tab opened: the Shields switch reopens its tab).
-    let down = serde_json::json!(DOWN.read().ok()?.iter().chain(but).collect::<Vec<_>>());
+    let down = json!(DOWN.read().ok()?.iter().chain(but).collect::<Vec<_>>());
     Some(format!("(() => {{ const h = location.hostname; if (/^nook\\.({pages})$/.test(h) || {down}.some((s) => h === s || h.endsWith('.' + s))) return; {} }})()", style(all)))
 }
 

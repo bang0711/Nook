@@ -377,7 +377,7 @@ pub(crate) fn watch_end(view: &WebView, proxy: &EventLoopProxy<Msg>) {
             (url, path)
         };
         let proxy = proxy.clone();
-        std::thread::spawn(move || {
+        crate::spawn(move || {
             let (mut before, mut missing) = (0, 0);
             while missing < 10 {
                 std::thread::sleep(Duration::from_secs(1));

@@ -104,7 +104,7 @@ impl Vault {
         static WRITER: OnceLock<Sender<String>> = OnceLock::new();
         let writer = WRITER.get_or_init(|| {
             let (tx, rx) = channel::<String>();
-            std::thread::spawn(move || {
+            crate::spawn(move || {
                 while let Ok(mut text) = rx.recv() {
                     while let Ok(newer) = rx.try_recv() {
                         text = newer;
@@ -116,7 +116,21 @@ impl Vault {
             });
             tx
         });
-        let _ = writer.send(json!({ "logins": self.logins, "never": self.never, "keys": self.keys }).to_string());
+        let _ = writer.send(self.to_json().to_string());
+    }
+
+    pub(crate) fn to_json(&self) -> Value {
+        json!({ "logins": self.logins, "never": self.never, "keys": self.keys })
+    }
+
+    /// Another Nook's, from its to_json(), instead of these. Written when this returns.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn replace(&mut self, with: Value) -> Result<(), String> {
+        let mut new = Vault::new();
+        new.loaded(Ok(with));
+        keystore::write(&new.to_json().to_string())?;
+        *self = new;
+        Ok(())
     }
 
     /// Logins from a CSV file (Chrome, Brave, Edge, Firefox, Bitwarden exports). Returns how many were new or changed.
@@ -158,7 +172,7 @@ impl Vault {
 
 /// Reads the keystore on a thread (it can be slow, or ask you to unlock it) and reports to the event loop.
 pub(crate) fn load(proxy: EventLoopProxy<Msg>) {
-    std::thread::spawn(move || {
+    crate::spawn(move || {
         let result = keystore::read().and_then(|text| match text {
             None => Ok(json!({})),
             Some(t) => serde_json::from_str(&t).map_err(|e| format!("saved passwords are unreadable ({e})")),

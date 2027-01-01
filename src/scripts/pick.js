@@ -1,6 +1,6 @@
 // Every <select> becomes a dropdown (see .pick): the button opens a list of the select's options; picking one
 // sets the select and fires its 'change', so the page's own code only knows the select. Its options
-// changed: send it a 'change'. Settings and Bookmarks (pages.rs puts this where they say PICK).
+// changed: send it a 'change'. Settings and Bookmarks.
 // A long one, such as the languages, has a search box on top. It only hides rows here: nothing typed there leaves the page.
 const LONG = 20;
 const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim(); // "espanol" finds "Español"

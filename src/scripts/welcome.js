@@ -1,12 +1,5 @@
 // Filled in by pages.rs: { sources: [{ id, name, logo }] (browsers found here), engines: [{ id, name, logo }], search }.
 const STATE = /*STATE*/{};
-const send = (m) => window.ipc.postMessage(m);
-const $ = (id) => document.getElementById(id);
-function el(tag, props, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
 const STEPS = ['hello', 'import', 'search', 'done'];
 const BROWSER = '<svg class="glyph" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18"/></svg>';
 $('hello').querySelector('.logo').src = document.querySelector('link[rel="icon"]').href;
@@ -28,6 +21,9 @@ const radios = (box, name, items, checked, onPick) => {
     box.append(el('label', { className: 'choice' }, logo, el('span', { textContent: item.name }), input));
   }
 };
+
+if (/Win/.test(navigator.platform)) $('from-nook').hidden = false;
+$('from-nook').querySelector('a').href = location.href.replace(/welcome\/?.*$/, 'settings/#import-profile');
 
 // Import: the browsers found on this computer, the first picked.
 radios($('sources'), 'source', STATE.sources || [], STATE.sources?.[0]?.id, () => { $('import-status').textContent = ''; });

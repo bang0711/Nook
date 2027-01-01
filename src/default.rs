@@ -17,7 +17,7 @@ pub fn make() {
 }
 
 #[cfg(target_os = "windows")]
-pub use system::register;
+pub use system::{unregister, write};
 
 #[cfg(target_os = "windows")]
 mod system {
@@ -25,19 +25,20 @@ mod system {
         Win32::{
             System::{
                 Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
-                Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW},
+                Registry::{HKEY_CURRENT_USER, RegDeleteKeyValueW},
             },
             UI::{
                 Shell::{AL_EFFECTIVE, AT_URLPROTOCOL, ApplicationAssociationRegistration, IApplicationAssociationRegistration, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW},
                 WindowsAndMessaging::SW_SHOWNORMAL,
             },
         },
-        core::{HSTRING, PCWSTR, w},
+        core::{HSTRING, w},
     };
 
-    /// What Windows knows Nook's links and pages by. The uninstaller removes these keys (Cargo.toml's preinstall-section).
+    /// What Windows knows Nook's links and pages by.
     const ID: &str = "NookHTML";
     const CLIENT: &str = r"Software\Clients\StartMenuInternet\Nook";
+    const LIST: &str = r"Software\RegisteredApplications";
 
     pub fn is_default() -> Option<bool> {
         // SAFETY: COM calls on the UI thread, where wry has set COM up; Windows allocates the name and Nook frees it.
@@ -51,10 +52,10 @@ mod system {
     }
 
     pub fn make_default() -> Result<(), String> {
-        register(&std::env::current_exe().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        write("", &std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy()).map_err(|e| e.to_string())?;
+        changed();
         // SAFETY: plain calls with constant, 0-terminated strings.
         unsafe {
-            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
             // Windows 11 opens Nook's own entry, with "Set default" on top; Windows 10 the list of default apps.
             ShellExecuteW(None, w!("open"), w!("ms-settings:defaultapps?registeredAppUser=Nook"), None, None, SW_SHOWNORMAL);
         }
@@ -62,12 +63,8 @@ mod system {
     }
 
     /// Puts Nook in Windows' list of browsers, for this user. It doesn't make it the default.
-    pub fn register(exe: &std::path::Path) -> windows::core::Result<()> {
-        write("", &exe.to_string_lossy())
-    }
-
-    /// `under`: a key to write everything below, for the test.
-    pub(super) fn write(under: &str, exe: &str) -> windows::core::Result<()> {
+    /// `under`: a key to write everything below, for the tests.
+    pub fn write(under: &str, exe: &str) -> windows::core::Result<()> {
         let (class, about) = (format!(r"Software\Classes\{ID}"), format!(r"{CLIENT}\Capabilities"));
         let (icon, open) = (format!("{exe},0"), format!("\"{exe}\" \"%1\""));
         let values = [
@@ -88,14 +85,23 @@ mod system {
             (format!(r"{about}\FileAssociations"), ".htm", ID),
             (format!(r"{about}\FileAssociations"), ".html", ID),
             // Last: with this one Windows starts listing it.
-            (r"Software\RegisteredApplications".into(), "Nook", &about),
+            (LIST.into(), "Nook", &about),
         ];
-        for (key, name, value) in values {
-            let (key, name, value) = (HSTRING::from(format!("{under}{key}")), HSTRING::from(name), HSTRING::from(value));
-            // SAFETY: 0-terminated strings that outlive the call; the size covers the value and its 0, in bytes.
-            unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &name, REG_SZ.0, Some(PCWSTR(value.as_ptr()).0.cast()), (value.len() as u32 + 1) * 2) }.ok()?;
-        }
-        Ok(())
+        values.iter().try_for_each(|(key, name, value)| crate::setup::put(&format!("{under}{key}"), name, value))
+    }
+
+    /// The other way round, for uninstalling.
+    pub fn unregister(under: &str) {
+        // SAFETY: 0-terminated strings that outlive the call.
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(format!("{under}{LIST}")), w!("Nook")) };
+        crate::setup::forget(&format!("{under}{CLIENT}"));
+        crate::setup::forget(&format!(r"{under}Software\Classes\{ID}"));
+        changed();
+    }
+
+    fn changed() {
+        // SAFETY: a plain call: Windows looks at its list of programs again.
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     }
 }
 

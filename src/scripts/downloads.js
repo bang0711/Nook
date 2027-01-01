@@ -2,14 +2,6 @@
 // [{ id, name, url, done: null | true | false, cancelled, time }] newest first (time in seconds). Running ones also have
 // { detail, part: 0 to 1 or null, cancel }, which change as they go (window.__nookProgress).
 let DOWNLOADS = /*DOWNLOADS*/[];
-const send = (m) => window.ipc.postMessage(m);
-const $ = (id) => document.getElementById(id);
-function el(tag, props, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-const icon = (html) => Object.assign(document.createElement('span'), { innerHTML: html }).firstChild;
 const dayName = (d) => {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const days = Math.round((today - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
@@ -44,9 +36,9 @@ function show() {
     if (d.done === false) file.append(el('span', { className: 'state', textContent: d.cancelled ? 'Cancelled' : 'Failed' }));
     if (d.done === false && /^https?:\/\//.test(d.url)) file.append(el('button', { className: 'text', type: 'button', textContent: 'Retry', onclick: () => send('retry:' + d.id) }));
     if (d.done) file.append(el('button', { className: 'text', type: 'button', textContent: 'Show in folder', onclick: () => send('reveal:' + d.id) }));
-    const card = el('section', { className: 'card' + (d.done === false ? ' failed' : '') }, el('span', { className: 'kind', ariaHidden: 'true' }, icon(FILE)), file);
+    const card = el('section', { className: 'card' + (d.done === false ? ' failed' : '') }, el('span', { className: 'kind', ariaHidden: 'true' }, svg(FILE)), file);
     if (d.done !== null) {
-      const remove = el('button', { className: 'icon', type: 'button', title: 'Remove from list', ariaLabel: 'Remove ' + d.name + ' from the list' }, icon(X));
+      const remove = el('button', { className: 'icon', type: 'button', title: 'Remove from list', ariaLabel: 'Remove ' + d.name + ' from the list' }, svg(X));
       remove.onclick = () => send('forget-download:' + d.id);
       card.append(remove);
     }

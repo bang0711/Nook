@@ -2,18 +2,6 @@
 // sites.json. The rest of the history comes right after (__nookOlder).
 const HISTORY = /*HISTORY*/[];
 const ICONS = /*ICONS*/{};
-const send = (m) => window.ipc.postMessage(m);
-const $ = (id) => document.getElementById(id);
-function el(tag, props, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-const svg = (html) => Object.assign(document.createElement('span'), { innerHTML: html }).firstChild;
-const GLOBE = '<svg class="fav" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c-2 2-2 11 0 13M8 1.5c2 2 2 11 0 13"/></svg>';
-const DOTS = '<svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="8" cy="12.5" r=".8"/></svg>';
-const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
-const origin = (u) => { try { return new URL(u).origin + '/'; } catch { return ''; } };
 const dayName = (d) => {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const days = Math.round((today - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
@@ -64,7 +52,7 @@ function draw(count) {
     box.onchange = () => { box.checked ? picked.add(e.url) : picked.delete(e.url); box.parentNode.classList.toggle('picked', box.checked); bar(); };
     // The page's own icon (saved with the entry), else its site's from the start page's list.
     const icon = [e.icon, ICONS[origin(e.url)]].find((i) => typeof i === 'string' && /^(https?:|data:image\/)/.test(i));
-    const fav = icon ? el('img', { className: 'fav', src: icon, alt: '', onerror() { this.replaceWith(svg(GLOBE)); } }) : svg(GLOBE);
+    const fav = siteIcon(icon);
     const more = el('button', { className: 'icon', type: 'button', title: 'More actions', ariaLabel: 'More actions for ' + name, ariaHasPopup: 'menu' });
     more.append(svg(DOTS));
     more.onclick = (ev) => { ev.stopPropagation(); openMenu(more, e); };

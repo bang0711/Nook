@@ -216,12 +216,17 @@ pub(crate) struct Host {
     pub(crate) fixed: gtk::Fixed,
 }
 
+/// Nook's, for the taskbar.
+pub(crate) fn icon() -> Option<Icon> {
+    Icon::from_rgba(miniz_oxide::inflate::decompress_to_vec(packed!("icon-64.rgba")).ok()?, 64, 64).ok()
+}
+
 impl Host {
     fn new(target: &EventLoopWindowTarget<Msg>, private: bool, theme: Option<Theme>, torn: Option<&tear::Place>) -> Host {
         let mut window = WindowBuilder::new()
             .with_theme(theme)
             .with_title(if private { "Nook Private" } else { "Nook" })
-            .with_window_icon(Icon::from_rgba(include_bytes!("../assets/icon-64.rgba").to_vec(), 64, 64).ok())
+            .with_window_icon(icon())
             .with_inner_size(tao::dpi::LogicalSize::new(1200.0, 800.0))
             .with_min_inner_size(tao::dpi::LogicalSize::new(640.0, 400.0))
             // No OS title bar: toolbar.html draws the window buttons and is what you drag it by (macOS: see below).
@@ -291,7 +296,15 @@ impl Host {
         #[cfg(target_os = "linux")]
         {
             use webkit2gtk::{SettingsExt, WebViewExt};
-            use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
+            use wry::{ProxyConfig, ProxyEndpoint, WebViewBuilderExtUnix, WebViewExtUnix};
+            // shortcut: localhost goes through it too (Windows leaves that out); WebKit can, but wry gives no way to say so.
+            let builder = match STARTUP.get().and_then(Settings::proxy_url).and_then(|p| p.split_once("://")).and_then(|(kind, at)| Some((kind, at.rsplit_once(':')?))) {
+                Some((kind, (host, port))) => {
+                    let end = ProxyEndpoint { host: host.into(), port: port.into() };
+                    builder.with_proxy_config(if kind == "http" { ProxyConfig::Http(end) } else { ProxyConfig::Socks5(end) })
+                }
+                None => builder,
+            };
             let view = builder.build_gtk(&self.fixed)?;
             // WebKit's back/forward cache, off as on Windows (below). WebKitGTK has no GPU memory cap.
             if let Some(settings) = WebViewExt::settings(&view.webview()) {
@@ -302,7 +315,7 @@ impl Host {
         // Windows: the engine switches, only read when the first window starts it (engine()). wry's own defaults (msWebOOUI, msPdfOOUI, msSmartScreenProtection, autoplay) are repeated here.
         // BackForwardCache: a tab no longer keeps the page you left alive for Back; Back reloads it instead.
         // force-gpu-mem-available-mb: each page keeps at most this much already drawn (Chromium's own is 512+).
-        // force-webrtc-ip-handling-policy, secure DNS, SmartScreen (msSmartScreenProtection, off unless Safe Browsing
+        // webrtc-ip-handling-policy, secure DNS, SmartScreen (msSmartScreenProtection, off unless Safe Browsing
         // is on) and jitless (no JavaScript optimization): settings as Nook started (STARTUP).
         #[cfg(target_os = "windows")]
         let builder = {
@@ -321,8 +334,10 @@ impl Host {
                 if start.cookies == "third_party" {
                     args += " --test-third-party-cookie-phaseout";
                 }
-                if start.webrtc != "default" {
-                    args += &format!(" --force-webrtc-ip-handling-policy={}", start.webrtc);
+                if let Some(proxy) = start.proxy_url() {
+                    args += &format!(" {}", store::proxy_switches(proxy));
+                } else if start.webrtc != "default" {
+                    args += &format!(" --webrtc-ip-handling-policy={}", start.webrtc);
                 }
                 if let Some(dns) = store::dns_switches(&start.dns, &start.dns_custom) {
                     args += &format!(" {dns}");
@@ -502,6 +517,8 @@ pub(crate) struct Win {
     pub(crate) overlay_seq: u32,
     /// The overlay shows the downloads bubble, which redraws as downloads change.
     pub(crate) bubble: bool,
+    /// It shows the "Hide my IP" panel, which redraws as Tor gets on.
+    pub(crate) ip_card: bool,
     /// The overlay shows the saved logins under a page's login field (menus.rs's login_list).
     pub(crate) logins: bool,
     /// Where the Shields button's right edge is, so its panel stays put when its switch redraws it.
@@ -623,7 +640,7 @@ impl Win {
         host.place_buttons(on_top);
         let bar = Win::bar(&host, s, private, torn.is_none())?;
         let space = s.settings.space(0);
-        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), others: Vec::new(), older: Default::default(), #[cfg(target_os = "windows")] bar_keys: torn.is_none(), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, side: s.settings.sidebar_width, painted: RefCell::default(), on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
+        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, ip_card: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), others: Vec::new(), older: Default::default(), #[cfg(target_os = "windows")] bar_keys: torn.is_none(), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, side: s.settings.sidebar_width, painted: RefCell::default(), on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
     }
 
     fn bar(host: &Host, s: &mut Shared, private: bool, focused: bool) -> wry::Result<WebView> {
@@ -846,7 +863,7 @@ impl Win {
             return false;
         }
         let (proxy, id) = (s.proxy.clone(), self.id());
-        std::thread::spawn(move || {
+        crate::spawn(move || {
             std::thread::sleep(Duration::from_millis(LEAVE_MS));
             let _ = proxy.send_event(Msg::Exit(id));
         });
@@ -865,13 +882,28 @@ impl Win {
 
     /// The same, or with `peek` over that tab.
     pub(crate) fn open_as(&mut self, s: &mut Shared, opener: Option<u32>, url: &str, peek: bool) -> wry::Result<()> {
+        let id = self.add(s, opener, url, peek)?;
+        self.select(s, self.tabs.iter().position(|t| t.id == id).unwrap_or(0))
+    }
+
+    /// A link in tab `opener`, in a new tab: `behind` loads it while you stay where you are.
+    pub(crate) fn open_link(&mut self, s: &mut Shared, opener: u32, url: &str, behind: bool) -> wry::Result<()> {
+        if !behind {
+            return self.open_from(s, Some(opener), url);
+        }
+        self.add(s, Some(opener), url, false)?;
+        self.render(s)
+    }
+
+    /// Makes a tab, hidden, and gives its id.
+    fn add(&mut self, s: &mut Shared, opener: Option<u32>, url: &str, peek: bool) -> wry::Result<u32> {
         let (group, space) = self.tabs.iter().find(|t| Some(t.id) == opener).map_or((None, self.space), |t| (t.group, t.space));
         let mut tab = Tab { zoom: s.zoom(self.private, url), opener, peek, group, space, ..Tab::new(s.next_tab, url) };
         let id = tab.id;
         s.next_tab += 1;
         tab.view = Some(self.build_view(s, id, url, tab.zoom, tab.blocked.clone())?);
         self.reorder(|tabs, _| tabs.insert(opener.map_or(tabs.len(), |o| beside(tabs, o)), tab));
-        self.select(s, self.tabs.iter().position(|t| t.id == id).unwrap_or(0))
+        Ok(id)
     }
 
     pub(crate) fn build_view(&mut self, s: &mut Shared, id: u32, url: &str, zoom: f64, blocked: Blocked) -> wry::Result<WebView> {
@@ -926,6 +958,18 @@ impl Win {
         if dnt {
             builder = builder.with_initialization_script_for_main_only(DNT_JS, false);
         }
+        if s.settings.gpc {
+            builder = builder.with_initialization_script_for_main_only(GPC_JS, false);
+        }
+        let clean = s.settings.clean_links;
+        // WebKit asks about frames' addresses too, and doesn't say which are, so there a page is cleaned as it opens: its
+        // scripts don't see the trackers, but after a click in the same tab its server did.
+        let cleaned = store::clean_link(url).filter(|_| clean && cfg!(not(target_os = "windows")));
+        let url = cleaned.as_deref().unwrap_or(url);
+        #[cfg(not(target_os = "windows"))]
+        if clean {
+            builder = builder.with_initialization_script(format!("(() => {{ const T = {}; {CLEAN_JS} }})()", json!(store::TRACKERS)));
+        }
         let (debounce, amp, p5) = (s.settings.debounce, s.settings.amp, s.proxy.clone());
         let secure = s.settings.secure_connections.clone();
         let doh = store::doh_template(&s.settings.dns, &s.settings.dns_custom).map(String::from);
@@ -954,9 +998,11 @@ impl Win {
                 .with_ipc_handler(move |req| drop(p4.send_event(Msg::Page(id, req.into_body()))))
                 // "Auto-redirect tracking URLs" and Google's AMP viewer: go straight to where the link leads.
                 // Then "Always use secure connections" (secure.rs).
-                .with_navigation_handler(move |url| match store::skip_redirect(&url, debounce, amp) {
-                    Some(target) => p5.send_event(Msg::Redirect(id, target)).is_err(),
-                    None => secure::check(&url, &secure, doh.as_deref(), id, &p5),
+                .with_navigation_handler(move |url| {
+                    if let Some(target) = store::skip_redirect(&url, debounce, amp) {
+                        return p5.send_event(Msg::Redirect(id, target)).is_err();
+                    }
+                    secure::check(&url, &secure, doh.as_deref(), id, &p5)
                 })
                 .with_on_page_load_handler(move |e, _| drop(p1.send_event(Msg::Load(id, matches!(e, PageLoadEvent::Started)))))
                 .with_document_title_changed_handler(move |t| drop(p2.send_event(Msg::Title(id, t))))
@@ -985,8 +1031,26 @@ impl Win {
                 }
             });
             status_bubble(&view);
-            if dnt {
-                do_not_track(&view);
+            shields::install(&view, &s.settings);
+            if clean {
+                // Only links to another site: in its own, a site may need its trackers.
+                // Where the tab is, and what it was last cleaned to: a site that sends you back to the address with trackers gets its way.
+                // Addresses that loaded with theirs keep them, or Back would open a new page instead and get stuck there.
+                let (here, last, kept) = (RefCell::new(String::new()), RefCell::new((String::new(), std::time::Instant::now())), RefCell::new(Vec::new()));
+                let p12 = s.proxy.clone();
+                before_page(&view, move |url, form| {
+                    if !form && !kept.borrow().contains(&url) && let Some(target) = store::clean_link(&url) {
+                        if !store::same_site(&here.borrow(), &url) {
+                            let (was, when) = last.replace((target.clone(), std::time::Instant::now()));
+                            if was != target || when.elapsed() > Duration::from_secs(5) {
+                                return p12.send_event(Msg::Redirect(id, target)).is_err();
+                            }
+                        }
+                        kept.borrow_mut().push(url.clone());
+                    }
+                    here.replace(url);
+                    true
+                });
             }
         }
         // Only now, so the filters above see the page's first request.
@@ -1108,7 +1172,7 @@ impl Win {
                 }
                 // A page too busy to answer: show it as it is.
                 let late = s.proxy.clone();
-                std::thread::spawn(move || {
+                crate::spawn(move || {
                     std::thread::sleep(Duration::from_millis(400));
                     let _ = late.send_event(Msg::Drawn(id));
                 });
@@ -1167,7 +1231,7 @@ impl Win {
     pub(crate) fn picture_soon(&self, s: &Shared) {
         let (Some(tab), true) = (self.tabs.get(self.active), self.takes_pictures(s)) else { return };
         let (proxy, id) = (s.proxy.clone(), tab.id);
-        std::thread::spawn(move || {
+        crate::spawn(move || {
             std::thread::sleep(Duration::from_millis(500));
             let _ = proxy.send_event(Msg::Picture(id));
         });
@@ -1446,7 +1510,7 @@ impl Win {
     pub(crate) fn render_soon(&self, s: &Shared) {
         if !self.drawing.replace(true) {
             let (proxy, id) = (s.proxy.clone(), self.id());
-            std::thread::spawn(move || {
+            crate::spawn(move || {
                 std::thread::sleep(Duration::from_millis(30));
                 let _ = proxy.send_event(Msg::Draw(id));
             });
@@ -1514,6 +1578,7 @@ impl Win {
             "bookmarked": s.bookmarks.iter().any(|b| b["url"] == url.as_str()),
             "translate": self.translate_state(s, active),
             "store": s.extensions.store_button(&url).filter(|_| !self.private),
+            "tor": tor::HERE.then(tor::now),
             // The Shields button, for websites only.
             "shields": (is_web(&url) && internal(&url).is_none()).then(|| json!({
                 "site": store::host(&url).unwrap_or(""),
@@ -1670,7 +1735,10 @@ impl Win {
             }
             "go" => {
                 let target = match arg.trim().strip_prefix("nook://") {
-                    Some(name) => page(internal(&page(name.trim_end_matches('/'))).unwrap_or("newtab")),
+                    Some(name) => match moved(&page(name.trim_end_matches('/'))) {
+                        url if url == EXTENSIONS => url,
+                        url => page(internal(&url).unwrap_or("newtab")),
+                    },
                     None => s.settings.go_url(arg, self.private),
                 };
                 self.hide_overlay()?;
@@ -1693,11 +1761,7 @@ impl Win {
             "open" | "search" => {
                 let url = if cmd == "open" { arg.to_string() } else { store::to_url(arg, s.settings.search_url(self.private)) };
                 if is_web(&url) {
-                    let back = self.active; // still its place: the new one goes after it
-                    self.open_from(s, Some(self.tabs[back].id), &url)?;
-                    if cmd == "open" {
-                        self.select(s, back)?;
-                    }
+                    self.open_link(s, self.tabs[self.active].id, &url, cmd == "open")?;
                 }
             }
             "print" => self.active_view().map_or(Ok(()), |v| v.print())?,

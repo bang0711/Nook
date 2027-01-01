@@ -171,16 +171,16 @@ impl Rule<'_> {
             if filter.is_empty() {
                 filter.push_str(".*");
             }
-            let mut trigger = serde_json::json!({ "url-filter": filter, "resource-type": kinds });
+            let mut trigger = json!({ "url-filter": filter, "resource-type": kinds });
             if let Some(third) = self.third {
-                trigger["load-type"] = serde_json::json!([if third { "third-party" } else { "first-party" }]);
+                trigger["load-type"] = json!([if third { "third-party" } else { "first-party" }]);
             }
             match (on.is_empty(), off.is_empty()) {
                 (false, _) => trigger["if-domain"] = on.clone().into(),
                 (_, false) => trigger["unless-domain"] = off.clone().into(),
                 _ => {}
             }
-            serde_json::json!({ "trigger": trigger, "action": { "type": if self.except { "ignore-previous-rules" } else { "block" } } }).to_string()
+            json!({ "trigger": trigger, "action": { "type": if self.except { "ignore-previous-rules" } else { "block" } } }).to_string()
         }).collect()
     }
 }

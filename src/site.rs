@@ -167,7 +167,7 @@ impl App {
         t.sounds += 1;
         if !playing {
             let (proxy, sounds) = (self.s.proxy.clone(), t.sounds);
-            std::thread::spawn(move || {
+            crate::spawn(move || {
                 std::thread::sleep(SPEAKER_STAYS);
                 let _ = proxy.send_event(Msg::Quiet(tab, sounds));
             });

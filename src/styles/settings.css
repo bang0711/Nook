@@ -1,7 +1,7 @@
 /* Like Brave, the side menu shows one section at a time; a search shows matching rows from all of them. */
 section { display: none; scroll-margin-top: 84px; } /* the top bar and the room under it */
 body:not(.searching) section.on, body.searching section.match { display: block; }
-body.searching .row:not(.match) { display: none; }
+body.searching :is(.row, .ext):not(.match) { display: none; }
 body.searching .row { border-top: 0; }
 body.searching .row.match ~ .row.match { border-top: 1px solid var(--line); }
 section h2 { margin: 0 0 12px; font-size: 20px; }
@@ -17,6 +17,8 @@ button.row { width: 100%; height: auto; border: 0; border-radius: 0; background:
 button.row:hover { background: var(--hover); }
 button.row:focus-visible { outline-offset: -2px; }
 .row select { max-width: 240px; }
+.row:has(> #webrtc) { flex-wrap: wrap; justify-content: flex-end; } /* its names are long: below the text in a narrow window */
+.row:has(> #webrtc) > div { min-width: 200px; }
 /* The custom address gets its own line under the row, lined up with the text (18px icon + 16px gap). */
 .row:is(.dns, .service) { flex-wrap: wrap; }
 .row > .service-box { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -31,9 +33,9 @@ button.row:focus-visible { outline-offset: -2px; }
 .pack-bar { flex: 1 0 100%; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .pack-bar > div { width: 0; height: 100%; border-radius: 2px; background: var(--ring); transition: width .2s linear; }
 .row > .dns-custom { flex: 1 0 100%; padding-left: 34px; }
-#dns-custom, .service-box input { width: 100%; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; }
-:is(#dns-custom, .service-box input):focus { outline: 2px solid var(--ring); outline-offset: -1px; }
-:is(#dns-custom, .service-box input)[aria-invalid=true] { border-color: var(--warn); }
+.dns-custom input, .service-box input { width: 100%; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; font-size: 13px; }
+:is(.dns-custom input, .service-box input):focus { outline: 2px solid var(--ring); outline-offset: -1px; }
+:is(.dns-custom input, .service-box input)[aria-invalid=true] { border-color: var(--warn); }
 .row p.bad { color: var(--warn); }
 /* Memory saver's sites: an add field, then the list, under the row's text. */
 .row.keep { flex-wrap: wrap; }
@@ -47,6 +49,7 @@ button.row:focus-visible { outline-offset: -2px; }
 .keep-list { margin: 6px 0 0; padding: 0; list-style: none; }
 .keep-list li { height: 38px; display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 12px; border-radius: 8px; }
 .keep-list li:hover { background: var(--hover); }
+.keep-list li > .logo { width: 18px; height: 18px; margin-right: 10px; }
 .keep-list li > code { min-width: 44px; padding: 2px 8px; border-radius: 6px; background: var(--tint); color: var(--ring); text-align: center; }
 .keep-list li > .name { flex: 1; min-width: 0; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fields label { display: block; margin-top: 12px; font-size: 13px; }
@@ -68,12 +71,8 @@ section h2 .back:hover { background: var(--hover); color: var(--text); }
 .row.sub:has(:disabled) { opacity: .5; }
 
 /* "Delete browsing data", Brave's dialog: a time range and what to delete. */
-dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 0; border-radius: 16px; background: var(--pop); color: var(--text); box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgb(0 0 0 / .3); }
-dialog::backdrop { background: rgb(0 0 0 / .4); }
-dialog[open] { animation: pop-in .18s cubic-bezier(.16, 1, .3, 1); }
-@keyframes pop-in { from { opacity: 0; transform: scale(.96); } }
-dialog form { padding: 20px 22px 18px; }
-dialog h3 { margin: 0 0 14px; font-size: 17px; font-weight: 650; }
+dialog { width: min(460px, calc(100vw - 32px)); }
+dialog h3 { margin-bottom: 14px; }
 .range { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .check { display: flex; align-items: flex-start; gap: 12px; padding: 12px 2px 0; cursor: pointer; }
 .check input { margin-top: 2px; }
@@ -88,17 +87,10 @@ button.change, #update-btn { height: 34px; padding: 0 16px; border-color: var(--
 button.change:hover, #update-btn:hover { background: var(--tint); }
 .logo { width: 22px; height: 22px; flex: none; object-fit: contain; }
 .choices { max-height: min(420px, 60vh); overflow-y: auto; margin: 0 -10px; }
-.choice { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px; border-radius: 10px; cursor: pointer; transition: background .15s; }
-.choice:hover { background: var(--hover); }
-.choice:has(:checked) { background: var(--tint); }
 .choice > div { flex: 1; min-width: 0; }
 .choice p { margin: 2px 0 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .choice.rec { margin-bottom: 6px; }
 .pill { flex: none; padding: 3px 10px; border-radius: 10px; background: var(--tint); color: var(--ring); font-size: 12px; font-weight: 600; }
-input[type=radio] { appearance: none; width: 18px; height: 18px; margin: 0; flex: none; display: grid; place-items: center; border: 2px solid var(--muted); border-radius: 50%; cursor: pointer; transition: border-color .15s; }
-input[type=radio]::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--ring); transform: scale(0); transition: transform .18s cubic-bezier(.16, 1, .3, 1); }
-input[type=radio]:checked { border-color: var(--ring); }
-input[type=radio]:checked::before { transform: scale(1); }
 #download-place { overflow-wrap: anywhere; }
 
 /* The accent colours, each in its own (accent.css). */
@@ -113,3 +105,56 @@ button.keys { min-width: 112px; font-size: 13px; font-variant-numeric: tabular-n
 button.keys.on { border-color: var(--ring); color: var(--ring); }
 .bad-line { margin: -6px 4px 14px; color: var(--warn); font-size: 13px; line-height: 1.5; }
 .bad-line:empty { display: none; }
+
+/* Settings › Extensions, and its question (#ask). */
+#extensions {
+  /* Under the title at once, as in the other sections: whichever of these shows first. */
+  > h2 + p[hidden] + p[hidden] + div > h3, > h2 + p[hidden] + p[hidden] + div[hidden] + div > h3 { margin-top: 0; }
+  .sub { margin: -4px 4px 12px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .error { margin: 0 0 20px; padding: 12px 18px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--warn); color: var(--warn); line-height: 1.5; }
+  .error.fine { box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
+  .ext + .ext { margin-top: 12px; }
+  .about { display: flex; align-items: flex-start; gap: 16px; padding: 18px; transition: opacity .2s; }
+  .kind { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 12px; background: var(--tint); color: var(--ring); }
+  .kind :is(svg, img) { width: 28px; height: 28px; }
+  .what { flex: 1; min-width: 0; }
+  .what p { margin: 3px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+  .what .from { margin-top: 6px; font-size: 12px; }
+  .name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+  .name strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .name span { color: var(--muted); font-size: 12px; }
+  .ext.off :is(.kind, .what) { opacity: .55; }
+
+  /* What it can do on the left, and what you can do with it on the right of the same line: opening the first goes under both. */
+  .foot { display: grid; padding: 6px 10px 6px 18px; border-top: 1px solid var(--line); }
+  .foot > * { grid-area: 1 / 1; }
+  .do { justify-self: end; align-self: start; display: flex; align-items: center; gap: 2px; }
+  .do svg { stroke-width: 1.3; }
+  .do [aria-pressed=true] { background: var(--tint); color: var(--ring); }
+  .do [aria-busy=true] svg { animation: turn .9s linear infinite; }
+  button.ask { height: 28px; margin-right: 6px; padding: 0 12px; border: 0; background: var(--tint); color: var(--ring); font-size: 13px; font-weight: 600; }
+  button.ask:hover { background: rgb(var(--accent) / .22); }
+  #list { container-type: inline-size; }
+  @container (max-width: 560px) { .foot > .do { grid-area: 2 / 1; justify-self: start; margin-left: -8px; } }
+  details { font-size: 13px; interpolate-size: allow-keywords; }
+  details::details-content { height: 0; opacity: 0; overflow: hidden; transition: height .24s cubic-bezier(.16, 1, .3, 1), opacity .18s ease, content-visibility .24s allow-discrete; }
+  details[open]::details-content { height: auto; opacity: 1; }
+  summary { width: fit-content; height: 32px; display: flex; align-items: center; gap: 10px; border-radius: 6px; color: var(--muted); cursor: pointer; transition: color .15s; }
+  summary::before { content: ''; width: 5px; height: 5px; margin: 0 1px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .24s cubic-bezier(.16, 1, .3, 1); }
+  details[open] summary::before { transform: rotate(45deg); }
+  summary:hover { color: var(--text); }
+  summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .reach { max-width: 200px; padding: 2px 9px; border-radius: 10px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .reach.all { background: var(--tint); box-shadow: none; color: var(--ring); }
+  @media (prefers-reduced-motion: reduce) { details::details-content, summary::before { transition: none; } }
+}
+body.searching #extensions > div:not(:has(.match)) { display: none; }
+:is(#extensions, #ask) {
+  ul { margin: 0; padding: 6px 8px 10px 0; list-style: none; overflow-wrap: anywhere; }
+  li { display: flex; gap: 10px; padding: 5px 0; line-height: 1.45; }
+  li svg { width: 16px; height: 16px; margin-top: 1px; color: var(--ring); stroke-width: 1.3; }
+}
+#ask { max-height: 80vh; overflow: auto; overflow-wrap: anywhere; }
+#ask ul { padding: 4px 0 0; }
+#ask ul:empty { display: none; }
+@keyframes turn { to { transform: rotate(1turn); } }

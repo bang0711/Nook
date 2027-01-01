@@ -1,4 +1,4 @@
-// In place of a site that couldn't be reached, at its address (platform::show_failed). Filled in by pages.rs: { url, why }.
+// In place of a site that couldn't be reached, at its address (platform::show_failed). Filled in by pages.rs: { url, why, proxy }.
 const STATE = /*STATE*/{};
 const $ = (id) => document.getElementById(id);
 const name = (() => { try { return new URL(STATE.url).host; } catch { return 'This page'; } })();
@@ -11,6 +11,7 @@ const WHY = {
 document.title = name;
 function draw() {
   [$('title').textContent, $('note').textContent] = WHY[navigator.onLine ? STATE.why : 'offline'] || WHY.down;
+  if (STATE.proxy) $('note').textContent = 'Nook goes through a proxy, so check that it’s running. Tor can take a minute to connect. You can turn it off in Settings › Privacy and security › Security.';
 }
 // Windows' engine has its own address for its error page, which this is written into.
 const go = () => location.protocol === 'chrome-error:' ? location.replace(STATE.url) : location.reload();

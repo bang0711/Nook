@@ -8,14 +8,21 @@ pub(crate) fn page(name: &str) -> String {
     format!("nook://{name}/")
 }
 
-/// Windows had them at http://nook.<name>/ until 2.0: a session saved by an older Nook.
+/// Settings, at its extensions.
+pub(crate) const EXTENSIONS: &str = "nook://settings/#extensions";
+
+/// For a session saved by an older Nook: Windows had its pages at http://nook.<name>/ until 2.0, and the extensions had
+/// their own until 2.4.1.
 pub(crate) fn moved(url: &str) -> String {
     let new = url.replacen("http://nook.", "nook://", 1);
+    if new.starts_with("nook://extensions/") {
+        return EXTENSIONS.into();
+    }
     if internal(&new).is_some() { new } else { url.to_string() }
 }
 
 /// Which of Nook's pages a URL is, if any.
-pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "extensions", "insecure", "crashed"];
+pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "insecure", "crashed"];
 
 pub(crate) fn internal(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix("nook://")?;
@@ -97,6 +104,11 @@ fn dns_logo(id: &str) -> Option<String> {
     Some(format!("data:image/png;base64,{}", store::base64(bytes)))
 }
 
+/// A flag for each of translate::LANGUAGES, {code: svg} (assets/flags, from github.com/HatScripts/circle-flags; its choice of country).
+fn flags() -> Value {
+    serde_json::from_str(&page!("flags.json")).unwrap_or_default()
+}
+
 /// The accent colour (Win::accent) for the page about to be made, so it doesn't start in another one.
 /// shortcut: a page reloaded in a window with another accent (a private one) has the wrong one until paint_page, moments later.
 pub(crate) static ACCENT: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -111,22 +123,29 @@ pub(crate) fn unpack(packed: &[u8]) -> String {
     miniz_oxide::inflate::decompress_to_vec(packed).ok().and_then(|text| String::from_utf8(text).ok()).unwrap_or_default()
 }
 
-/// `html`, one of Nook's pages, with the look they share.
-fn dress(html: &str) -> String {
+/// `html`, one of Nook's pages, with what they share; build.rs has put its own CSS and script in already.
+pub(crate) fn dress(html: &str) -> String {
     let accent = ACCENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let html = html.replacen(BASE_LINK, &format!("<style>\n{}</style>", page!("styles/base.css")), 1);
-    html.replacen("<html>", &format!("<html data-accent=\"{accent}\">"), 1).replacen("</head>", &format!("<style>\n{}</style>\n</head>", asset!("styles/accent.css")), 1)
+    let html = html.replacen(r#"href="../../assets/icon.svg""#, &format!("href=\"data:image/svg+xml;base64,{}\"", store::base64(page!("icon.svg").trim().as_bytes())), 1)
+        .replacen(r#"<link rel="stylesheet" href="../styles/base.css">"#, &format!("<style>\n{}</style>", page!("styles/base.css")), 1)
+        .replacen(r#"<script src="../scripts/page.js"></script>"#, &format!("<script>\n{}</script>", page!("scripts/page.js")), 1)
+        .replacen(r#"<script src="../scripts/pick.js"></script>"#, &format!("<script>\n{}</script>", page!("scripts/pick.js")), 1);
+    html.replacen("<html>", &format!("<html data-accent=\"{accent}\">"), 1).replacen("</head>", &format!("<style>\n{}</style>\n</head>", page!("styles/accent.css")), 1)
 }
 
 /// What a tab shows instead of a page that couldn't be reached (platform::show_failed). `why`: a key of WHY in failed.js.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn failed_page(url: &str, why: &str) -> String {
-    let state = json!({ "url": url, "why": why }).to_string().replace('<', "\\u003c");
+    let state = json!({ "url": url, "why": why, "proxy": STARTUP.get().is_some_and(|s| s.proxy_url().is_some()) }).to_string().replace('<', "\\u003c");
     dress(&page!("pages/failed.html")).replacen("/*STATE*/{}", &state, 1)
 }
 
-/// How a page asks for the look they share; build.rs has put its own CSS in already.
-const BASE_LINK: &str = r#"<link rel="stylesheet" href="../styles/base.css">"#;
+/// What Nook's own pages start their commands with (app.rs's page_message), new each run. A tab's address isn't proof enough: it can
+/// change before the page does, while a website is still the one talking.
+pub(crate) fn key() -> &'static str {
+    static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    KEY.get_or_init(|| format!("{:016x}{:016x} ", shields::random(), shields::random()))
+}
 
 /// Nook's own pages, with their data filled in. Data goes inside a <script>, so `<` is escaped. The markers are filled
 /// from the last in the file to the first, so a page titled like one can't be taken for it.
@@ -136,17 +155,17 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         return wry::http::Response::builder().header("Content-Type", "image/jpeg").body(picture.into()).expect("static headers are valid");
     }
     let data = |v: Value| v.to_string().replace('<', "\\u003c");
-    let list = |name: &str| store::file(name).map(|p| store::read_list(&p)).unwrap_or_default();
+    let list = store::saved_list;
     let html = match internal(uri) {
         Some("settings") => {
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
-            let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
+            let settings = Settings::saved();
             let webrtc: Vec<_> = store::WEBRTC.iter().map(|e| json!({ "id": e.0, "name": e.1 })).collect();
             // What the engine started with (it reads these switches only then), to say when a restart is due.
             let start = STARTUP.get().cloned().unwrap_or_default();
             let dns: Vec<_> = store::DNS.iter().map(|d| json!({ "id": d.0, "name": d.1, "policy": d.3, "logo": dns_logo(d.0) })).collect();
             let state = json!({
-                "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "languages": translate::LANGUAGES, "services": translate::SERVICES, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom, "safe_browsing": start.safe_browsing, "js_optimize": start.js_optimize, "cookies": start.cookies },
+                "settings": settings.to_json(), "engines": engines, "webrtc": webrtc, "dns": dns, "languages": translate::LANGUAGES, "flags": flags(), "services": translate::SERVICES, "started": { "webrtc": start.webrtc, "dns": start.dns, "dns_custom": start.dns_custom, "proxy": start.proxy, "tor": tor::HERE.then(tor::to_json), "proxy_custom": start.proxy_custom, "safe_browsing": start.safe_browsing, "js_optimize": start.js_optimize, "cookies": start.cookies },
                 "shortcuts": keys::list(), "colors": GROUP_COLORS, "windows": cfg!(target_os = "windows"), "os": std::env::consts::OS,
                 // The first three lists are annoyances, the rest regional (store::FILTERS' order).
                 "filters": store::FILTERS.iter().enumerate().map(|(i, f)| json!({ "id": f.0, "name": f.1, "about": f.2, "regional": i >= 3 })).collect::<Vec<_>>(), "folder": store::config_dir(), "program": mcp::program(), "download_place": downloads::place(&settings), "version": env!("CARGO_PKG_VERSION"), "update": update::to_json(),
@@ -169,13 +188,12 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         }
         // Its logins come after it loads ("pw-list"), so the page's source never holds a password.
         Some("passwords") => page!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
-        Some("extensions") => page!("pages/extensions.html"), // its list comes after it loads ("ext-list")
         Some("insecure") => page!("pages/insecure.html"),
         Some("crashed") => page!("pages/crashed.html"),
         Some("welcome") => {
             let sources: Vec<_> = import::sources().iter().map(|s| json!({ "id": s.id, "name": s.name, "logo": browser_logo(s.id) })).collect();
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();
-            let settings = store::file("settings.json").map(|p| Settings::load(&p)).unwrap_or_default();
+            let settings = Settings::saved();
             let state = json!({ "sources": sources, "engines": engines, "search": settings.search });
             page!("pages/welcome.html").replacen("/*STATE*/{}", &data(state), 1)
         }
@@ -185,7 +203,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
             page!("pages/newtab.html").replacen("/*STATE*/{}", &data(state), 1)
         }
     };
-    let html = dress(&html);
+    let html = dress(&html).replacen("<head>", &format!("<head>\n<script>const NOOK = '{}';</script>", key()), 1);
     wry::http::Response::builder()
         .header("Content-Type", "text/html; charset=utf-8")
         // No website or extension shows one inside its own page, and what you type in one can't be sent by its scripts.
@@ -196,7 +214,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
 
 /// `{origin: icon}` from the start page's sites list, for pages listing addresses.
 pub(crate) fn site_icons() -> serde_json::Map<String, Value> {
-    let sites = store::file("sites.json").map(|p| store::read_list(&p)).unwrap_or_default();
+    let sites = store::saved_list("sites.json");
     sites.into_iter().filter_map(|s| Some((s["url"].as_str()?.to_string(), s["icon"].as_str().filter(|i| valid_icon(i))?.into()))).collect()
 }
 
@@ -218,6 +236,14 @@ mod tests {
     }
 
     #[test]
+    fn every_language_has_its_flag() {
+        let flags = flags();
+        for (code, name) in translate::LANGUAGES {
+            assert!(flags[code].as_str().is_some_and(|svg| svg.starts_with("<svg") && svg.ends_with("</svg>")), "{name}");
+        }
+    }
+
+    #[test]
     fn favicon_urls() {
         assert!(valid_icon("https://github.com/favicon.ico"));
         assert!(valid_icon("data:image/svg+xml,<svg/>"));
@@ -234,12 +260,21 @@ mod tests {
         assert_eq!(internal("https://example.com/"), None);
         assert_eq!(internal("http://nook.settings/"), None, "an address on the web isn't ours");
         assert_eq!((moved("http://nook.settings/#dns").as_str(), moved("http://nook.example/").as_str()), ("nook://settings/#dns", "http://nook.example/"));
+        assert_eq!((moved("nook://extensions/").as_str(), moved("http://nook.extensions/").as_str()), (EXTENSIONS, EXTENSIONS));
+        assert_eq!((internal(EXTENSIONS), internal("nook://extensions/")), (Some("settings"), None));
         assert_eq!(display_url(&page("newtab")), "");
         assert_eq!(display_url(&page("settings")), "nook://settings");
         assert_eq!(display_url("https://a.com/"), "https://a.com/");
         let crashed = format!("{}#https://a.com/#top", page("crashed"));
         assert_eq!((before_crash(crashed.clone()), display_url(&crashed)), ("https://a.com/#top".to_string(), "https://a.com/#top".to_string()));
         assert_eq!((before_crash("https://a.com/".into()), before_crash(page("crashed"))), ("https://a.com/".to_string(), page("newtab")));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn a_site_never_gets_the_key() {
+        assert!(!failed_page("https://a.com/", "down").contains(key()), "it's shown at the site's own address");
+        assert!(key().len() == 33 && !key().contains(':'));
     }
 
     #[test]
@@ -256,6 +291,7 @@ mod tests {
         for (uri, marker) in [("nook://settings/", "<title>Settings"), ("nook://history/", "<title>History"), ("nook://downloads/", "<title>Downloads"), (page("downloads").as_str(), "<title>Downloads"), ("nook://bookmarks/", "<title>Bookmarks")] {
             let body = nook_page(uri).into_body();
             let html = std::str::from_utf8(&body).unwrap().to_string();
+            assert!(html.find(key()) < html.find("NOOK + ") && html.contains(key()), "{uri}: can send commands");
             assert!(html.contains(marker) && html.contains(".side a") && !html.contains("rel=\"stylesheet\"") && !html.contains("<script src"), "{uri}");
             assert_eq!(html.contains("<select"), html.contains("dropdown(select)"), "{uri}: its lists are glass (pick.js)");
         }

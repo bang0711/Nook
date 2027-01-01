@@ -54,7 +54,7 @@ pub(crate) fn check(url: &str, mode: &str, doh: Option<&str>, tab: u32, proxy: &
         lock(&UPGRADED).push((host, url, Instant::now()));
         return proxy.send_event(Msg::Redirect(tab, https)).is_err();
     }
-    std::thread::spawn(move || {
+    crate::spawn(move || {
         let ok = answers(&https, doh.as_deref());
         if ok {
             lock(&SECURE).push(host.clone());
@@ -67,8 +67,8 @@ pub(crate) fn check(url: &str, mode: &str, doh: Option<&str>, tab: u32, proxy: &
 
 /// Whether an https:// address answers with a certificate the system trusts (any HTTP status will do).
 fn answers(url: &str, doh: Option<&str>) -> bool {
-    let mut curl = std::process::Command::new("curl");
-    curl.args(["-s", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-I", "--proto", "=https", "--max-time", "6", "-A", "Mozilla/5.0"]);
+    let mut curl = translate::hidden_curl();
+    curl.args(["-s", "-o", if cfg!(windows) { "NUL" } else { "/dev/null" }, "-I", "--proto", "=https", "--max-time", if STARTUP.get().is_some_and(|s| s.proxy_url().is_some()) { "20" } else { "6" }, "-A", "Mozilla/5.0"]);
     if let Some(doh) = doh {
         curl.args(["--doh-url", doh]);
     }
@@ -76,7 +76,6 @@ fn answers(url: &str, doh: Option<&str>) -> bool {
     {
         // Windows' TLS fails when it can't reach a certificate's revocation list; WebView2 lets that pass too.
         curl.arg("--ssl-revoke-best-effort");
-        std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // CREATE_NO_WINDOW
     }
     curl.arg(url).status().is_ok_and(|s| s.success())
 }

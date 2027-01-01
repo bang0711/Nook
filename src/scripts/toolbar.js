@@ -1,7 +1,7 @@
 // A toolbar button whose menu is open closes it. Pressing the button already did (the menu lost the focus), so what
 // counts is what was open at the press: the message that opened it, without the button's place, which can shift.
-const OPENS = /^(site|shields|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch|heavy|ext)(:|$)/;
-const BUTTONS = { site: 'site', shields: 'shields', 'translate-menu': 'translate', bookmark: 'star', 'downloads-menu': 'dl', menu: 'more', tabsearch: 'tabsearch', heavy: 'heavy' };
+const OPENS = /^(site|shields|hide-ip|translate-menu|bookmark|marks-card|downloads-menu|menu|tabsearch|heavy|ext|ext-all)(:|$)/;
+const BUTTONS = { site: 'site', shields: 'shields', 'hide-ip': 'hide-ip', 'translate-menu': 'translate', bookmark: 'star', 'downloads-menu': 'dl', menu: 'more', tabsearch: 'tabsearch', heavy: 'heavy', 'ext-all': 'all-exts' };
 let asked = ['', 0], openMenu = '', pressed = '';
 function send(m) {
   if (!OPENS.test(m)) return window.ipc.postMessage(m);
@@ -382,7 +382,17 @@ function menuRows(items) {
     // Like Brave's: hovering the item opens its submenu after a moment, hovering another closes it.
     // Rows inside the submenu leave it alone: they'd otherwise close it as you move down them.
     if (!isSuggest) item.addEventListener('mouseenter', () => { if (!$('sub').contains(item)) subLater(!!it.submenu); });
-    rows.push(item);
+    if (!it.tools) { rows.push(item); continue; }
+    // Its own small buttons, beside it; one with `on` is a switch.
+    rows.push(el('div', { className: 'line', role: 'none' }, item, ...it.tools.map((t) => {
+      const b = el('button', { className: 'icon', title: t.tip, ariaLabel: it.label + ': ' + t.tip });
+      b.setAttribute('role', t.on === undefined ? 'menuitem' : 'menuitemcheckbox');
+      if (t.on !== undefined) b.ariaChecked = String(t.on);
+      b.innerHTML = svg(t.icon);
+      b.onmousedown = (e) => { if (e.button === 0) { e.preventDefault(); send(t.cmd); } };
+      b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); send(t.cmd); } };
+      return b;
+    })));
   }
   return rows;
 }
@@ -505,6 +515,7 @@ function showMenu(spec, seq) {
   if (spec.dialog) rows.push(dialogCard(spec.dialog));
   else if (spec.bookmark) { const [pic, form] = bookmarkCard(spec.bookmark); rows.unshift(pic); rows.push(form); } // picture above the title
   else if (spec.login) rows.push(loginCard(spec.login));
+  else if (spec.ip) rows.push(ipCard(spec.ip));
   else if (spec.shields) rows.push(shieldsCard(spec.shields));
   else if (spec.site) rows.push(siteCard(spec.site));
   else if (spec.space) rows.push(spaceCard(spec.space));
@@ -1130,6 +1141,22 @@ function shieldsCard(c) {
   more.insertAdjacentHTML('afterbegin', svg('settings'));
   return el('div', { className: 'sh' }, top, body, more);
 }
+// The "Hide my IP" panel (menus.rs's hide_ip_card): c is {state, percent, ip, error, have, running} (tor.rs).
+function ipCard(c) {
+  const on = c.state === 'on', busy = c.state === 'getting' || c.state === 'connecting';
+  const [head, sub, text] = {
+    '': ['Sites see your IP address', 'Which shows roughly where you are', c.error || 'Nook can go through Tor, a free network, so sites see another one. It’s slower, and some sites turn it away. Nook restarts for it: your tabs come back, but private windows close.'],
+    getting: ['Downloading Tor', c.percent + '% of about 24 MB', 'From the Tor Project. It’s only needed once.'],
+    connecting: ['Connecting to Tor', c.percent + '%', c.error || 'Pages wait until it’s done, usually well under a minute. If it gets stuck, your network may block Tor.'],
+    on: ['Your IP address is hidden', c.ip ? 'Sites see others, like ' + c.ip : 'Sites see another one', 'If a site turns you away, a new address often helps. Sites you’re signed in to still know it’s you.'],
+  }[c.state];
+  const top = el('div', { className: 'sh-top' + (on ? '' : ' down') }, el('div', {}, el('b', { textContent: head }), el('span', { textContent: sub })));
+  top.insertAdjacentHTML('afterbegin', $('hide-ip').innerHTML);
+  const act = (textContent, cmd, className = '') => el('button', { type: 'button', textContent, className, onclick: () => send('tor:' + cmd) });
+  const acts = c.state === 'getting' && !c.running ? [act('Cancel', 'cancel')] : on ? [act('New address', 'new'), act('Stop and restart', 'off')] : busy ? [act('Stop and restart', 'off')]
+    : [act(c.have ? 'Hide it and restart' : 'Get Tor and restart', 'on', 'primary')];
+  return el('div', { className: 'sh ip', role: 'status' }, top, el('div', { className: 'sh-body' }, el('p', { textContent: text })), el('div', { className: 'bm-act' }, ...acts));
+}
 // Tab search (menus.rs's tab_search): c is {open, closed, h}, menu items each; typing filters them here. The
 // query survives the redraw after a tab is closed from the list (keep).
 let tsQuery = '';
@@ -1357,7 +1384,7 @@ function animateTabs(ids, now) {
   lastIds = ids;
 }
 const SLIDE_MS = 280; // pill-in
-let slide = null; // the highlight's way over from the last active tab: { x, y, w, start }
+let slide = null; // the highlight's way over from the last active tab: { x, y, w, wide, start }
 const resume = (node, start, now) => { node.style.animationDelay = (start - now) + 'ms'; };
 // Done: else moving the row (a drag) would play it again.
 $('tabs').addEventListener('animationend', (e) => e.target.classList.remove('enter', 'fold-in', 'slide', 'turn'));
@@ -1753,6 +1780,9 @@ function section(g, count) {
 // tab list ('snap').
 const thumbs = new Map();
 function thumb(id, src) {
+  // It takes a moment, and comes just as you leave a tab: not while the highlight slides.
+  const left = slide ? slide.start + SLIDE_MS - performance.now() : 0;
+  if (left > 0) return void setTimeout(() => { if (state.tabs.some((t) => t.id === id)) thumb(id, src); }, left);
   const img = new Image();
   img.onload = () => {
     if (glassy()) glow(id, img);
@@ -2046,11 +2076,12 @@ function drawList(s, now, groups, changed, pillWas) {
   if (changed) slide = null;
   if (pill && pillWas?.width) {
     const r = pill.getBoundingClientRect();
-    slide = { x: pillWas.left - r.left, y: pillWas.top - r.top, w: pillWas.width, start: now };
+    slide = { x: pillWas.left - r.left, y: pillWas.top - r.top, w: pillWas.width, wide: Math.abs(pillWas.width - r.width) > 8, start: now }; // 8: in a group's box or not
   }
   if (pill && slide && now - slide.start < SLIDE_MS) {
     for (const [k, v] of [['--dx', slide.x], ['--dy', slide.y], ['--from-w', slide.w]]) pill.style.setProperty(k, v + 'px');
     pill.classList.add('slide');
+    pill.classList.toggle('wide', slide.wide);
     resume(pill, slide.start, now);
   }
 }
@@ -2104,6 +2135,12 @@ function drawToolbar(s, toggled) {
   zoom.title = zoom.ariaLabel = 'Zoom ' + zoom.textContent + ' — reset to ' + Math.round(s.zoomDefault * 100) + '%';
   const off = (id) => s.hiddenButtons.includes(id); // from the toolbar's right-click menu
   for (const id of ['collapse', 'back', 'forward', 'reload', 'star', 'all-marks']) $(id).hidden = off(id);
+  $('all-exts').hidden = !document.body.classList.contains('windows') || window.__nookPrivate === true || off('all-exts'); // as extensions themselves
+  const ip = $('hide-ip');
+  ip.hidden = typeof s.tor !== 'string' || off('hide-ip');
+  ip.classList.toggle('on', s.tor === 'on');
+  ip.classList.toggle('busy', s.tor === 'getting' || s.tor === 'connecting');
+  ip.title = ip.ariaLabel = { on: 'Your IP is hidden', getting: 'Downloading Tor', connecting: 'Connecting to Tor' }[s.tor] || 'Hide my IP';
   $('back').disabled = !s.back;
   $('forward').disabled = !s.forward;
   $('home').hidden = !s.home;
@@ -2149,8 +2186,10 @@ $('reload').onclick = (e) => { if (!state.loading) send('reload'); else if (e.de
 $('star').onclick = () => send('bookmark:' + edge('star', 'left'));
 $('site').onclick = () => send('site:' + edge('site', 'left'));
 $('shields').onclick = () => send('shields:' + edge('shields', 'right'));
+$('hide-ip').onclick = () => send('hide-ip:' + edge('hide-ip', 'right'));
 $('translate').onclick = () => send('translate-menu:' + edge('translate', 'right'));
 $('all-marks').onclick = () => sendJson('marks-card', { right: edge('all-marks', 'right') });
+$('all-exts').onclick = () => send('ext-all:' + edge('all-exts', 'right'));
 $('heavy').onclick = () => send('heavy:' + edge('heavy', 'right'));
 // Level with the button (the overlay sits --top lower), or under it with the tabs on top.
 $('space').onclick = () => {

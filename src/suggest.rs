@@ -23,7 +23,7 @@ pub fn ask(proxy: &EventLoopProxy<Msg>, win: WindowId, engine: &str, query: &str
     WAKE.notify_one();
     STARTED.call_once(|| {
         let proxy = proxy.clone();
-        std::thread::spawn(move || loop {
+        crate::spawn(move || loop {
             let ask = {
                 let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
@@ -41,10 +41,8 @@ pub fn ask(proxy: &EventLoopProxy<Msg>, win: WindowId, engine: &str, query: &str
 }
 
 fn fetch(url: &str) -> Option<String> {
-    let mut curl = std::process::Command::new("curl");
+    let mut curl = translate::hidden_curl();
     curl.args(["-fsSL", "--proto", "=https", "--max-time", "3", "-A", "Mozilla/5.0", url]);
-    #[cfg(target_os = "windows")]
-    std::os::windows::process::CommandExt::creation_flags(&mut curl, 0x0800_0000); // CREATE_NO_WINDOW
     let out = curl.output().ok().filter(|o| o.status.success())?;
     String::from_utf8(out.stdout).ok()
 }

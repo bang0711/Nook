@@ -1,0 +1,56 @@
+[
+    ["open", "Go to a web address, or search the web with other words. Gives the page's text.", false, {
+        "url": { "type": "string", "description": "An address like example.com or http://localhost:3000, or words to search for" },
+        "new_tab": { "type": "boolean", "description": "Keep the current page open too" }
+    }, ["url"]],
+    ["read", "The current page's text, with a number on everything that can be clicked or typed in.", true, {
+        "from": { "type": "integer", "description": "Skip this many characters, to read on in a long page" },
+        "links": { "type": "boolean", "description": "Also give the addresses links lead to" }
+    }, []],
+    ["click", "Click an element by its number, or a place on the page by x and y in the screenshot.", false, {
+        "ref": "NUMBER", "x": { "type": "number" }, "y": { "type": "number" }, "how": { "type": "string", "enum": ["double", "right"], "description": "Another kind of click than the usual one" }, "answer": "REPLY"
+    }, []],
+    ["type", "Put text in a field, in place of what's there, or choose from a list.", false, {
+        "ref": "NUMBER", "text": { "type": "string" }, "enter": { "type": "boolean", "description": "Press Enter after" }, "answer": "REPLY"
+    }, ["ref", "text"]],
+    ["fill", "Fill in several fields at once, each as type does: text, a choice from a list, or on/off for a box.", false, {
+        "fields": { "type": "array", "items": { "type": "object", "properties": { "ref": "NUMBER", "text": { "type": "string" } }, "required": ["ref", "text"], "additionalProperties": false } },
+        "enter": { "type": "boolean", "description": "Press Enter after, in the last one" }, "answer": "REPLY"
+    }, ["fields"]],
+    ["upload", "Give files to the page's file field. Only files from the folder the user picked for this.", false, {
+        "files": { "type": "array", "items": { "type": "string" }, "description": "Their names in that folder" },
+        "ref": { "type": "integer", "description": "The field, or the button or box for it. Without it: the page's first" }
+    }, ["files"]],
+    ["hover", "Put the mouse over an element, for menus and hints that show then.", false, { "ref": "NUMBER" }, ["ref"]],
+    ["drag", "Drag an element onto another, or by a distance in pixels: cards, sliders, lists to sort.", false, {
+        "ref": "NUMBER", "to_ref": { "type": "integer" }, "by_x": { "type": "number" }, "by_y": { "type": "number" }
+    }, ["ref"]],
+    ["press", "Press a key where the keyboard is.", false, {
+        "key": { "type": "string", "description": "Enter, Escape, Tab, Space, Backspace, Delete, ArrowDown, PageDown, Home, End, F5, a letter… with Control+, Shift+, Alt+ or Meta+ before it" }, "answer": "REPLY"
+    }, ["key"]],
+    ["scroll", "Scroll the page, which makes some pages load more, or scroll to an element.", true, {
+        "to": { "type": "string", "enum": ["down", "up", "top", "bottom"] }, "ref": "NUMBER"
+    }, []],
+    ["go", "Back, forward, or load the page again.", false, { "to": { "type": "string", "enum": ["back", "forward", "reload"] } }, ["to"]],
+    ["wait", "Wait until the page has a text, or for some seconds.", true, {
+        "text": { "type": "string" }, "seconds": { "type": "number", "description": "At most this long: 10 unless you say, up to 30" }
+    }, []],
+    ["screenshot", "A picture of the page, for what its text doesn't tell.", true, { "full": { "type": "boolean", "description": "The whole page, not only the part in the window" } }, []],
+    ["find", "Where a page has some words: those lines only, with their numbers. For long pages.", true, { "text": { "type": "string" } }, ["text"]],
+    ["errors", "What went wrong in the page since it opened: script errors, console.error, and what didn't load. For testing a site.", true, {}, []],
+    ["size", "Show sites another screen: a size, a phone, dark or light. Stays for every page; without arguments it's back to normal.", false, {
+        "width": { "type": "integer" }, "height": { "type": "integer" }, "phone": { "type": "boolean" }, "dark": { "type": "boolean" }
+    }, []],
+    ["save_pdf", "Save the page as a PDF in the user's downloads folder.", false, {}, []],
+    ["translate", "The page's text in another language, translated on the user's computer. For a language you don't know yourself.", true, {
+        "to": { "type": "string", "description": "A language or its code: English, fr" },
+        "from": { "type": "string", "description": "The page's language, if it says none or the wrong one" },
+        "skip": { "type": "integer", "description": "Skip this many characters, to go on in a long page" }
+    }, ["to"]],
+    ["run_script", "Run JavaScript in the page: an expression, or lines with return. May use await. Gives the result as JSON.", false, { "code": { "type": "string" } }, ["code"]],
+    ["tabs", "The open tabs, after switching to one or closing one if asked.", false, { "switch": { "type": "integer" }, "close": { "type": "integer" } }, []],
+    ["open_for_user", "Open a page in the user's own Nook, in front of them: to hand over what you found.", false, { "url": { "type": "string", "description": "Without it: the current page" } }, []],
+    ["bookmarks", "The user's bookmarks, or those with some words in them.", true, { "text": { "type": "string" } }, []],
+    ["history", "Pages the user visited, newest first, or those with some words in their title or address.", true, { "text": { "type": "string" } }, []],
+    ["show", "Show the browser's window to the user, so they can sign in or solve a captcha themselves, or hide it again.", false, { "visible": { "type": "boolean" } }, ["visible"]]
+]
