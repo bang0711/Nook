@@ -102,7 +102,11 @@ impl Win {
     }
 
     /// The same for what's on screen: one tab, or two.
-    pub(crate) fn place_pages(&self, left: u32, sliding: bool) -> wry::Result<()> {
+    pub(crate) fn place_pages(&mut self, left: u32, sliding: bool) -> wry::Result<()> {
+        #[cfg(target_os = "windows")]
+        if self.shot.as_ref().is_some_and(|shot| shot.spot != self.spot()) {
+            self.shot = None; // it lies over the page where that was
+        }
         self.place_tab(self.active, left, sliding)?;
         // When a page asked for full screen there's only that one.
         let Some(p) = self.partner() else { return Ok(()) };
@@ -112,6 +116,8 @@ impl Win {
 
     /// You went to the other page on screen.
     pub(crate) fn cross(&mut self, s: &mut Shared, i: usize) -> wry::Result<()> {
+        #[cfg(target_os = "windows")]
+        self.shot.take(); // it's the other page's
         self.leave_full()?;
         self.tabs[self.active].last_used = Instant::now();
         self.tabs[i].last_used = Instant::now();
@@ -147,6 +153,19 @@ impl Win {
             ("peek-split", Some(under)) => {
                 self.tabs[self.active].peek = false;
                 self.join_pair(s, under, here)?;
+            }
+            // Resting on one of peek.js's buttons, beside the page on top; or no longer.
+            ("peek-tip", _) => {
+                const TIPS: [(&str, &str); 3] = [("Close", "Esc"), ("Open as a tab", ""), ("Open side by side", "")];
+                match arg.parse::<usize>().ok().and_then(|i| Some((i as u32, TIPS.get(i)?))).filter(|_| under.is_some()) {
+                    Some((i, (name, key))) => {
+                        let (x, wide) = self.page_span();
+                        let at = json!({ "left": x + wide + 14, "y": self.page_top() + i * 46 + 19 }); // as peek.js lays them out
+                        self.bar.evaluate_script(&format!("drawTip({name:?}, {key:?}, {at}, document.body)"))?;
+                    }
+                    None if self.overlay_mode == Overlay::Preview => self.hide_overlay()?,
+                    None => {}
+                }
             }
             _ => {}
         }

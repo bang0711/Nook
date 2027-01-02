@@ -670,9 +670,14 @@ pub(crate) fn clear_site_data(view: &WebView, cookies: bool, cache: bool, secs: 
 /// Windows: has the engine do something for a page, and gives its answer. `told` runs once, here if the engine can't be asked.
 #[cfg(target_os = "windows")]
 pub(crate) fn ask_engine(view: &WebView, method: &str, params: &Value, told: impl FnOnce(Result<Value, String>) + 'static) {
+    ask_core(&wry::WebViewExtWindows::webview(view), method, params, told);
+}
+
+/// The same for what's asked from within an answer, where there's no WebView.
+#[cfg(target_os = "windows")]
+pub(crate) fn ask_core(webview: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2, method: &str, params: &Value, told: impl FnOnce(Result<Value, String>) + 'static) {
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use windows::core::HSTRING;
-    use wry::WebViewExtWindows;
     let told = std::rc::Rc::new(Cell::new(Some(told)));
     let answer = told.clone();
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
@@ -682,7 +687,7 @@ pub(crate) fn ask_engine(view: &WebView, method: &str, params: &Value, told: imp
         Ok(())
     }));
     // SAFETY: a COM call on a live webview, on the UI thread, where WebView2 also calls the handler back.
-    if let Err(e) = unsafe { view.webview().CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler) }
+    if let Err(e) = unsafe { webview.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler) }
         && let Some(told) = told.take()
     {
         told(Err(e.message()));

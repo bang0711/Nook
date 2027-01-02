@@ -26,7 +26,7 @@ function show() {
       ? el('button', { className: 'name', type: 'button', textContent: d.name, title: 'Open ' + d.name, onclick: () => send('open-download:' + d.id) })
       : el('span', { className: 'name', textContent: d.name, title: d.name });
     const file = el('div', { className: 'file' }, name,
-      el('a', { className: 'src', href: d.url, title: d.url, textContent: d.url }));
+      d.url ? el('a', { className: 'src', href: d.url, title: d.url, textContent: d.url }) : el('span', { className: 'src', textContent: 'Made in Nook' })); // a screenshot or recording
     if (d.done === null) {
       file.append(el('div', { className: 'bar', role: 'progressbar', ariaLabel: 'Downloading ' + d.name }), el('span', { className: 'state' }));
       if (d.cancel) file.append(el('button', { className: 'text', type: 'button', textContent: 'Cancel', ariaLabel: 'Cancel ' + d.name, onclick: () => send('cancel-download:' + d.id) }));

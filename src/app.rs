@@ -86,6 +86,9 @@ pub(crate) enum Msg {
     /// Exporting or importing everything got further (profile.rs).
     #[cfg(target_os = "windows")]
     Profile(profile::Event),
+    /// A screenshot, an image to copy or a recording got further in this window (capture.rs).
+    #[cfg(target_os = "windows")]
+    Capture(WindowId, capture::Event),
     /// The installer's window (setup.rs), which has its own loop.
     #[cfg(target_os = "windows")]
     Setup(setup::Ask),
@@ -199,6 +202,10 @@ impl App {
 
     pub(crate) fn run(&mut self, w: usize, cmd: &str, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
         if self.app_command(w, cmd, arg, target)? || self.tear_command(w, cmd, arg, target)? || self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? || self.space_command(w, cmd, arg)? || self.heavy_command(w, cmd, arg)? || self.extension_command(w, cmd, arg)? {
+            return Ok(());
+        }
+        #[cfg(target_os = "windows")]
+        if self.capture_command(w, cmd, arg)? {
             return Ok(());
         }
         match cmd {
@@ -522,6 +529,8 @@ impl App {
             Msg::UpdateDone => self.update_changed()?,
             #[cfg(target_os = "windows")]
             Msg::Profile(event) => self.profile_event(event)?,
+            #[cfg(target_os = "windows")]
+            Msg::Capture(id, event) => self.capture_event(id, event)?,
             #[cfg(target_os = "windows")]
             Msg::Setup(_) => {}
             Msg::Tell(name, script) => self.tell_pages(name, &script)?,
@@ -995,7 +1004,7 @@ impl App {
             if let Some((behind, link)) = keys::link(arg) {
                 self.wins[w].open_link(&mut self.s, tab, link, behind)?;
             }
-        } else if matches!(cmd, "peek-link" | "peek-close" | "peek-tab" | "peek-split") {
+        } else if matches!(cmd, "peek-link" | "peek-close" | "peek-tab" | "peek-split" | "peek-tip") {
             // PEEK_JS, in the page on top or the one under it.
             if self.wins[w].on_screen(i) && in_use(&self.wins[w].host.window) {
                 self.wins[w].peek_command(&mut self.s, cmd, arg)?;

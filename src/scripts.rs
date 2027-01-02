@@ -25,7 +25,7 @@ pub(crate) const SHORTCUTS_JS: Script = script!("js/shortcuts.js");
 pub(crate) const PAGE_SHORTCUTS: &[&str] = &[
     "new", "close", "focus", "reopen", "window", "private", "devtools", "prev", "next", "reload", "find", "history",
     "downloads", "settings", "zoom", "tab", "back", "forward", "save", "print", "source", "bookmark", "bookmarks",
-    "tabsearch", "marks-bar", "reader",
+    "tabsearch", "marks-bar", "reader", "screenshot",
 ];
 
 /// What a site says about itself as an app (apps.rs). Run once, when you ask.

@@ -2,6 +2,16 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.7.0
+
+### New
+- **Windows: screenshots**: ⋯ › Take a screenshot, or Ctrl+Shift+S. Drag over the part you want, or take “Whole page” for everything down to the bottom. Then copy it, or save it with your downloads.
+- **Windows: record your screen**: ⋯ › Record screen. Pick a window or the whole screen, with the computer’s sound if you like, and your microphone. The time, pause and stop are in the toolbar meanwhile. It goes on while you use other tabs or apps, and ends up with your downloads as an MP4, which plays anywhere.
+- **Windows: Copy image** in the right-click menu of a picture, ready to paste into a chat or a document.
+
+### Changed
+- The buttons beside a link you peek at (Shift+click) have Nook’s glass tooltips too.
+
 ## 2.6.0
 
 ### New

@@ -27,6 +27,8 @@ mod adblock;
 mod app;
 mod apps;
 mod bookmarks;
+#[cfg(target_os = "windows")]
+mod capture;
 mod default;
 mod dialogs;
 mod downloads;

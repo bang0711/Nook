@@ -1822,8 +1822,9 @@ function drawTip(name, key, at, node) {
   const { left, right, top, bottom } = menu || { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
   card.style.maxWidth = Math.min(340, right - left - 12) + 'px';
   const w = card.offsetWidth + 1, h = card.offsetHeight, below = at.bottom + 6; // 1: its width may be a fraction more
-  const x = Math.round(Math.max(left + 6, Math.min(right - w - 6, at.x - w / 2)));
-  const y = Math.round(below + h <= bottom - 6 ? below : Math.max(top + 6, at.top - 6 - h));
+  // `at.left`: beside it instead, before that.
+  const x = Math.round(at.left ? at.left - 8 - w : Math.max(left + 6, Math.min(right - w - 6, at.x - w / 2)));
+  const y = Math.round(at.left ? at.y - h / 2 : below + h <= bottom - 6 ? below : Math.max(top + 6, at.top - 6 - h));
   card.style.maxWidth = '';
   if (!flyout) return send('tip:' + [x, y, w, h, JSON.stringify([name, key])]);
   Object.assign(card.style, { left: x + 'px', top: y + 'px', maxWidth: Math.min(340, right - left - 12) + 'px' });
@@ -2193,6 +2194,17 @@ $('translate').onclick = () => send('translate-menu:' + edge('translate', 'right
 $('all-marks').onclick = () => sendJson('marks-card', { right: edge('all-marks', 'right') });
 $('all-exts').onclick = () => send('ext-all:' + edge('all-exts', 'right'));
 $('heavy').onclick = () => send('heavy:' + edge('heavy', 'right'));
+// From Nook, as a recording goes on (capture.rs): { ms, paused }, or null when it's over.
+function recording(r) {
+  const rec = $('rec'), [time, pause] = [rec.querySelector('span'), rec.querySelector('button')];
+  rec.hidden = !r;
+  if (!r) return;
+  rec.classList.toggle('paused', r.paused);
+  const two = (n) => String(n).padStart(2, '0'), s = Math.floor(r.ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  time.textContent = (h ? h + ':' + two(m) : m) + ':' + two(s % 60);
+  put(pause, svg(r.paused ? 'play' : 'pause'));
+  pause.title = pause.ariaLabel = r.paused ? 'Go on recording' : 'Pause recording';
+}
 // Level with the button (the overlay sits --top lower), or under it with the tabs on top.
 $('space').onclick = () => {
   const r = $('space').getBoundingClientRect();

@@ -24,12 +24,17 @@
     node.append(...inside);
     return node;
   };
-  const button = (label, path, cmd) => {
+  // Nook draws their tooltips, as the page on top would lie over one made here: it's told which button, or none.
+  let timer = 0, tipped = false;
+  const tip = (which) => { clearTimeout(timer); if (tipped || which !== '') post('peek-tip:' + which); tipped = which !== ''; };
+  const button = (label, path, cmd, which) => {
     const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), line = document.createElementNS(NS, 'path');
     svg.setAttribute('viewBox', '0 0 16 16');
     line.setAttribute('d', path);
     svg.append(line);
-    const node = Object.assign(document.createElement('button'), { type: 'button', title: label, ariaLabel: label, onclick: () => post(cmd) });
+    const node = Object.assign(document.createElement('button'), { type: 'button', ariaLabel: label, onclick: () => post(cmd), onpointerdown: () => tip(''),
+      onpointerenter: () => { clearTimeout(timer); timer = setTimeout(tip, tipped ? 0 : 450, which); },
+      onpointerleave: () => { clearTimeout(timer); timer = setTimeout(tip, 80, ''); } });
     node.append(svg);
     return node;
   };
@@ -51,7 +56,7 @@
     `);
     root.adoptedStyleSheets = [sheet];
     const dim = div('dim'), frame = div('frame');
-    const side = div('side', button('Close (Esc)', 'M4 4l8 8M12 4l-8 8', 'peek-close'), button('Open as a tab', 'M9 2.5h4.5V7m0-4.5L8 8m3.5 1.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3', 'peek-tab'), button('Open side by side', 'M4 3h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v10', 'peek-split'));
+    const side = div('side', button('Close', 'M4 4l8 8M12 4l-8 8', 'peek-close', 0), button('Open as a tab', 'M9 2.5h4.5V7m0-4.5L8 8m3.5 1.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3', 'peek-tab', 1), button('Open side by side', 'M4 3h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 3v10', 'peek-split', 2));
     const all = div('all', dim, frame, side);
     root.append(all);
     dim.onclick = () => post('peek-close');
@@ -64,6 +69,7 @@
   window.__nookPeek = (at) => {
     part = at;
     if (!at || at === true) {
+      tip('');
       layer?.host.remove();
       layer = null;
       return;

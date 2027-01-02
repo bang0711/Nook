@@ -116,7 +116,7 @@ dialog h3 { margin: 0 0 6px; font-size: 17px; font-weight: 650; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* Glass, for everything that drops down. */
-.pop, .picklist {
+.pop, .picklist, .glass {
   background: var(--pop); background: color-mix(in srgb, var(--pop) 70%, transparent);
   -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
   box-shadow: 0 0 0 1px var(--line), inset 0 1px 0 rgb(255 255 255 / .07), 0 14px 36px rgb(0 0 0 / .28); }

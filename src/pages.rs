@@ -22,7 +22,7 @@ pub(crate) fn moved(url: &str) -> String {
 }
 
 /// Which of Nook's pages a URL is, if any.
-pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "insecure", "crashed"];
+pub(crate) const INTERNAL_PAGES: &[&str] = &["newtab", "settings", "history", "source", "downloads", "bookmarks", "welcome", "passwords", "insecure", "crashed", "capture"];
 
 pub(crate) fn internal(url: &str) -> Option<&'static str> {
     let rest = url.strip_prefix("nook://")?;
@@ -190,6 +190,7 @@ pub(crate) fn nook_page(uri: &str) -> wry::http::Response<std::borrow::Cow<'stat
         Some("passwords") => page!("pages/passwords.html").replacen("/*ICONS*/{}", &data(Value::Object(site_icons())), 1),
         Some("insecure") => page!("pages/insecure.html"),
         Some("crashed") => page!("pages/crashed.html"),
+        Some("capture") => page!("pages/capture.html"), // never a tab of its own: capture.rs
         Some("welcome") => {
             let sources: Vec<_> = import::sources().iter().map(|s| json!({ "id": s.id, "name": s.name, "logo": browser_logo(s.id) })).collect();
             let engines: Vec<_> = store::ENGINES.iter().map(|e| json!({ "id": e.0, "name": e.1, "logo": engine_logo(e.0) })).collect();

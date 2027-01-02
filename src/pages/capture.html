@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Screenshot</title>
+<link rel="stylesheet" href="../styles/base.css">
+<link rel="stylesheet" href="../styles/capture.css">
+</head>
+<body>
+<div id="stage"><div id="sheet"><img id="picture" alt=""><div id="part" hidden><span></span></div></div></div>
+<div id="strip" class="glass" role="toolbar" aria-label="Screenshot" hidden>
+  <p id="hint">Drag to pick a part</p>
+  <button id="whole" type="button" aria-pressed="false" title="Everything on the page, not only what’s on screen">Whole page</button>
+  <button id="copy" type="button" title="Copy (Ctrl+C)">Copy</button>
+  <button id="save" class="primary" type="button" title="Save (Ctrl+S)">Save</button>
+  <button id="close" class="icon" type="button" title="Close (Esc)" aria-label="Close"><svg icon="16/close"></svg></button>
+</div>
+<script src="../scripts/page.js"></script>
+<script src="../scripts/capture.js"></script>
+</body>
+</html>

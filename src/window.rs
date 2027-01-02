@@ -599,6 +599,14 @@ pub(crate) struct Win {
     /// The accent colour Nook's pages in its tabs have (paint_pages).
     painted: RefCell<String>,
     pub(crate) drawing: Cell<bool>,
+    /// A screenshot being taken, or an image copied; the recording going on; and whether your microphone goes with one
+    /// (capture.rs).
+    #[cfg(target_os = "windows")]
+    pub(crate) shot: Option<capture::Capture>,
+    #[cfg(target_os = "windows")]
+    pub(crate) recording: Option<capture::Recording>,
+    #[cfg(target_os = "windows")]
+    pub(crate) record_mic: bool,
 }
 
 /// Settings › Appearance › Glass sidebar. macOS gives no pictures of pages to make it from (platform::snapshot).
@@ -646,7 +654,14 @@ impl Win {
         host.place_buttons(on_top);
         let bar = Win::bar(&host, s, private, torn.is_none())?;
         let space = s.settings.space(0);
-        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, app: None, awaiting_app: None, swap: 1.0, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, ip_card: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), others: Vec::new(), older: Default::default(), #[cfg(target_os = "windows")] bar_keys: torn.is_none(), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, side: s.settings.sidebar_width, painted: RefCell::default(), on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false) })
+        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, app: None, awaiting_app: None, swap: 1.0, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, ip_card: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), others: Vec::new(), older: Default::default(), #[cfg(target_os = "windows")] bar_keys: torn.is_none(), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, side: s.settings.sidebar_width, painted: RefCell::default(), on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false),
+            #[cfg(target_os = "windows")]
+            shot: None,
+            #[cfg(target_os = "windows")]
+            recording: None,
+            #[cfg(target_os = "windows")]
+            record_mic: false,
+        })
     }
 
     fn bar(host: &Host, s: &mut Shared, private: bool, focused: bool) -> wry::Result<WebView> {
@@ -1288,7 +1303,7 @@ impl Win {
     }
 
     /// The colour of highlights and buttons: a GROUP_COLORS. Private windows keep their purple, which tells them apart.
-    fn accent<'a>(&self, s: &'a Shared) -> &'a str {
+    pub(crate) fn accent<'a>(&self, s: &'a Shared) -> &'a str {
         let space = s.settings.spaces.iter().find(|x| s.settings.accent_space && x.id == self.space);
         if self.private { GROUP_COLORS[0] } else { space.map_or(&s.settings.accent, |x| x.color) }
     }

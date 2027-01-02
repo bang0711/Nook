@@ -33,6 +33,8 @@ pub const KEYS: &[(&str, &str, &[&str])] = &[
     ("settings", "Settings", &["ctrl+,"]),
     ("save", "Save page", &["ctrl+s"]),
     ("print", "Print", &["ctrl+p"]),
+    #[cfg(target_os = "windows")]
+    ("screenshot", "Take a screenshot", &["ctrl+shift+s"]),
     ("source", "View page source", &["ctrl+u"]),
     ("devtools", "Developer tools", &["f12", "ctrl+shift+i", "ctrl+alt+i"]),
 ];

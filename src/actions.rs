@@ -54,6 +54,8 @@ impl Win {
             (self.app_item().is_some_and(|a| a.1 == "app-install"), ("app", "Install this site as an app", "app-install".into(), "app|install|install app|install as an app|site as an app")),
             (web, ("bookmarks", "Bookmark this page", "bookmark".into(), "bookmark this page|bookmark page|add bookmark")),
             (web, ("print", "Print this page", "print".into(), "print|print page|save as pdf")),
+            (cfg!(target_os = "windows"), ("screenshot", "Take a screenshot", "screenshot".into(), "screenshot|take a screenshot|screen capture|capture page")),
+            (cfg!(target_os = "windows") && self.app.is_none(), ("camera", "Record screen", "record".into(), "record|record screen|screen recording|screen recorder")),
             (web, ("download", "Save page", "save".into(), "save page|save this page")),
             (web, ("qr", "QR code for this page", "qr".into(), "qr|qr code")),
             (web, ("translate", "Translate this page", "translate".into(), "translate|translate page|translate this page")),

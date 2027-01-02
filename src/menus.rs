@@ -333,8 +333,13 @@ impl Win {
             items.extend([item("external", "Open link in new tab", format!("open:{link}")), item("peek", "Peek at link", format!("peek-link:{link}")), item("split", "Open link in split view", format!("split-link:{link}")), copy("Copy link address", &link), sep.clone()]);
         }
         if let Some(image) = web("image") {
-            items.extend([item("image", "Open image in new tab", format!("open:{image}")), copy("Copy image address", &image), sep.clone()]);
+            items.extend([item("image", "Open image in new tab", format!("open:{image}")), item("image", "Copy image", format!("copy-image:{image}")), copy("Copy image address", &image), sep.clone()]);
         }
+        // shortcut: not the ones a page makes itself (blob:), which only it can read.
+        if let Some(image) = c["image"].as_str().filter(|u| cfg!(target_os = "windows") && u.starts_with("data:image/") && u.contains(";base64,")) {
+            items.extend([item("image", "Copy image", format!("copy-image:{image}")), sep.clone()]); // in the page itself: no address
+        }
+        items.retain(|it| cfg!(target_os = "windows") || it["label"] != "Copy image");
         if cfg!(target_os = "windows") && c["video"] == true {
             items.extend([item("pip", "Picture in picture", "pip".into()), sep.clone()]);
         }
@@ -615,6 +620,10 @@ impl Win {
             update::State::Ready { version } => vec![item("update", &format!("Relaunch to finish updating to {version}"), "relaunch"), json!({ "sep": true })],
             _ => vec![],
         };
+        #[cfg(target_os = "windows")]
+        let recording = self.recording.is_some();
+        #[cfg(not(target_os = "windows"))]
+        let recording = false;
         let mut items = [update, vec![
             item("plus", "New tab", "new"),
             item("window", "New window", "window"),
@@ -624,6 +633,8 @@ impl Win {
             item("zoomin", "Zoom in", "zoom:in"),
             item("zoomout", "Zoom out", "zoom:out"),
             item("actual", &format!("Actual size ({}%)", (zoom * 100.0).round()), "zoom:reset"),
+            item("screenshot", "Take a screenshot", "screenshot"),
+            item(if recording { "stop-square" } else { "camera" }, if recording { "Stop recording" } else { "Record screen" }, "record"),
             // Hovering shows its submenu; choosing it opens the history page.
             json!({ "icon": "history", "label": "History", "cmd": "history", "kbd": "›", "submenu": true }),
             item("bookmarks", "Bookmarks", "bookmarks"),
@@ -642,7 +653,7 @@ impl Win {
         if let (Some((label, cmd)), Some(at)) = (self.app_item(), items.iter().position(|it| it["cmd"] == "find")) {
             items.insert(at, item("app", &label, &cmd));
         }
-        items.retain(|it| cfg!(target_os = "windows") || it["cmd"] != "extensions");
+        items.retain(|it| cfg!(target_os = "windows") || !["extensions", "screenshot", "record"].iter().any(|c| it["cmd"] == *c));
         let (w, _) = self.host.size();
         let spec = json!({ "items": items, "origin": "top right", "sub": { "items": self.history_items(s) } });
         self.menu(Overlay::Menu, spec, w.saturating_sub(GAP + 260), self.rows() - 6, 260)

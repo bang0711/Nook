@@ -63,6 +63,8 @@ after Zen (tabs down the side) and the settings after Brave.
 - History, for as long as you choose. A downloads page and a Brave-style downloads bubble, with progress, time left and Cancel (macOS: without those); choose where downloads go, or be asked each time
 - Translate pages on your computer (Firefox’s translator, with languages you download and remove in Settings), or with Google, DeepL (your key) or a LibreTranslate server; nothing is sent until you ask
 - Reader mode (F9): just the article, without the clutter
+- Screenshots (Ctrl+Shift+S) of a part or all of a page, to copy or save, and “Copy image” in a picture’s right-click menu (Windows)
+- Record a window or the whole screen as an MP4, with the computer’s sound and your microphone (Windows)
 - Picture in picture: a video in a small window while you use other tabs (Windows)
 - The address bar also switches to tabs you have open, and does things: `dark`, `split`, `clear history`, `private window`. Right-click it for “Paste and go”
 - A start page with your own sites, in your order, and a background or picture you choose
@@ -134,6 +136,7 @@ On macOS, use ⌘ for Ctrl. Settings › Keyboard shortcuts lists them and lets 
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom in / out / reset |
 | Ctrl+, | Settings |
 | Ctrl+U / Ctrl+S / Ctrl+P | View source / save / print |
+| Ctrl+Shift+S | Take a screenshot (Windows) |
 | F9 | Reader mode |
 | F11 | Full screen |
 | F12 | Developer tools |
@@ -202,6 +205,7 @@ key a release still goes out, and only those old versions have to download it by
 | `src/picks.rs` | Several tabs picked at once: their menu and what it does |
 | `src/spaces.rs`, `src/split.rs` | Workspaces, and two tabs on screen: split view and Peek |
 | `src/apps.rs`, `src/js/app.js` | Sites as apps: their windows, icons and shortcuts |
+| `src/capture.rs` | Screenshots, copying images and recording the screen (Windows) |
 | `src/heavy.rs` | Finding background tabs that use a lot |
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
 | `src/actions.rs` | What the address bar can do besides opening pages, and the tabs it switches to |
@@ -224,7 +228,7 @@ key a release still goes out, and only those old versions have to download it by
 | `src/setup.rs`, `setup/` | Windows: installing and uninstalling, and the small program people download for it |
 | `src/platform.rs` | Windows, Linux and macOS specifics |
 | `src/ui/` | The browser's own interface (toolbar, sidebar, menus), as HTML |
-| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome, the insecure-site warning, and what shows when a site can't be reached |
+| `src/pages/` | `nook://` pages: start page, settings, history, bookmarks, passwords, downloads, welcome, the insecure-site warning, screenshots and recording, and what shows when a site can't be reached |
 | `src/styles/` | The CSS of `src/ui` and `src/pages`, one file per page; `base.css` and `accent.css` are shared. The build puts it into the pages |
 | `src/scripts/` | The JavaScript of those pages, one file per page; put in the same way |
 | `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) and to extensions' pop-ups |

@@ -219,7 +219,7 @@ pub(crate) fn place(s: &Settings) -> PathBuf {
 
 /// What a file is called while it downloads. When a page sends a program (.exe, .msi), WebView2 waits for a "keep this
 /// file?" that nothing can answer: the download never ends (watch_end), and what has this name is deleted when Nook closes.
-fn part(path: &Path) -> PathBuf {
+pub(crate) fn part(path: &Path) -> PathBuf {
     if !cfg!(target_os = "windows") {
         return path.into();
     }
