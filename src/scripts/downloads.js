@@ -7,8 +7,8 @@ const dayName = (d) => {
   const days = Math.round((today - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
   return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 };
-const FILE = '<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>';
-const X = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+const FILE = '<svg icon="24/file"></svg>';
+const X = '<svg icon="16/close"></svg>';
 
 // Names and addresses come from websites: text and attributes only, never HTML.
 function show() {

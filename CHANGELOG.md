@@ -2,6 +2,19 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.6.0
+
+### New
+- **Sites as apps** (Windows and Linux): open YouTube or Gmail, then ⋯ › Install as an app. It gets its own entry in the Start menu, with its own name and icon, and opens in a window of its own without tabs. On Windows it also has its own button on the taskbar: right-click that to pin it. Links to open in a tab go to your usual Nook window. To remove an app: ⋯ in its window › Uninstall.
+- **Split view: swap sides**. The ⇄ button in the toolbar slides the two pages past each other, each as wide as it was. It’s also in a tab’s right-click menu, in the one of the line between the pages, and in the address bar: type `swap`.
+
+### Changed
+- **Tooltips in Nook’s own glass**: resting on a button brings its name in softly instead of the system’s grey box, with its shortcut beside it. Move along the toolbar and the next one shows at once.
+
+### Fixed
+- Downloads: in a narrower window, “Open downloads folder” lay over the search box. It’s “Open folder” now, and goes under the search when there’s no room beside it.
+- Settings: in a very narrow window, the cookies menu squeezed its own text.
+
 ## 2.5.0
 
 ### New

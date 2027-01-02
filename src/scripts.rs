@@ -28,6 +28,9 @@ pub(crate) const PAGE_SHORTCUTS: &[&str] = &[
     "tabsearch", "marks-bar", "reader",
 ];
 
+/// What a site says about itself as an app (apps.rs). Run once, when you ask.
+pub(crate) const APP_JS: Script = script!("js/app.js");
+
 /// Rounds the page's corners, and provides the "veil" window animations fade in to dissolve the page
 /// into the browser background (CSS can't fade the native page view itself). A native webview can't be clipped from GTK (WebKit's GL drawing ignores
 /// clips and window shapes), so the page paints the browser background over its own corners, lined up

@@ -25,6 +25,7 @@ mod json;
 mod actions;
 mod adblock;
 mod app;
+mod apps;
 mod bookmarks;
 mod default;
 mod dialogs;
@@ -183,9 +184,11 @@ fn main() -> wry::Result<()> {
     }
     passwords::load(proxy.clone());
     let mut app = App { wins: Vec::new(), s, saved: String::new(), saving: false, titles: Vec::new(), pw_sent: None, pw_user: None, pw_offer: None, open_sites: Vec::new(), bookmarks_before: None, #[cfg(target_os = "windows")] profile: None, tearing: None, #[cfg(target_os = "windows")] started: Instant::now() };
-    let restored = restore(&mut app.s, relaunched);
-    let welcome = first_run && restored.is_empty();
-    if restored.is_empty() {
+    // Started for an app, Nook shows only that; your tabs come once you open Nook (App::normal).
+    let as_app = links.iter().any(|l| l.starts_with(apps::ARG));
+    let restored = if as_app { Vec::new() } else { restore(&mut app.s, relaunched) };
+    let welcome = first_run && restored.is_empty() && !as_app;
+    if restored.is_empty() && !as_app {
         app.new_window(&event_loop, false, Saved::default())?;
     }
     for saved in restored {
@@ -197,7 +200,7 @@ fn main() -> wry::Result<()> {
             view.load_url(&page("welcome"))?;
         }
     }
-    app.open_links(links)?;
+    if as_app { app.handle(Msg::Links(links), &event_loop)? } else { app.open_links(links)? }
     if let Some(path) = socket {
         single::listen(path, proxy.clone());
     }

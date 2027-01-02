@@ -9,11 +9,11 @@
 </head>
 <body>
 <header class="top">
-  <h1><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>History</h1>
-  <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+  <h1><svg icon="24/history"></svg>History</h1>
+  <label class="search"><svg icon="24/search"></svg>
     <input id="q" type="search" placeholder="Search history" aria-label="Search history" spellcheck="false" autocomplete="off"></label>
   <div id="picked" hidden>
-    <button class="icon" id="cancel" type="button" aria-label="Cancel selection"><svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg></button>
+    <button class="icon" id="cancel" type="button" aria-label="Cancel selection"><svg icon="16/close"></svg></button>
     <span id="count" role="status"></span>
     <button class="text" id="cancel2" type="button">Cancel</button>
     <button class="primary" id="delete" type="button">Delete</button>
@@ -21,9 +21,9 @@
 </header>
 <div class="page">
   <nav class="side" aria-label="History">
-    <a href="" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Nook history</a>
+    <a href="" aria-current="page"><svg icon="24/history"></svg>Nook history</a>
     <hr>
-    <a id="clear-link" href="#"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Delete browsing data</a>
+    <a id="clear-link" href="#"><svg icon="24/trash"></svg>Delete browsing data</a>
   </nav>
   <main>
     <div id="list"></div>

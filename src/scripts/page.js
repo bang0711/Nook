@@ -9,8 +9,8 @@ function el(tag, props, ...children) {
 }
 // A piece of SVG text, as an element.
 const svg = (html) => Object.assign(document.createElement('span'), { innerHTML: html }).firstChild;
-const GLOBE = '<svg class="fav" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c-2 2-2 11 0 13M8 1.5c2 2 2 11 0 13"/></svg>';
-const DOTS = '<svg viewBox="0 0 16 16"><circle cx="8" cy="3.5" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="8" cy="12.5" r=".8"/></svg>';
+const GLOBE = '<svg icon="16/globe-large" class="fav"></svg>';
+const DOTS = '<svg icon="16/dots"></svg>';
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
 const origin = (u) => { try { return new URL(u).origin + '/'; } catch { return ''; } };
 // A site's icon in a list, or a globe.

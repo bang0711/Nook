@@ -1,10 +1,10 @@
 // { origin: icon } from sites.json. The logins come from Nook after the page asks (pw-list): __nookPasswords.
 const ICONS = /*ICONS*/{};
-const EYE = '<svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
-const NOEYE = '<svg viewBox="0 0 24 24"><path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.6 3.5M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6M3 3l18 18M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
-const COPY = '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg>';
-const PEN = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>';
-const CLOSE = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+const EYE = '<svg icon="24/eye"></svg>';
+const NOEYE = '<svg icon="24/eye-off"></svg>';
+const COPY = '<svg icon="24/copy"></svg>';
+const PEN = '<svg icon="24/pen"></svg>';
+const CLOSE = '<svg icon="16/close"></svg>';
 const siteName = (u) => { try { return new URL(u).host.replace(/^www\./, ''); } catch { return u; } };
 const BULLETS = '••••••••••';
 const say = (text) => { $('status').textContent = ''; requestAnimationFrame(() => { $('status').textContent = text; }); };

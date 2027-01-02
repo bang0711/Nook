@@ -19,13 +19,14 @@ fn main() {
     // (src/styles, src/scripts) go into it, so it's one piece and never shows unstyled; what most share (base.css,
     // page.js, pick.js, the icon) is added when a page is served (pages.rs), so Nook has it once.
     let out = std::env::var("OUT_DIR").expect("cargo sets OUT_DIR");
+    println!("cargo:rerun-if-changed=assets/icons");
     for dir in ["ui", "pages", "js", "styles", "scripts"] {
         println!("cargo:rerun-if-changed=src/{dir}");
         fs::create_dir_all(Path::new(&out).join(dir)).expect("OUT_DIR is writable");
         for entry in fs::read_dir(Path::new("src").join(dir)).expect("the folders in src exist") {
             let path = entry.expect("readable directory").path();
             let text = fs::read_to_string(&path).expect("pages and scripts are UTF-8");
-            let text = inline(&minify(&text));
+            let text = icons(&inline(&minify(&text)));
             let to = Path::new(&out).join(dir).join(path.file_name().unwrap());
             pack(&to, text.as_bytes());
         }
@@ -67,6 +68,39 @@ fn inline(html: &str) -> String {
         }
     }
     out
+}
+
+/// Puts the drawings of assets/icons where a page or script names them: `<svg icon="24/folder"></svg>` gets what's in that
+/// file, and `/*ICONS 16*/{}` becomes that folder's, {name: what's in its <svg>}.
+fn icons(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, icon)) = rest.split_once("<svg icon=\"") {
+        let (name, after) = icon.split_once('"').expect("an icon's name ends");
+        let (size, drawing) = icon_file(&format!("assets/icons/{name}.svg"));
+        let (attributes, after) = after.split_once("></svg>").expect("an icon is empty: <svg icon=\"…\"></svg>");
+        out.push_str(&format!("{before}<svg viewBox=\"{size}\"{attributes}>{drawing}</svg>"));
+        rest = after;
+    }
+    out.push_str(rest);
+    if !out.contains("/*ICONS 16*/{}") {
+        return out;
+    }
+    let mut names: Vec<_> = fs::read_dir("assets/icons/16").expect("assets/icons/16 exists").map(|f| f.expect("readable directory").path()).filter(|f| f.extension().is_some_and(|e| e == "svg")).collect();
+    names.sort();
+    let all: Vec<_> = names.iter().map(|f| format!("'{}':'{}'", f.file_stem().unwrap().to_string_lossy(), icon_file(&f.to_string_lossy()).1)).collect();
+    out.replace("/*ICONS 16*/{}", &format!("{{{}}}", all.join(",\n")))
+}
+
+/// An icon's viewBox and what's in its <svg>. The colours and lines on the <svg> itself are for looking at the file: in Nook, its CSS
+/// has those.
+fn icon_file(path: &str) -> (String, String) {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let text: String = text.lines().map(str::trim).collect();
+    let (head, drawing) = text.strip_suffix("</svg>").and_then(|t| t.split_once('>')).unwrap_or_else(|| panic!("{path} isn't one <svg>"));
+    let size = head.split_once("viewBox=\"").and_then(|(_, v)| v.split_once('"')).unwrap_or_else(|| panic!("{path} has no viewBox")).0;
+    assert!(!drawing.contains(['\'', '`']), "{path}: a quote would end the script's text it goes into");
+    (size.to_string(), drawing.to_string())
 }
 
 /// Drops whole-line comments (`//…`, `/* … */`, `<!-- … -->`), blank lines and indentation. Nothing inside a

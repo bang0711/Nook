@@ -21,7 +21,8 @@ after Zen (tabs down the side) and the settings after Brave.
 - Drag a tab, several at once or a whole group out for a window of its own, or onto another window's tabs to put it there
 - Workspaces: separate sets of tabs, for work and personal say, each with a name and colour
 - A sidebar as wide as you like: drag its edge
-- Split view: two tabs side by side, with a line between them to drag
+- Split view: two tabs side by side, with a line between them to drag and a button to swap them
+- Sites as apps: YouTube or Gmail in a window of its own without tabs, with its own icon in the Start menu and on the taskbar (Windows; Linux: in the applications menu)
 - Peek: Shift+click a link to open it over the page you're on, then close it, keep it as a tab or put the two side by side
 - A warning when a tab in the background keeps your processor busy or takes a lot of memory, with a way to unload it (Windows)
 - Memory saver, like Chrome's (off until you turn it on): tabs you haven't used for 15 minutes (or 1 or 4 hours) unload to free memory and reload when you go back. Pinned tabs, tabs playing sound and sites you choose stay active, so chats and mail keep notifying
@@ -200,6 +201,7 @@ key a release still goes out, and only those old versions have to download it by
 | `src/mcp.rs`, `src/js/agent.js`, `src/js/errors.js` | `nook mcp`: Nook without a window for AI apps, and what they see and do in a page |
 | `src/picks.rs` | Several tabs picked at once: their menu and what it does |
 | `src/spaces.rs`, `src/split.rs` | Workspaces, and two tabs on screen: split view and Peek |
+| `src/apps.rs`, `src/js/app.js` | Sites as apps: their windows, icons and shortcuts |
 | `src/heavy.rs` | Finding background tabs that use a lot |
 | `src/menus.rs` | Menus, address bar suggestions, downloads bubble |
 | `src/actions.rs` | What the address bar can do besides opening pages, and the tabs it switches to |
@@ -226,4 +228,4 @@ key a release still goes out, and only those old versions have to download it by
 | `src/styles/` | The CSS of `src/ui` and `src/pages`, one file per page; `base.css` and `accent.css` are shared. The build puts it into the pages |
 | `src/scripts/` | The JavaScript of those pages, one file per page; put in the same way |
 | `src/js/` | Scripts added to web pages (shortcuts, find, right-click menu, icons…) and to extensions' pop-ups |
-| `assets/` | Icons and logos |
+| `assets/` | Icons and logos. `assets/icons/` has one file per drawing in Nook’s pages (`16` and `24`: the size it’s drawn on); `<svg icon="24/folder"></svg>` in a page or script puts one in |

@@ -1,7 +1,7 @@
 // Filled in by pages.rs: { sources: [{ id, name, logo }] (browsers found here), engines: [{ id, name, logo }], search }.
 const STATE = /*STATE*/{};
 const STEPS = ['hello', 'import', 'search', 'done'];
-const BROWSER = '<svg class="glyph" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18"/></svg>';
+const BROWSER = '<svg icon="24/browser" class="glyph"></svg>';
 $('hello').querySelector('.logo').src = document.querySelector('link[rel="icon"]').href;
 if (/Mac/.test(navigator.platform)) for (const k of document.querySelectorAll('kbd')) k.textContent = k.textContent.replace('Ctrl+', '⌘').replace('Shift+', '⇧');
 

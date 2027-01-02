@@ -44,6 +44,10 @@ pub(crate) enum Msg {
     Redirect(u32, String),
     /// A page opened a link in a new tab (target=_blank or window.open without a size).
     Popup(u32, String),
+    /// Something to open from an app's window, which has no tabs (apps.rs).
+    Elsewhere(String),
+    /// A site to install as an app, in this window: { id, name, url, icon }, for toolbar.js to draw its icon.
+    AppFound(WindowId, Value),
     /// A window's closing animation has played: close it now.
     Exit(WindowId),
     /// Once a minute: memory saver puts tabs unused for a while to sleep (Win::sleep_idle_tabs).
@@ -194,7 +198,7 @@ impl App {
     }
 
     pub(crate) fn run(&mut self, w: usize, cmd: &str, arg: &str, target: &EventLoopWindowTarget<Msg>) -> wry::Result<()> {
-        if self.tear_command(w, cmd, arg, target)? || self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? || self.space_command(w, cmd, arg)? || self.heavy_command(w, cmd, arg)? || self.extension_command(w, cmd, arg)? {
+        if self.app_command(w, cmd, arg, target)? || self.tear_command(w, cmd, arg, target)? || self.site_command(w, cmd, arg)? || self.bookmark_command(w, cmd, arg)? || self.translate_command(w, cmd, arg)? || self.space_command(w, cmd, arg)? || self.heavy_command(w, cmd, arg)? || self.extension_command(w, cmd, arg)? {
             return Ok(());
         }
         match cmd {
@@ -220,7 +224,7 @@ impl App {
                 let side = self.wins[w].side;
                 self.s.settings.sidebar_width = side;
                 self.s.save_settings();
-                for (i, win) in self.wins.iter_mut().enumerate() {
+                for (i, win) in self.wins.iter_mut().enumerate().filter(|(_, win)| win.app.is_none()) {
                     win.side = side;
                     win.render(&self.s)?;
                     win.layout()?;
@@ -366,7 +370,7 @@ impl App {
         self.save(true);
         self.cancel_tear().unwrap_or_else(|e| eprintln!("nook: {e}"));
         let win = &self.wins[w];
-        if !win.quitting && !win.private && win.tabs.iter().any(|t| internal(&t.url()) != Some("newtab")) {
+        if win.normal() && win.tabs.iter().any(|t| internal(&t.url()) != Some("newtab")) {
             self.s.remember(Closed::Window(win.saved()));
         }
         if !self.wins[w].start_close(&self.s) {
@@ -678,10 +682,19 @@ impl App {
             #[cfg(not(target_os = "macos"))]
             Msg::Dialog(dialog) => self.dialog(dialog),
             Msg::Links(links) => {
-                if links.is_empty() || !self.wins.iter().any(|w| !w.private && !w.quitting) {
-                    self.new_window(target, false, Saved::default())?; // never in a private one
+                let (apps, links): (Vec<_>, Vec<_>) = links.into_iter().partition(|l| l.starts_with(apps::ARG));
+                apps.iter().try_for_each(|a| self.open_app(&a[apps::ARG.len()..], target))?;
+                if !self.wins.iter().any(Win::normal) && (apps.is_empty() || !links.is_empty()) {
+                    self.normal(target)?; // never in a private one
+                } else if apps.is_empty() && links.is_empty() {
+                    self.new_window(target, false, Saved::default())?;
                 }
                 self.open_links(links)?;
+            }
+            Msg::Elsewhere(url) => self.elsewhere(&url, target)?,
+            Msg::AppFound(id, app) => {
+                let w = self.win_index(id).or_else(|| self.wins.iter().position(|w| !w.private));
+                w.map_or(Ok(()), |w| self.wins[w].bar.evaluate_script(&format!("appIcon({app})")))?;
             }
             Msg::Popup(tab, url) => {
                 if let Some((w, _)) = self.find_tab(tab) {
@@ -991,6 +1004,10 @@ impl App {
             // STORE_JS. Any page can post this; extension_command looks at the tab's address itself.
             if i == self.wins[w].active && in_use(&self.wins[w].host.window) {
                 self.extension_command(w, cmd, "")?;
+            }
+        } else if cmd == "app-info" {
+            if self.wins[w].awaiting_app == Some(tab) {
+                self.app_found(w, &url, arg); // js/app.js
             }
         } else if cmd == "sourcetext" {
             // The reply to "source", from the tab that was asked, once.
@@ -1454,7 +1471,7 @@ impl App {
 
     /// Links handed to Nook by the system (another app, or `nook <url>`): open them in the last-used window.
     pub(crate) fn open_links(&mut self, urls: impl IntoIterator<Item = String>) -> wry::Result<()> {
-        let Some(w) = self.wins.iter().rposition(|w| !w.private && !w.quitting) else { return Ok(()) };
+        let Some(w) = self.wins.iter().rposition(Win::normal) else { return Ok(()) };
         for url in urls.into_iter().filter(|u| u.starts_with("https://") || u.starts_with("http://") || u.starts_with("file://")) {
             if is_web(&url) {
                 self.wins[w].command(&mut self.s, "arrive", &url)?;
@@ -1462,8 +1479,7 @@ impl App {
                 self.wins[w].open(&mut self.s, &url)?;
             }
             // In front, wherever the link was clicked.
-            self.wins[w].host.window.set_minimized(false);
-            self.wins[w].host.window.set_focus();
+            self.front(w);
         }
         Ok(())
     }

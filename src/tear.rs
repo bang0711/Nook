@@ -288,7 +288,7 @@ impl App {
         let (home, aside) = (self.wins[w].id(), self.tearing.as_ref().and_then(|t| t.aside));
         // One that's out of sight comes last, and not at all when these are all its tabs: it goes where they go.
         let own = self.wins.iter().filter(|win| win.id() == home && aside != Some(true));
-        let others = self.wins.iter().filter(|win| win.id() != home && win.private == self.wins[w].private && !win.quitting && !win.full);
+        let others = self.wins.iter().filter(|win| win.id() != home && win.private == self.wins[w].private && win.app.is_none() && !win.quitting && !win.full);
         others.chain(own).find_map(|win| {
             let (window, (width, height)) = (&win.host.window, win.host.size());
             let corner = window.inner_position().ok()?;

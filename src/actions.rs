@@ -7,7 +7,7 @@ type Action = (&'static str, &'static str, String, &'static str);
 
 /// Enter runs these right away, and anything of several words: they name what Nook has. Other single words ("print",
 /// "mute") are searched for as before, with the action under that.
-const AT_ONCE: &[&str] = &["dark", "split", "unsplit", "history", "downloads", "bookmarks", "passwords", "extensions", "settings"];
+const AT_ONCE: &[&str] = &["dark", "split", "unsplit", "swap", "history", "downloads", "bookmarks", "passwords", "extensions", "settings"];
 
 /// The action `text` names exactly, if Enter is to run it, and up to two others it could be the start of.
 fn matching(all: Vec<Action>, text: &str) -> (Option<Action>, Vec<Action>) {
@@ -32,6 +32,7 @@ impl Win {
             (true, ("theme", "Same theme as your computer", "set:theme=system".into(), "system theme|automatic theme")),
             (true, ("theme", "Accent colour and other looks", "settings-at:appearance".into(), "accent|accent colour|accent color|appearance|colours|colors")),
             (!split, ("split", "Split view with a new tab", format!("split:{i}"), "split|split view|side by side")),
+            (split, ("swap", "Swap sides", format!("swap:{i}"), "swap|swap sides|split view|switch sides|flip split view")),
             (split, ("split", "Close split view", format!("unsplit:{i}"), "split|split view|close split view|unsplit")),
             (true, ("trash", "Delete browsing data…", "settings-at:clear".into(), "clear history|delete history|clear browsing data|delete browsing data|clear cache|clear cookies|clear data")),
             (true, ("history", "History", "history".into(), "history|browsing history")),
@@ -50,6 +51,7 @@ impl Win {
             (!self.on_top, ("sidebar", if self.collapsed { "Expand sidebar" } else { "Collapse sidebar" }, "collapse".into(), "sidebar|hide sidebar|show sidebar|collapse sidebar|expand sidebar")),
             (true, ("sidebar", if self.on_top { "Tabs in the sidebar" } else { "Tabs on top" }, "tab-layout".into(), "tabs on top|vertical tabs|horizontal tabs|tab layout|tabs in the sidebar")),
             (true, ("search", "Find in page", "find".into(), "find in page|find")),
+            (self.app_item().is_some_and(|a| a.1 == "app-install"), ("app", "Install this site as an app", "app-install".into(), "app|install|install app|install as an app|site as an app")),
             (web, ("bookmarks", "Bookmark this page", "bookmark".into(), "bookmark this page|bookmark page|add bookmark")),
             (web, ("print", "Print this page", "print".into(), "print|print page|save as pdf")),
             (web, ("download", "Save page", "save".into(), "save page|save this page")),
@@ -129,8 +131,7 @@ impl App {
         let Some((to, i)) = self.find_tab(id) else { return Ok(()) };
         let empty = self.wins[w].tabs.get(self.wins[w].active).filter(|t| t.id != id && internal(&t.url()) == Some("newtab")).map(|t| t.id);
         if to != w {
-            self.wins[to].host.window.set_minimized(false);
-            self.wins[to].host.window.set_focus();
+            self.front(to);
         }
         self.wins[to].select(&mut self.s, i)?;
         if let Some(at) = empty.and_then(|id| self.wins[w].tabs.iter().position(|t| t.id == id)).filter(|_| self.wins[w].tabs.len() > 1) {

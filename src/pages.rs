@@ -128,9 +128,9 @@ pub(crate) fn dress(html: &str) -> String {
     let accent = ACCENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let html = html.replacen(r#"href="../../assets/icon.svg""#, &format!("href=\"data:image/svg+xml;base64,{}\"", store::base64(page!("icon.svg").trim().as_bytes())), 1)
         .replacen(r#"<link rel="stylesheet" href="../styles/base.css">"#, &format!("<style>\n{}</style>", page!("styles/base.css")), 1)
-        .replacen(r#"<script src="../scripts/page.js"></script>"#, &format!("<script>\n{}</script>", page!("scripts/page.js")), 1)
+        .replacen(r#"<script src="../scripts/page.js"></script>"#, &format!("<script>\n{}{}</script>", page!("scripts/page.js"), page!("scripts/tips.js")), 1)
         .replacen(r#"<script src="../scripts/pick.js"></script>"#, &format!("<script>\n{}</script>", page!("scripts/pick.js")), 1);
-    html.replacen("<html>", &format!("<html data-accent=\"{accent}\">"), 1).replacen("</head>", &format!("<style>\n{}</style>\n</head>", page!("styles/accent.css")), 1)
+    html.replacen("<html>", &format!("<html data-accent=\"{accent}\">"), 1).replacen("</head>", &format!("<style>\n{}{}</style>\n</head>", page!("styles/accent.css"), page!("styles/tips.css")), 1)
 }
 
 /// What a tab shows instead of a page that couldn't be reached (platform::show_failed). `why`: a key of WHY in failed.js.

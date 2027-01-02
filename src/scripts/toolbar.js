@@ -23,7 +23,7 @@ addEventListener('pointerup', () => setTimeout(() => { pressed = ''; }), true);
 const flyout = window.__nookFlyout === true; // set by Nook for the overlay copy of this page
 let TOP = 48; // --top: ROW_H (TWO_ROWS_H with the tabs on top) in window.rs, and the bookmarks bar's BAR_H (bookmarks.rs) while it shows
 // Nook's alcove (assets/icon.svg), for its own pages in the address bar.
-const LOGO = '<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg-a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a98bff"/><stop offset="1" stop-color="#5d3bc9"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#lg-a)"/><path d="M17 51V30a15 15 0 0 1 30 0v21z" fill="#2a1f45"/><circle cx="32" cy="34" r="6.5" fill="#ffd27a"/></svg>';
+const LOGO = '<svg icon="logo" class="logo" aria-hidden="true"></svg>';
 document.body.classList.toggle('flyout', flyout);
 document.body.classList.toggle('private', window.__nookPrivate === true);
 const mac = navigator.platform.startsWith('Mac');
@@ -169,7 +169,7 @@ addEventListener('mousedown', (e) => {
   if (e.button !== 0 || document.body.classList.contains('menu')) return;
   const edge = edgeAt(e);
   if (edge) { e.preventDefault(); send('resize:' + edge); return; }
-  if (e.target.closest('button, input, label, .tab, .section, #find, #divide, #grip')) return;
+  if (e.target.closest(state.app ? 'button, #find' : 'button, input, label, .tab, .section, #find, #divide, #grip')) return;
   e.preventDefault();
   send(e.detail === 2 ? 'maximize' : 'drag');
 });
@@ -247,8 +247,8 @@ function cameIn() { document.body.classList.remove('pending'); }
 
 // Eases a number from `from` to `to` over 160ms (at once with reduced motion), calling step each frame.
 // Returns a function that stops it.
-function tween(from, to, step, done) {
-  const start = performance.now(), ms = reduce.matches ? 0 : 160;
+function tween(from, to, step, done, long = 160) {
+  const start = performance.now(), ms = reduce.matches ? 0 : long;
   let raf;
   const frame = (now) => {
     const t = ms ? Math.min(1, (now - start) / ms) : 1;
@@ -562,7 +562,7 @@ function progress(list) {
 function folderPick(folders, folder, chosen) {
   const shown = (f) => f ? f.split('/').join(' › ').replaceAll('∕', '/') : 'Bookmarks';
   const pick = el('button', { type: 'button', id: 'bm-folder', className: 'pick' }, el('span', { textContent: shown(folder) }));
-  pick.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>');
+  pick.insertAdjacentHTML('beforeend', '<svg icon="16/chevron-down"></svg>');
   pick.setAttribute('aria-haspopup', 'listbox');
   pick.setAttribute('aria-expanded', 'false');
   pick.onclick = () => document.querySelector('.bm-list') ? close(false) : open();
@@ -873,7 +873,7 @@ let markDrag = null, markOver = null;
 function drawBar() {
   const items = barItems();
   const more = el('button', { className: 'icon', id: 'marks-more', title: 'More bookmarks', ariaLabel: 'More bookmarks', hidden: true });
-  more.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4 4 4 4-4 4m4.5-8 4 4-4 4"/></svg>';
+  more.innerHTML = '<svg icon="16/more-right"></svg>';
   more.onclick = () => sendJson('marks-card', { more: $('marks').querySelectorAll('.mark:not([hidden])').length, x: Math.round(more.getBoundingClientRect().left) });
   $('marks').replaceChildren(...items.map(barItem), more);
   fitBar();
@@ -1111,7 +1111,7 @@ function spaceCard(c) {
 const KINDS = { location: 'Location', camera: 'Camera', microphone: 'Microphone', notifications: 'Notifications', clipboard: 'Clipboard', sound: 'Sound' };
 function siteCard(c) {
   const line = el('p', { className: c.secure ? '' : 'open' }, c.secure ? 'Connection is secure' : 'Connection isn’t encrypted');
-  line.insertAdjacentHTML('afterbegin', svg(c.secure ? 'lock' : 'open'));
+  line.insertAdjacentHTML('afterbegin', svg(c.secure ? 'lock' : 'lock-open'));
   const reset = el('button', { type: 'button', className: 'item', disabled: c.perms.every((p) => p[1] === null), onclick: () => send('site-reset') }, el('span', { className: 'label', textContent: 'Reset permissions' }));
   reset.insertAdjacentHTML('afterbegin', svg('reload'));
   const rows = c.perms.map(([kind, allowed]) => {
@@ -1132,7 +1132,7 @@ function shieldsCard(c) {
   const sw = el('input', { type: 'checkbox', className: 'switch', role: 'switch', id: 'sh-switch', checked: c.up, onchange: () => send('shields-toggle') });
   const top = el('label', { className: 'sh-top' + (c.up ? '' : ' down'), htmlFor: 'sh-switch' },
     el('div', {}, el('b', { textContent: c.site }), el('span', { textContent: c.up ? 'Shields are up' : 'Shields are down' })), sw);
-  top.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 16 16"><path d="' + (c.up ? SHIELD : SHIELD + 'M3 3l10 10') + '"/></svg>');
+  top.insertAdjacentHTML('afterbegin', c.up ? '<svg icon="16/shields"></svg>' : '<svg icon="16/shields-off"></svg>');
   const body = el('div', { className: 'sh-body' });
   if (!c.up) body.append(el('p', { textContent: 'Ads, trackers, fingerprinting protection and script blocking are off on this site.' }));
   else if (c.count) body.append(el('strong', { textContent: c.blocked }), el('p', { textContent: c.blocked === 1 ? 'tracker or ad blocked on this page' : 'trackers and ads blocked on this page' }));
@@ -1188,7 +1188,6 @@ function tabSearchCard(c, keep) {
   field.insertAdjacentHTML('afterbegin', svg('search'));
   return el('div', { className: 'ts', style: 'height: ' + c.h + 'px' }, field, list);
 }
-const SHIELD = 'M8 1.8 3.2 3.8v3.4c0 3 2 5.6 4.8 6.8 2.8-1.2 4.8-3.8 4.8-6.8V3.8z';
 
 // Overlay only: a menu opened over the peek sidebar closed. Back to the sidebar, which closes as well if the
 // pointer left while the menu was up (its mouseleave was ignored then).
@@ -1290,72 +1289,9 @@ function icon(t) {
   return img;
 }
 
-const SVG = {
-  moon: '<path d="M13 9.5A5.5 5.5 0 0 1 6.5 3 5.5 5.5 0 1 0 13 9.5z"/>',
-  sun: '<circle cx="8" cy="8" r="2.7"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>',
-  theme: '<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/>',
-  cut: '<circle cx="4.5" cy="11.5" r="1.8"/><circle cx="11.5" cy="11.5" r="1.8"/><path d="M5.6 10 11 2.5M10.4 10 5 2.5"/>',
-  select: '<path d="M3 5V3h2M11 3h2v2M13 11v2h-2M5 13H3v-2M5.5 6h5M5.5 8h5M5.5 10h3"/>',
-  puzzle: '<path d="M6.2 4.2v-.6a1.5 1.5 0 0 1 3 0v.6h2.6v2.9h.6a1.5 1.5 0 0 1 0 3h-.6v3.2H3.4v-3.1h.5a1.5 1.5 0 0 0 0-3h-.5v-3z"/>',
-  search: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/>',
-  lock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
-  open: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/>',
-  nook: '<path d="M8 2c.4 2.9 2.1 4.6 5 5-2.9.4-4.6 2.1-5 5-.4-2.9-2.1-4.6-5-5 2.9-.4 4.6-2.1 5-5z"/>',
-  reload: '<path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/>',
-  stop: '<path d="m4.5 4.5 7 7m0-7-7 7"/>',
-  // Menu items (menus.rs's main_menu and the tab menu).
-  split: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M8 3v10"/>',
-  space: '<rect x="5" y="5" width="8.5" height="8.5" rx="2"/><path d="M10.5 2.5h-6a2 2 0 0 0-2 2v6"/>',
-  plus: '<path d="M8 3v10M3 8h10"/>',
-  window: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M2.5 6h11"/>',
-  private: '<circle cx="5" cy="10.5" r="2"/><circle cx="11" cy="10.5" r="2"/><path d="M7 10.5h2M2 7h12M4 7l1.2-3.5h5.6L12 7"/>',
-  zoomin: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3M5 7h4M7 5v4"/>',
-  zoomout: '<circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3M5 7h4"/>',
-  actual: '<path d="M3 6V3h3m4 0h3v3m0 4v3h-3m-4 0H3v-3"/>',
-  history: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>',
-  download: '<path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/>',
-  update: '<circle cx="8" cy="8" r="6"/><path d="M8 11V5M5.5 7.5 8 5l2.5 2.5"/>',
-  key: '<circle cx="5.5" cy="10.5" r="3"/><path d="m7.7 8.3 6-6m-2.5 2.5 2 2m-3.5-.5 1.5 1.5"/>',
-  eye: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/>',
-  noeye: '<path d="M7 3.6A6 6 0 0 1 8 3.5C12 3.5 14.5 8 14.5 8a11 11 0 0 1-1.7 2.3M4.3 4.3A11 11 0 0 0 1.5 8S4 12.5 8 12.5a6.3 6.3 0 0 0 3.6-1.1M2 2l12 12M6.6 6.6a2 2 0 0 0 2.8 2.8"/>',
-  bookmarks: '<path d="M4 2h8v12l-4-3-4 3z"/>',
-  folder: '<path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.5 1.5H13a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/>',
-  file: '<path d="M4 1.5h5.5l3 3v10h-8.5z"/><path d="M9.5 1.5v3h3"/>',
-  settings: '<path d="M2.5 5h6m3 0h2m-11 6h2m3 0h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/>',
-  fullscreen: '<path d="M9.5 3H13v3.5M13 3 9 7M6.5 13H3V9.5M3 13l4-4"/>',
-  devtools: '<path d="m5.5 5-3 3 3 3m5-6 3 3-3 3"/>',
-  pin: '<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5V14"/>',
-  globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.5 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10 5.7 8S6.4 4.1 8 2.5z"/>',
-  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
-  back: '<path d="M10 3 5 8l5 5"/>',
-  forward: '<path d="m6 3 5 5-5 5"/>',
-  peek: '<rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="5" y="5.5" width="6" height="5" rx="1"/>',
-  external: '<path d="M9 2.5h4.5V7m0-4.5L8 8m3.5 1.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3"/>',
-  image: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><circle cx="6" cy="6.5" r="1.2"/><path d="m3 12 3.5-3.5 2.5 2.5 2-2 2.5 2.5"/>',
-  qr: '<rect x="2.5" y="2.5" width="4" height="4" rx=".5"/><rect x="9.5" y="2.5" width="4" height="4" rx=".5"/><rect x="2.5" y="9.5" width="4" height="4" rx=".5"/><path d="M9.5 9.5h1.5v1.5M13.5 9.5v4h-4M11 13.5"/>',
-  source: '<path d="m5.5 5-3 3 3 3m5-6 3 3-3 3M9 3.5 7 12.5"/>',
-  print: '<path d="M4.5 6V2.5h7V6m-7 5.5h-2v-5h11v5h-2m-7-2h7v4h-7z"/>',
-  group: '<rect x="2.5" y="5" width="11" height="8.5" rx="2"/><path d="M4.5 2.5h7"/>',
-  ungroup: '<path d="M2.5 7V5a2 2 0 0 1 2-2h2m3 0h2a2 2 0 0 1 2 2v2m0 3v1.5a2 2 0 0 1-2 2h-2m-3 0h-2a2 2 0 0 1-2-2V10"/>',
-  edit: '<path d="M10.5 3 13 5.5 6 12.5H3.5V10z"/>',
-  chev: '<path d="m4.5 6 3.5 3.5L11.5 6"/>',
-  check: '<path d="m3.5 8.5 3 3 6-7"/>',
-  up: '<path d="M8 13V3M4 7l4-4 4 4"/>',
-  down: '<path d="M8 3v10M4 9l4 4 4-4"/>',
-  unload: '<path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z"/>',
-  duplicate: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/>',
-  trash: '<path d="M2.5 4.5h11M6.5 7.5v4M9.5 7.5v4M3.8 4.5l.7 9h7l.7-9M6 4.5v-2h4v2"/>',
-  close: '<path d="m4.5 4.5 7 7m0-7-7 7"/>',
-  sidebar: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/>',
-  sound: '<path d="M2 6.2v3.6h2.3L7.8 13V3L4.3 6.2z"/><path d="M10.3 6a2.8 2.8 0 0 1 0 4M12.4 3.9a5.8 5.8 0 0 1 0 8.2"/>',
-  muted: '<path d="M2 6.2v3.6h2.3L7.8 13V3L4.3 6.2z"/><path d="m10.5 6.2 3.6 3.6m0-3.6-3.6 3.6"/>',
-  // The site card's permissions.
-  location: '<path d="M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.5 9.8 8 14 8 14z"/><circle cx="8" cy="6.5" r="1.5"/>',
-  camera: '<rect x="1.8" y="4" width="8.7" height="8" rx="1.8"/><path d="m10.5 7.2 3.7-2v5.6l-3.7-2"/>',
-  microphone: '<rect x="5.8" y="1.8" width="4.4" height="7.4" rx="2.2"/><path d="M3.3 7.5a4.7 4.7 0 0 0 9.4 0M8 12.2v2"/>',
-  notifications: '<path d="M4 7a4 4 0 0 1 8 0c0 3 1.3 4 1.3 4H2.7S4 10 4 7zM6.7 13.3a1.5 1.5 0 0 0 2.6 0"/>',
-  clipboard: '<rect x="3" y="3" width="10" height="11" rx="1.6"/><path d="M6 3V1.8h4V3a.7.7 0 0 1-.7.7H6.7A.7.7 0 0 1 6 3z"/>',
-};
+// Every drawing in assets/icons/16, {name: what's in its <svg>}: build.rs fills it in. Menus (menus.rs) ask for them by name.
+const SVG = /*ICONS 16*/{};
+[SVG.stop, SVG.duplicate] = [SVG.close, SVG.copy];
 // A toolbar button's id gives that button's own icon.
 const svg = (name) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + (SVG[name] ?? $(name).querySelector('svg').innerHTML) + '</svg>';
 
@@ -1823,6 +1759,8 @@ function fillCard(t) {
   const card = $('preview'), pic = thumbs.get(t.id);
   const g = (state.groups || []).find((g) => g.id === t.group);
   card.classList.toggle('pic', !!pic);
+  card.classList.remove('tip');
+  card.style.left = '';
   if (pic) card.querySelector('img').src = pic;
   card.querySelector('.t').textContent = t.title || host(t.url) || 'New tab';
   card.querySelector('.u').textContent = [t.url.startsWith('nook://') ? t.url : host(t.url) || t.url, t.pinned ? 'Pinned' : g?.name, t.asleep ? 'Sleeping' : ''].filter(Boolean).join(' · ');
@@ -1848,13 +1786,15 @@ function showPreview() {
 // Overlay only, from Nook: show tab `id`'s card, the overlay being placed at x, y (to line the glass up).
 function previewCard(id, x, y, seq, w, h) {
   const t = state.tabs?.find((t) => t.id === id);
-  if (!t) return send('preview-off');
+  if (t) cardIn(() => fillCard(t), x, y, seq, w, h); else send('preview-off');
+}
+function cardIn(fill, x, y, seq, w, h) {
   document.body.classList.remove('menu', 'peeking');
   if (seq) { document.body.classList.remove('previewing'); void $('preview').offsetWidth; } // replay the entrance
   document.body.classList.add('previewing');
   document.body.style.setProperty('--ox', x);
   document.body.style.setProperty('--oy', y);
-  const card = fillCard(t);
+  const card = fill();
   card.style.top = '';
   card.classList.add('on');
   if (seq) { shot = null; send('frost:' + ++frostSeq); } // moving on to the next tab: the same page is behind it
@@ -1863,6 +1803,38 @@ function previewCard(id, x, y, seq, w, h) {
   layPage();
   if (seq) onGlass(() => send('shown:' + seq));
 }
+// Tooltips (tips.js) are that card too: the toolbar's lie over the page, so the overlay draws them; a menu's or the
+// peek sidebar's float inside it.
+function fillTip(name, key) {
+  const card = $('preview');
+  card.classList.remove('pic');
+  card.classList.add('tip');
+  card.style.left = '';
+  card.querySelector('.t').textContent = name;
+  card.querySelector('.u').textContent = key;
+  return card;
+}
+function drawTip(name, key, at, node) {
+  const row = node.closest('.tab');
+  // A tab has its own card, and the rail opens the peek sidebar.
+  if (dragging || previewing() || (row && !row.classList.contains('on')) || (!flyout && state.collapsed && !state.top && node.closest('#sidebar'))) return false;
+  const card = fillTip(name, key), menu = flyout && node.closest('#menu, #sub')?.getBoundingClientRect();
+  const { left, right, top, bottom } = menu || { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+  card.style.maxWidth = Math.min(340, right - left - 12) + 'px';
+  const w = card.offsetWidth + 1, h = card.offsetHeight, below = at.bottom + 6; // 1: its width may be a fraction more
+  const x = Math.round(Math.max(left + 6, Math.min(right - w - 6, at.x - w / 2)));
+  const y = Math.round(below + h <= bottom - 6 ? below : Math.max(top + 6, at.top - 6 - h));
+  card.style.maxWidth = '';
+  if (!flyout) return send('tip:' + [x, y, w, h, JSON.stringify([name, key])]);
+  Object.assign(card.style, { left: x + 'px', top: y + 'px', maxWidth: Math.min(340, right - left - 12) + 'px' });
+  card.classList.add('on');
+}
+function clearTip() {
+  if (!flyout) return send('preview-off');
+  if (!previewing()) $('preview').classList.remove('on');
+}
+// Overlay only, from Nook: as previewCard.
+function tipCard(what, x, y, seq, w, h) { cardIn(() => fillTip(...what), x, y, seq, w, h); }
 $('tabs').addEventListener('scroll', hidePreview, { passive: true });
 $('tabs').addEventListener('wheel', (e) => { if (state.top) $('tabs').scrollLeft += e.deltaY; }, { passive: true });
 addEventListener('mousedown', hidePreview, true);
@@ -2046,7 +2018,7 @@ function drawList(s, now, groups, changed, pillWas) {
   });
   const add = el('button', { id: 'new', title: tip('New tab', 'new'), ariaLabel: 'New tab', onclick: () => send('new') },
     el('span', { className: 'label', textContent: 'New tab' }), el('kbd', { textContent: KEYS.new || '' }));
-  add.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>');
+  add.insertAdjacentHTML('afterbegin', svg('plus'));
   rebuilding = true; // removing a focused name field can blur it: that's not the user leaving it
   $('tabs').replaceChildren(...rows, add);
   showPicks();
@@ -2086,6 +2058,29 @@ function drawList(s, now, groups, changed, pillWas) {
   }
 }
 
+// A site being installed as an app (apps.rs): its icon as PNGs of the sizes Windows asks for, from the site's picture or else its
+// first letter. What goes back has them in place of the picture.
+async function appIcon({ icon, ...app }) {
+  const img = el('img', { src: icon || '' });
+  const there = icon && await img.decode().then(() => true, () => false);
+  const draw = (size) => {
+    const c = el('canvas', { width: size, height: size }), g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    if (there) {
+      const w = img.naturalWidth || size, h = img.naturalHeight || size, by = size / Math.max(w, h);
+      g.drawImage(img, (size - w * by) / 2, (size - h * by) / 2, w * by, h * by);
+    } else {
+      g.fillStyle = `rgb(${getComputedStyle(document.body).getPropertyValue('--accent').trim().split(/\s+/)})`;
+      g.beginPath(); g.roundRect(0, 0, size, size, size * .22); g.fill();
+      g.fillStyle = matchMedia('(prefers-color-scheme: dark)').matches ? '#1d1825' : '#fff';
+      g.font = `600 ${size * .6}px system-ui`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText([...app.name][0].toUpperCase(), size / 2, size * .54);
+    }
+    return [size, c.toDataURL()];
+  };
+  sendJson('app-made', { ...app, icons: [256, 64, 48, 32, 16].map(draw) });
+}
+
 // The buttons of browser extensions (extensions.rs): [{ id, name, icon, popup }]. Without a pop-up, a click does what it does.
 function extensions(list) {
   $('exts').replaceChildren(...list.map((e) => {
@@ -2108,7 +2103,7 @@ function drawToolbar(s, toggled) {
   reload.title = reload.ariaLabel = s.loading ? 'Stop loading' : tip('Reload', 'reload');
   $('progress').hidden = !s.loading;
   const site = $('site');
-  const kind = { https: ['lock', 'Connection is secure'], http: ['open', 'Not secure: this page isn’t encrypted'], internal: ['nook', 'Nook page'] }[s.secure] || ['search', ''];
+  const kind = { https: ['lock', 'Connection is secure'], http: ['lock-open', 'Not secure: this page isn’t encrypted'], internal: ['nook', 'Nook page'] }[s.secure] || ['search', ''];
   put(site, s.secure === 'internal' ? LOGO + '<span class="name">Nook</span>' : svg(kind[0]));
   site.className = s.secure;
   site.disabled = s.secure !== 'https' && s.secure !== 'http'; // the card is for websites
@@ -2119,6 +2114,10 @@ function drawToolbar(s, toggled) {
     document.body.classList.toggle('on-left', s.active === s.split.left);
     if (!dividing) document.documentElement.style.setProperty('--at', s.split.at);
   }
+  $('swap').hidden = !s.split;
+  const pair = s.split ? [s.split.left, s.split.right].map((i) => s.tabs[i].id) : [];
+  if (!flyout && pair.length && String(pair) === String(sides.toReversed())) trade(s);
+  sides = pair;
   $('store').hidden = !s.store; // an extension's page in Google's store
   $('store').textContent = { add: 'Add to Nook', busy: 'Getting it…', added: 'Added to Nook' }[s.store] || '';
   $('store').classList.toggle('on', s.store === 'add');
@@ -2173,6 +2172,9 @@ function drawToolbar(s, toggled) {
   $('dl').hidden = !s.downloads || off('dl');
   $('dl').classList.toggle('busy', s.downloading);
   setMaximized(s.maximized);
+  document.body.classList.toggle('app', !!s.app); // its title is in the address field (apps.rs)
+  url.readOnly = !!s.app;
+  if (s.app) { url.tabIndex = -1; url.title = ''; }
   current = s.url;
   if (document.activeElement !== url || !document.hasFocus()) url.value = s.url; // not while typing there
 }
@@ -2208,6 +2210,22 @@ divide.onpointermove = (e) => {
   splitAt(Math.min(.8, Math.max(.2, (e.clientX - GAP / 2 - left) / room))); // LEAST in split.rs
 };
 divide.onlostpointercapture = () => { if (dividing) { dividing = false; send('split-done'); } };
+divide.oncontextmenu = (e) => { e.preventDefault(); send('divide-menu:' + Math.round(e.clientX) + ',' + Math.round(e.clientY)); };
+$('swap').onclick = () => send('swap:' + state.active);
+// They trade places: Nook moves the pages as it's told here, and the cards under them go along.
+let sides = [], gone = 1000, stopTrade;
+function trade(s) {
+  stopTrade?.();
+  const room = innerWidth - (s.top ? GAP : s.collapsed ? RAIL : SIDE) - 2 * GAP, half = room * s.split.at;
+  stopTrade = tween(1000 - gone, 1000, (at) => {
+    gone = at;
+    const left = 1 - at / 1000;
+    $('card').style.transform = left ? `translateX(${left * (room - half + GAP)}px)` : '';
+    $('card2').style.transform = left ? `translateX(${-left * (half + GAP)}px)` : '';
+    send('swap-at:' + at / 1000);
+  }, null, 300);
+  if (!reduce.matches) divide.animate([{ opacity: 0 }, { opacity: 0, offset: .7 }, { opacity: 1 }], 300); // it's between them once they're there
+}
 divide.ondblclick = () => { splitAt(.5); send('split-done'); };
 // The sidebar's edge, dragged: the page follows live, and the new width is saved once it's let go.
 let resizing = false;

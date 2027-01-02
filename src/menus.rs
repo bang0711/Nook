@@ -69,7 +69,7 @@ pub(crate) enum Overlay {
     Menu,
     /// Address bar suggestions; focus stays in the address bar.
     Suggest,
-    /// A hovered tab's preview card, right of the full sidebar; never takes focus.
+    /// A hovered tab's preview card, right of the full sidebar, or a tooltip; never takes focus.
     Preview,
 }
 
@@ -119,11 +119,27 @@ impl Win {
         } else {
             (self.side + GAP, top.saturating_sub(6).min(h.saturating_sub(height + GAP)).max(self.top()))
         };
-        let seq = self.place_overlay(self.overlay_mode == Overlay::Preview, x, y, PREVIEW_W, height)?;
+        self.card(&format!("previewCard({id}"), x, y, PREVIEW_W, height)
+    }
+
+    /// The tooltip of something in the toolbar's page, which measured and placed it (toolbar.js's drawTip): "x,y,w,h,[text, shortcut]".
+    pub(crate) fn tip(&mut self, arg: &str) -> wry::Result<()> {
+        if !matches!(self.overlay_mode, Overlay::Hidden | Overlay::Preview) {
+            return Ok(());
+        }
+        let mut parts = arg.splitn(5, ',');
+        let mut next = || parts.next().and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+        let (x, y, w, h) = (next(), next(), next().clamp(10, 400), next().clamp(10, 400));
+        self.card(&format!("tipCard({}", serde_json::from_str::<Value>(parts.next().unwrap_or_default()).unwrap_or_default()), x, y, w, h)
+    }
+
+    /// A card in the overlay that never takes the focus. `script`: its function in toolbar.js and what it shows.
+    fn card(&mut self, script: &str, x: u32, y: u32, w: u32, h: u32) -> wry::Result<()> {
+        let seq = self.place_overlay(self.overlay_mode == Overlay::Preview, x, y, w, h)?;
         self.overlay_mode = Overlay::Preview;
         #[cfg(target_os = "windows")]
-        round_corners(self.overlay.get(), &[(0, 0, PREVIEW_W, height)], self.host.window.scale_factor());
-        self.overlay.evaluate_script(&format!("previewCard({id}, {x}, {y}, {seq}, {PREVIEW_W}, {height})"))
+        round_corners(self.overlay.get(), &[(0, 0, w, h)], self.host.window.scale_factor());
+        self.overlay.evaluate_script(&format!("{script}, {x}, {y}, {seq}, {w}, {h})"))
     }
 
     /// Puts the overlay at its place. What it already shows (`open`) moves and changes there; anything else is drawn
@@ -353,6 +369,9 @@ impl Win {
             with_kbd(item("source", "View page source", "source".into())),
             with_kbd(item("devtools", "Inspect", "devtools".into())),
         ]);
+        if self.app.is_some() {
+            items.retain(|it| !it["cmd"].as_str().is_some_and(|c| c.starts_with("peek-") || c.starts_with("split-"))); // it has one page
+        }
         // The page's coordinates are CSS pixels inside the page, which sits at the sidebar's edge and is zoomed.
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         let at = |key: &str, from: u32| from + (c[key].as_f64().unwrap_or(0.0).max(0.0) * zoom) as u32;
@@ -581,6 +600,16 @@ impl Win {
         let zoom = self.tabs.get(self.active).map_or(1.0, |t| t.zoom);
         // icon: a key of toolbar.js's SVG map.
         let item = |icon: &str, label: &str, cmd: &str| json!({ "icon": icon, "label": label, "cmd": cmd, "kbd": s.settings.key(cmd) });
+        if let Some(app) = &self.app {
+            let items = json!([
+                item("external", "Open in a tab", "app-tab"), item("window", "New Nook window", "window"), { "sep": true },
+                item("search", "Find in page", "find"), item("zoomin", "Zoom in", "zoom:in"), item("zoomout", "Zoom out", "zoom:out"),
+                item("actual", &format!("Actual size ({}%)", (zoom * 100.0).round()), "zoom:reset"), item("print", "Print", "print"),
+                item("download", "Downloads", "downloads"), item("settings", "Settings", "settings"), { "sep": true },
+                item("trash", &format!("Uninstall {}", app.name), "app-remove"),
+            ]);
+            return self.menu(Overlay::Menu, json!({ "items": items, "origin": "top right" }), self.host.size().0.saturating_sub(GAP + 260), self.rows() - 6, 260);
+        }
         let update = match update::state() {
             update::State::Available { version, .. } => vec![item("update", &format!("Update Nook to {version}"), "install-update"), json!({ "sep": true })],
             update::State::Ready { version } => vec![item("update", &format!("Relaunch to finish updating to {version}"), "relaunch"), json!({ "sep": true })],
@@ -610,6 +639,9 @@ impl Win {
             it["kbd"] = "F11".into();
         }
         items.retain(|it| !self.private || it["cmd"] != "space-new");
+        if let (Some((label, cmd)), Some(at)) = (self.app_item(), items.iter().position(|it| it["cmd"] == "find")) {
+            items.insert(at, item("app", &label, &cmd));
+        }
         items.retain(|it| cfg!(target_os = "windows") || it["cmd"] != "extensions");
         let (w, _) = self.host.size();
         let spec = json!({ "items": items, "origin": "top right", "sub": { "items": self.history_items(s) } });

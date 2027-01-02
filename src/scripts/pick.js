@@ -4,8 +4,8 @@
 // A long one, such as the languages, has a search box on top. It only hides rows here: nothing typed there leaves the page.
 const LONG = 20;
 const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim(); // "espanol" finds "Español"
-const CHEV = '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
-const CHECK = '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>';
+const CHEV = '<svg icon="24/chevron-down"></svg>';
+const CHECK = '<svg icon="24/check"></svg>';
 let openList = null;
 function dropdown(select) {
   const button = el('button', { type: 'button', className: 'pick', id: select.id + '-pick' }, el('span'));

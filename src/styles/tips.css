@@ -1,0 +1,11 @@
+/* Tooltips in Nook's own pages (scripts/tips.js); pages.rs adds this to each. The toolbar's are #preview.tip in toolbar.css. */
+#tip { --glass: 255 255 255; --rim: rgb(40 20 60 / .1); position: fixed; z-index: 9; width: max-content; max-width: min(340px, calc(100vw - 16px)); padding: 6px 11px; border-radius: 10px; pointer-events: none;
+  color: var(--text); font: 500 12.5px/1.4 system-ui, sans-serif; text-align: left; letter-spacing: 0; white-space: pre-line; overflow-wrap: anywhere;
+  background: rgb(var(--glass) / .78); -webkit-backdrop-filter: blur(18px) saturate(1.6); backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow: 0 0 0 1px var(--rim), inset 0 1px 0 rgb(255 255 255 / .1), 0 8px 24px rgb(0 0 0 / .22);
+  opacity: 0; visibility: hidden; transform: translateY(-5px) scale(.94); transition: opacity .1s ease, transform .1s ease, visibility 0s .1s; }
+#tip.up { transform: translateY(5px) scale(.94); }
+#tip.on { opacity: 1; visibility: visible; transform: none; transition: opacity .14s ease, transform .2s cubic-bezier(.16, 1, .3, 1); }
+#tip kbd { min-width: 0; margin-left: 9px; padding: 1px 6px; border-radius: 5px; background: rgb(var(--accent) / .26); color: inherit; font: 600 11px system-ui, sans-serif; white-space: nowrap; }
+@media (prefers-color-scheme: dark) { #tip { --glass: 48 40 56; --rim: rgb(255 255 255 / .12); } }
+@media (prefers-reduced-motion: reduce) { #tip, #tip.on { transition: none; transform: none; } }

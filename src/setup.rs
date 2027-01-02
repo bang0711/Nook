@@ -52,7 +52,7 @@ impl Place {
     }
 }
 
-fn known(folder: &GUID) -> Option<PathBuf> {
+pub(crate) fn known(folder: &GUID) -> Option<PathBuf> {
     // SAFETY: Windows gives a text, which Nook frees.
     unsafe {
         let text = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None).ok()?;
@@ -113,18 +113,22 @@ pub(crate) fn refresh(root: &str, exe: &Path, version: &str) {
     }
 }
 
-fn shortcut(at: &Path, exe: &Path) -> windows::core::Result<()> {
-    /// System.AppUserModel.ID: the taskbar puts Nook's windows on this shortcut's button (one_taskbar_button).
-    const ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
+/// System.AppUserModel.ID: the taskbar puts windows that have it on this shortcut's button (one_taskbar_button).
+pub(crate) const ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
+
+/// A shortcut that starts `exe` with `args`. No icon: the program's.
+pub(crate) fn shortcut(at: &Path, exe: &Path, args: &str, icon: Option<&Path>, about: &str, id: &str) -> windows::core::Result<()> {
     at.parent().map_or(Ok(()), std::fs::create_dir_all)?;
     // SAFETY: COM calls on a thread `work` set up for them, with strings that outlive them.
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(exe))?;
         link.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap_or(exe)))?;
-        link.SetDescription(w!("A small, quiet web browser"))?;
+        link.SetArguments(&HSTRING::from(args))?;
+        link.SetDescription(&HSTRING::from(about))?;
+        icon.map_or(Ok(()), |icon| link.SetIconLocation(&HSTRING::from(icon), 0))?;
         let store: IPropertyStore = link.cast()?;
-        store.SetValue(&ID, &PROPVARIANT::from(APP_ID))?;
+        store.SetValue(&ID, &PROPVARIANT::from(id))?;
         store.Commit()?;
         link.cast::<IPersistFile>()?.Save(&HSTRING::from(at), true)
     }
@@ -139,9 +143,8 @@ fn install(place: &Place, folder: &Path, desktop: bool) -> Result<bool, String> 
     let old = update::sibling(&exe, "old");
     let open = std::fs::remove_file(&old).is_err() && old.exists();
     let [menu, on_desktop] = place.shortcuts();
-    shortcut(&menu, &exe).map_err(text)?;
-    if desktop {
-        shortcut(&on_desktop, &exe).map_err(text)?;
+    for at in [Some(menu), desktop.then_some(on_desktop)].into_iter().flatten() {
+        shortcut(&at, &exe, "", None, "A small, quiet web browser", APP_ID).map_err(text)?;
     }
     list(&place.root, folder, env!("CARGO_PKG_VERSION")).map_err(text)?;
     let _ = std::fs::remove_file(folder.join(OLD_UNINSTALLER));
@@ -170,6 +173,7 @@ fn uninstall(place: &Place) -> Result<bool, String> {
     let shortcuts = place.shortcuts();
     shortcuts.iter().for_each(|s| drop(std::fs::remove_file(s)));
     let _ = shortcuts[0].parent().map(std::fs::remove_dir);
+    apps::leave(&place.menu);
     default::unregister(&place.root);
     [ENTRY, BEFORE].iter().for_each(|key| forget(&format!("{}{key}", place.root)));
     Ok(false)

@@ -46,10 +46,10 @@ let keys = STATE.settings.search_keys, editing = null; // the one in the dialog,
 function drawKeys() {
   $('keys').replaceChildren(...keys.map((k) => {
     const edit = el('button', { type: 'button', className: 'icon', title: 'Edit', ariaLabel: 'Edit ' + k[1] });
-    edit.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3 13l.6-2.6 7-7 2 2-7 7zM9.4 4.6l2 2"/></svg>';
+    edit.innerHTML = '<svg icon="16/pen"></svg>';
     edit.onclick = () => editKey(k);
     const remove = el('button', { type: 'button', className: 'icon', title: 'Remove', ariaLabel: 'Remove ' + k[1] });
-    remove.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+    remove.innerHTML = '<svg icon="16/close"></svg>';
     remove.onclick = () => { saveKeys(keys.filter((x) => x !== k)); $('key-add').focus(); };
     return el('li', {}, el('code', { textContent: k[0] }), el('span', { className: 'name', textContent: k[1] }), edit, remove);
   }));
@@ -127,7 +127,7 @@ function drawShortcuts(focus) {
         if (back) return problem(keyLabel(back) + ' is for “' + STATE.shortcuts.find((k) => rest[k[0]] === back)[1] + '” now. Reset that one first.');
         change(rest, cmd);
       } });
-      reset.innerHTML = '<svg viewBox="0 0 16 16"><path d="M3.5 8a4.5 4.5 0 1 0 1.4-3.2M3.5 2.8v2.7h2.7"/></svg>';
+      reset.innerHTML = '<svg icon="16/reset"></svg>';
       button.before(reset);
     }
     return row;
@@ -186,16 +186,16 @@ if (isMac) $('proxy-row').hidden = true; // shortcut: its engine takes one from 
 if (!STATE.windows) for (const gone of document.querySelectorAll('#extensions, .side a[href="#extensions"]')) gone.remove();
 for (const option of STATE.webrtc) $('webrtc').append(el('option', { value: option.id, textContent: option.name }));
 // Logos show in the dropdown (see dropdown()); OS default and custom get drawn icons.
-const glyph = (d) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#8b8496" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`);
-$('dns').options[0].dataset.logo = $('translate_to').options[0].dataset.logo = glyph('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>');
-$('dns').options[1].dataset.logo = $('pack-add').options[0].dataset.logo = glyph('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>');
+const glyph = (icon) => 'data:image/svg+xml,' + encodeURIComponent(icon.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#8b8496" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"'));
+$('dns').options[0].dataset.logo = $('translate_to').options[0].dataset.logo = glyph('<svg icon="24/screen"></svg>');
+$('dns').options[1].dataset.logo = $('pack-add').options[0].dataset.logo = glyph('<svg icon="24/plus-circle"></svg>');
 for (const option of STATE.dns) {
   const o = el('option', { value: option.id, textContent: option.name });
   o.dataset.logo = option.logo || '';
   $('dns').append(o);
 }
 // A language's flag, with an edge, so a white one shows on a light page.
-const flag = (code) => STATE.flags[code] ? 'data:image/svg+xml,' + encodeURIComponent(STATE.flags[code].replace('</svg>', '<circle cx="256" cy="256" r="244" fill="none" stroke="#808080" stroke-opacity=".4" stroke-width="24"/></svg>')) : glyph('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3.5 3.5 14.5 0 18-3.5-3.5-3.5-14.5 0-18z"/>');
+const flag = (code) => STATE.flags[code] ? 'data:image/svg+xml,' + encodeURIComponent(STATE.flags[code].replace('</svg>', '<circle cx="256" cy="256" r="244" fill="none" stroke="#808080" stroke-opacity=".4" stroke-width="24"/></svg>')) : glyph('<svg icon="24/language"></svg>');
 const language = (value, textContent) => {
   const o = el('option', { value, textContent });
   o.dataset.logo = flag(value);
@@ -358,7 +358,7 @@ function site(typed) {
 function drawKeep() {
   $('keep-list').replaceChildren(...keep.map((s) => {
     const remove = el('button', { type: 'button', className: 'icon', title: 'Remove', ariaLabel: 'Stop keeping ' + s + ' active' });
-    remove.innerHTML = '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>';
+    remove.innerHTML = '<svg icon="16/close"></svg>';
     remove.onclick = () => { keep = keep.filter((k) => k !== s); send('set:keep_active=' + keep.join(',')); drawKeep(); $('keep-input').focus(); };
     return el('li', {}, el('span', { textContent: s }), remove);
   }));
@@ -619,7 +619,7 @@ $('clear').querySelector('form').addEventListener('submit', (e) => {
 
 // Settings › Extensions. extensions.rs sends everything it shows
 // (window.__nookExtensions), first when asked ("ext-list"): { list, catalog, pending, busy, error, note }. Names and texts are the extensions' own: text only, never HTML.
-const PUZZLE = '<svg viewBox="0 0 24 24"><path d="M9.5 6.5v-1a2.2 2.2 0 0 1 4.4 0v1h4v4.3h.9a2.2 2.2 0 0 1 0 4.4h-.9V20h-12v-4.6h.8a2.2 2.2 0 0 0 0-4.4h-.8V6.5z"/></svg>';
+const PUZZLE = '<svg icon="24/puzzle"></svg>';
 const picture = (e) => {
   const box = el('span', { className: 'kind', ariaHidden: 'true' });
   if (e.icon) box.append(el('img', { src: e.icon, alt: '' })); else box.innerHTML = PUZZLE;
@@ -627,21 +627,20 @@ const picture = (e) => {
 };
 
 const ICONS = {
-  globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.5 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10 5.7 8S6.4 4.1 8 2.5z"/>',
-  shield: '<path d="M8 1.8 13 3.6v4c0 3.2-2.1 5.5-5 6.6-2.9-1.1-5-3.4-5-6.6v-4z"/><path d="m5.8 7.9 1.6 1.6 2.9-3"/>',
-  key: '<circle cx="5.3" cy="10.7" r="2.8"/><path d="m7.3 8.7 5.9-5.9M10.6 5.4l2 2"/>',
-  pin: '<path d="M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5V14"/>',
-  settings: '<path d="M2.5 5h6m3 0h2m-11 6h2m3 0h6"/><circle cx="10" cy="5" r="1.5"/><circle cx="6" cy="11" r="1.5"/>',
-  check: '<path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/>',
-  trash: '<path d="M2.5 4.5h11M6.5 7.5v4M9.5 7.5v4M3.8 4.5l.7 9h7l.7-9M6 4.5v-2h4v2"/>',
+  globe: '<svg icon="16/globe" aria-hidden="true"></svg>',
+  shield: '<svg icon="16/shield" aria-hidden="true"></svg>',
+  key: '<svg icon="16/access" aria-hidden="true"></svg>',
+  pin: '<svg icon="16/pin" aria-hidden="true"></svg>',
+  settings: '<svg icon="16/settings" aria-hidden="true"></svg>',
+  check: '<svg icon="16/reload" aria-hidden="true"></svg>',
+  trash: '<svg icon="16/trash" aria-hidden="true"></svg>',
 };
-const drawn = (name) => `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[name]}</svg>`;
-const tool = (icon, text, onclick, more) => el('button', { className: 'icon', type: 'button', title: text, ariaLabel: text, innerHTML: drawn(icon), onclick, ...more });
+const tool = (icon, text, onclick, more) => el('button', { className: 'icon', type: 'button', title: text, ariaLabel: text, innerHTML: ICONS[icon], onclick, ...more });
 
 // What it can do, a line each.
 function abilities(e) {
   const sites = e.sites.includes('*') ? 'all websites, including what you type' : e.sites.join(', ');
-  const line = (icon, text) => { const li = el('li', { innerHTML: drawn(icon) }); li.append(text); return li; };
+  const line = (icon, text) => { const li = el('li', { innerHTML: ICONS[icon] }); li.append(text); return li; };
   return [...(sites ? [line('globe', 'Read and change everything on ' + sites)] : []), ...e.access.map((t) => line('key', t))];
 }
 const where = (e) => e.sites.includes('*') ? 'All websites' : e.sites.length > 1 ? e.sites.length + ' websites' : e.sites[0] || 'No websites';
@@ -680,7 +679,7 @@ function age(e) {
 const buttonless = (e) => !e.popup && e.click === undefined && !e.sites.length;
 
 function card(e) {
-  const lines = abilities(e), none = el('li', { innerHTML: drawn('shield') });
+  const lines = abilities(e), none = el('li', { innerHTML: ICONS['shield'] });
   none.append('It can’t read or change the websites you visit');
   const can = el('details', { open: open.has(e.key) },
     keyed(el('summary', {}, 'What it can do', el('span', { className: e.sites.includes('*') ? 'reach all' : 'reach', textContent: where(e) })), 'can ' + e.key),

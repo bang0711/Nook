@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 392">
+  <defs>
+    <linearGradient id="wall" x2="1" y2="1"><stop stop-color="#a98bff"/><stop offset="1" stop-color="#5d3bc9"/></linearGradient>
+    <linearGradient id="bulb" x2="0" y2="1"><stop stop-color="#fff7d6"/><stop offset="1" stop-color="#ffd27a"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#ffce7a" stop-opacity=".95"/><stop offset=".45" stop-color="#e58a5a" stop-opacity=".55"/><stop offset="1" stop-color="#7a3f86" stop-opacity="0"/></radialGradient>
+    <linearGradient id="beam" x2="0" y2="1"><stop stop-color="#ffdf9e" stop-opacity=".75"/><stop offset="1" stop-color="#ffdf9e" stop-opacity="0"/></linearGradient>
+    <clipPath id="arch"><path d="M42 340V178a76 76 0 0 1 152 0v162z"/></clipPath>
+  </defs>
+  <rect width="236" height="392" fill="url(#wall)" opacity=".92"/>
+  <g clip-path="url(#arch)"><rect width="236" height="392" fill="#2a1f45"/><circle class="light" cx="118" cy="196" r="150" fill="url(#glow)"/></g>
+  <path class="light" d="M42 340h152l42 52H0z" fill="url(#beam)"/>
+  <circle id="lamp" cx="118" cy="196" r="33" fill="url(#bulb)"/>
+  <path d="M42 340h152" stroke="#fff" stroke-width="7" opacity=".92"/>
+</svg>

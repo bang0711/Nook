@@ -299,18 +299,24 @@ fn fill_history(out: &mut Imported, pages: &[(&str, &str, u64, i64)], icons: &Ic
 /// The picture closest to 32 px wide, as a data: URL (small ones only, as sites.json is read often).
 fn data_url(pics: &[(i64, Vec<u8>)]) -> Option<String> {
     let (_, bytes) = pics.iter().filter(|p| p.1.len() <= 6_000).min_by_key(|p| (p.0 - 32).abs())?;
-    let mime = if bytes.starts_with(b"\x89PNG") {
+    Some(format!("data:{};base64,{}", mime(bytes)?, crate::store::base64(bytes)))
+}
+
+/// What kind of picture this is, if it's one.
+pub(crate) fn mime(bytes: &[u8]) -> Option<&'static str> {
+    Some(if bytes.starts_with(b"\x89PNG") {
         "image/png"
     } else if bytes.starts_with(&[0xff, 0xd8]) {
         "image/jpeg"
     } else if bytes.starts_with(&[0, 0, 1, 0]) {
         "image/x-icon"
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        "image/webp"
     } else if bytes.starts_with(b"<svg") || bytes.starts_with(b"<?xml") {
         "image/svg+xml"
     } else {
         return None;
-    };
-    Some(format!("data:{mime};base64,{}", crate::store::base64(bytes)))
+    })
 }
 
 #[cfg(test)]

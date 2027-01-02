@@ -252,6 +252,7 @@ impl Win {
     /// Settings › Appearance › Bookmarks bar, for the tab on screen.
     pub(crate) fn bar_on(&self) -> bool {
         match self.bar_when.as_str() {
+            _ if self.app.is_some() => false,
             "newtab" => self.tabs.get(self.active).is_some_and(|t| internal(&t.url()) == Some("newtab")),
             when => when == "always",
         }

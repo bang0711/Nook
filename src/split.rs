@@ -51,7 +51,9 @@ impl Win {
         let Some((l, _)) = self.pair(i) else { return (left, all) };
         let both = all.saturating_sub(gap);
         let first = (f64::from(both) * self.split_at).round() as u32;
-        if i == l { (left, first) } else { (left + first + gap, both - first) }
+        // Trading places: each goes from the other side to its own, as wide as it is.
+        let way = |from: u32, to: u32| (f64::from(from) + (f64::from(to) - f64::from(from)) * self.swap).round() as u32;
+        if i == l { (way(left + both - first + gap, left), first) } else { (way(left, left + first + gap), both - first) }
     }
 
     /// Where the page you're in starts and how wide it is.
@@ -81,6 +83,9 @@ impl Win {
         self.set_page_bounds(view, rect(x, top, width, tall))?;
         if sliding {
             return view.evaluate_script(&format!("window.__nookLayout?.({x}, {top})"));
+        }
+        if self.swap < 1.0 {
+            return Ok(()); // the rest once it's there
         }
         let peek = match under {
             Some(_) if i == self.active => json!(true),
@@ -173,15 +178,53 @@ impl Win {
                     self.layout()?;
                 }
             }
+            // They trade places. toolbar.js sees that and says how far they are, each frame ("swap-at"), up to 1.
+            "swap" => {
+                let Some((l, r)) = index.and_then(|i| self.pair(i)) else { return Ok(()) };
+                let (left, right) = (self.tabs[l].id, self.tabs[r].id);
+                self.pairs.iter_mut().filter(|p| **p == (left, right)).for_each(|p| *p = (right, left));
+                if self.pair(self.active) == Some((r, l)) {
+                    self.split_at = 1.0 - self.split_at;
+                    self.swap = 1.0 - self.swap; // back from where they are, if they were still on their way
+                    if let (Some(over), Some(under)) = (self.active_view(), self.partner().and_then(|p| self.tabs[p].view.as_ref())) {
+                        stack_under(under, over);
+                    }
+                }
+                self.render(s)?;
+            }
+            "swap-at" => {
+                self.swap = arg.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
+                self.place_pages(self.sidebar_w(), false)?;
+            }
             // The line between them is being dragged: how much of the room is the left one's.
             "split-at" => {
                 self.split_at = arg.parse::<f64>().ok().filter(|v| v.is_finite()).unwrap_or(0.5).clamp(LEAST, 1.0 - LEAST);
                 self.place_pages(self.sidebar_w(), false)?;
             }
             "split-done" => self.render(s)?,
+            "halves" => {
+                self.split_at = 0.5;
+                self.place_pages(self.sidebar_w(), false)?;
+                self.render(s)?;
+            }
+            "divide-menu" => {
+                let mut at = arg.split(',').map(|p| p.parse::<u32>().unwrap_or(0));
+                self.divide_menu(at.next().unwrap_or(0), at.next().unwrap_or(0))?;
+            }
             _ => {}
         }
         Ok(())
+    }
+
+    /// The right-click menu of the line between them.
+    pub(crate) fn divide_menu(&mut self, x: u32, y: u32) -> wry::Result<()> {
+        let i = self.active;
+        let items = json!([Win::swap_item(i), { "icon": "split", "label": "Equal halves", "cmd": "halves" }, { "sep": true }, self.split_item(i)]);
+        self.menu(Overlay::Menu, json!({ "items": items }), x, y, 220)
+    }
+
+    pub(crate) fn swap_item(i: usize) -> Value {
+        json!({ "icon": "swap", "label": "Swap sides", "cmd": format!("swap:{i}") })
     }
 
     /// For the tab menu's part about it.

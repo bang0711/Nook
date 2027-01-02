@@ -99,6 +99,10 @@ body.bar #marks { display: flex; }
 #site.http { color: var(--warn); }
 #url { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
 #url::placeholder { color: var(--muted); }
+/* A site's own window (apps.rs): no tabs, and its title where the address would be, to drag the window by. */
+body.app :is(#sidebar, #grip, #collapse, #tabsearch, #home, #star, #swap, #heavy, #exts, #hide-ip, #all-exts, #all-marks) { display: none; }
+body.app #field { justify-content: center; background: none; box-shadow: none; outline: 0; }
+body.app #url { flex: 0 1 auto; field-sizing: content; text-align: center; text-overflow: ellipsis; font-weight: 600; pointer-events: none; }
 /* The sidebar button, while the sidebar is at full width. */
 #toolbar #collapse.on { background: var(--pick); color: var(--ring); }
 /* A button whose menu is open. The ones in the address field keep their own colour, which says something. */
@@ -284,6 +288,15 @@ body.previewing #preview { left: 0; top: 0; width: 100%; height: 100%; transform
 #preview .t { margin-top: 6px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 #preview:not(.pic) .t { margin-top: 2px; }
 #preview .u { margin: 2px 0 2px; color: var(--muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+/* A tooltip (drawTip): a line of text, and its shortcut as a key. */
+#preview.tip { display: flex; align-items: center; gap: 9px; padding: 5px 10px; border-radius: 10px; /* MENU_RADIUS */ z-index: 11; }
+body:not(.previewing) #preview.tip { width: max-content; }
+body.previewing #preview.tip { transform-origin: top; animation: tip-in .22s cubic-bezier(.16, 1, .3, 1); }
+@keyframes tip-in { from { opacity: 0; transform: translateY(-5px) scale(.9); } }
+#preview.tip p { padding: 0; }
+#preview.tip .t { margin: 0; font-size: 12.5px; font-weight: 500; line-height: 1.4; white-space: pre-line; -webkit-line-clamp: 5; }
+#preview.tip .u { flex: none; margin: 0; padding: 1px 6px; border-radius: 5px; background: rgb(var(--accent) / .3); color: var(--text); font-size: 11px; font-weight: 600; }
+#preview.tip .u:empty { display: none; }
 
 /* The workspace on show (spaces.rs), under the tabs. */
 #space { flex: none; height: 34px; margin: 6px var(--gap) 0; padding: 0 10px 0 13px; gap: 11px; font-weight: 600; }
@@ -430,7 +443,7 @@ body.menu :is(#menu, #sub).frost, body.previewing #preview.frost { --muted: var(
   background-position: 0 0, 0 0, var(--sx) var(--sy), calc(-1px * var(--ox, 0)) calc(-1px * var(--oy, 0));
   background-attachment: scroll, scroll, scroll, fixed; transition: --veil .2s ease-out; }
 body.pending :is(#menu, #sub, #preview) { transition: none !important; }
-/* The peek sidebar's card floats over the tabs, in this same webview: CSS can blur those itself. */
+/* The peek sidebar's card (or a tooltip in a menu) floats over the tabs, in this same webview: CSS can blur those itself. */
 body.flyout:not(.previewing) #preview { --muted: var(--muted-glass); background: rgb(var(--tint) / .62);
   -webkit-backdrop-filter: blur(14px) saturate(1.6); backdrop-filter: blur(14px) saturate(1.6); }
 body.menu #menu { height: 100%; animation: menu-in .18s cubic-bezier(.16, 1, .3, 1); }

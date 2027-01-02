@@ -3,9 +3,9 @@
 // (__nookBookmarks), as it does when a bookmark changes anywhere else.
 const BOOKMARKS = /*BOOKMARKS*/[];
 const ICONS = /*ICONS*/{};
-const FOLDER = '<svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>';
-const OPEN = '<svg viewBox="0 0 24 24"><path d="M3 17.5v-11A1.5 1.5 0 0 1 4.5 5H9l2 2h7.5A1.5 1.5 0 0 1 20 8.5V10M3.4 18.6 6 11.2a1.5 1.5 0 0 1 1.4-1h13.2a1 1 0 0 1 1 1.3l-2 6.5a1.5 1.5 0 0 1-1.4 1H4.5a1.5 1.5 0 0 1-1.1-.4z"/></svg>';
-const ARROW = '<svg viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></svg>';
+const FOLDER = '<svg icon="24/folder"></svg>';
+const OPEN = '<svg icon="24/folder-open"></svg>';
+const ARROW = '<svg icon="16/chevron-right"></svg>';
 $('import').href = location.href.replace(/bookmarks\/?.*$/, 'welcome/#import');
 $('more').append(svg(DOTS));
 $('export').onclick = (e) => {

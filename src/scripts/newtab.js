@@ -20,7 +20,7 @@ function tile(site) {
     el('span', { className: 'chip' }, icon), el('span', { className: 'name', textContent: name }));
   const more = el('button', { className: 'more', type: 'button', title: 'More', ariaLabel: 'More for ' + name });
   more.setAttribute('aria-haspopup', 'menu');
-  more.innerHTML = '<svg viewBox="0 0 16 16"><path d="M8 3.5v.01M8 8v.01M8 12.5v.01"/></svg>';
+  more.innerHTML = '<svg icon="16/dots-thin"></svg>';
   const item = el('div', { className: 'site' }, link, more);
   item.site = site;
   more.onclick = () => openMenu(more, site);
@@ -33,7 +33,7 @@ const sites = $('sites');
 const items = () => [...sites.querySelectorAll('.site')];
 const itemOf = (site) => items().find((i) => i.site === site);
 const add = el('button', { id: 'add', type: 'button', className: 'tile' }, el('span', { className: 'chip' }), el('span', { className: 'name', textContent: 'Add site' }));
-add.firstChild.innerHTML = '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg>';
+add.firstChild.innerHTML = '<svg icon="16/plus"></svg>';
 add.onclick = () => openEdit(null);
 const showEmpty = () => { $('empty').hidden = tiles.length > 0 || !STATE.most; };
 
