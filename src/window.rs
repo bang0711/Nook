@@ -529,9 +529,7 @@ pub(crate) struct Win {
     pub(crate) typing: (u32, u32, String),
     /// The search engine's suggestions (suggest.rs), and the text they're for.
     pub(crate) hints: (String, Vec<String>),
-    /// The other open tabs, for the suggestions (actions.rs).
-    pub(crate) others: Vec<Value>,
-    /// The same from the older history.
+    /// Pages from the older history, and the text they're for.
     pub(crate) older: (String, Vec<Value>),
     /// The toolbar had the keyboard last, not a page (take_keys).
     #[cfg(target_os = "windows")]
@@ -654,7 +652,7 @@ impl Win {
         host.place_buttons(on_top);
         let bar = Win::bar(&host, s, private, torn.is_none())?;
         let space = s.settings.space(0);
-        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, app: None, awaiting_app: None, swap: 1.0, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, ip_card: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), others: Vec::new(), older: Default::default(), #[cfg(target_os = "windows")] bar_keys: torn.is_none(), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, side: s.settings.sidebar_width, painted: RefCell::default(), on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false),
+        Ok(Win { space, pairs: Vec::new(), split_at: 0.5, app: None, awaiting_app: None, swap: 1.0, host, bar, rebuilt: None, old_bar: None, overlay: Late(None), overlay_mode: Overlay::Hidden, overlay_at: None, overlay_seq: 0, bubble: false, ip_card: false, logins: false, shields_right: 0, site_x: 0, typing: (0, 0, String::new()), hints: (String::new(), Vec::new()), older: Default::default(), #[cfg(target_os = "windows")] bar_keys: torn.is_none(), over_peek: None, awaiting_source: None, tabs: Vec::new(), active: 0, groups: Vec::new(), pins_collapsed: false, collapsed: s.settings.sidebar_collapsed, side: s.settings.sidebar_width, painted: RefCell::default(), on_top, full: false, f11: false, bar_when: s.settings.bookmarks_bar.clone(), bar_empty: bookmarks::bar_empty(&s.bookmarks), menu_at: (0, 0, 0, 0), over_panel: false, popup: None, shown: 0, leaving: None, held: false, page_menu: None, private, quitting: false, prompts: Vec::new(), dialogs: Default::default(), dialog: None, corners: Vec::new(), sent: RefCell::default(), drawing: Cell::new(false),
             #[cfg(target_os = "windows")]
             shot: None,
             #[cfg(target_os = "windows")]

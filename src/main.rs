@@ -65,7 +65,6 @@ mod update;
 mod window;
 
 // Every module starts with `use crate::*;`, so these make their items visible to each other.
-use actions::*;
 use app::*;
 use downloads::*;
 use menus::*;

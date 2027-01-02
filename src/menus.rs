@@ -775,10 +775,6 @@ impl Win {
         let inline = store::complete(text, known.iter().map(String::as_str)).filter(|_| named.is_none());
         let (id, engine, search) = *s.settings.engine(self.private);
         let mut items = Vec::new();
-        let tab_icon = |t: &Value| t["icon"].as_str().filter(|i| valid_icon(i)).map(String::from);
-        // Open in a tab already: Enter goes there, and the address is second.
-        let open = inline.as_ref().and_then(|(_, url)| open_already(&self.others, text, url));
-        items.extend(open.map(|t| tab_row(t, tab_icon(t))));
         items.extend(named);
         if let Some((shown, url)) = &inline {
             items.push(json!({ "label": shown, "icon": "globe", "img": icon(url), "cmd": format!("go:{url}"), "value": shown }));
@@ -797,18 +793,8 @@ impl Win {
             json!({ "label": text, "icon": "globe", "cmd": format!("go:{text}"), "value": text })
         });
         items.extend(actions);
-        // Other open tabs with these words. A page that's open isn't suggested again below.
-        let mut open: Vec<&Value> = open.into_iter().collect();
-        for t in &store::suggest(&self.others, text, 3) {
-            if open.len() < 2 && !open.iter().any(|o| o["url"] == t["url"]) {
-                open.extend(self.others.iter().find(|o| o["id"] == t["id"]));
-                items.push(tab_row(t, tab_icon(t)));
-            }
-        }
-        let is_open = |url: &Value| open.iter().any(|t| t["url"] == *url);
         // Bookmarks, with their icon, like Brave; then history not already shown, each with its site's icon.
-        let mut marks = store::suggest(&s.bookmarks, text, 3);
-        marks.retain(|b| !is_open(&b["url"]));
+        let marks = store::suggest(&s.bookmarks, text, 3);
         for b in &marks {
             let url = b["url"].as_str().unwrap_or_default();
             let title = b["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
@@ -827,7 +813,7 @@ impl Win {
             let older: Vec<_> = store::suggest(&self.older.1, text, 10).into_iter().filter(|o| !pages.iter().any(|p| p["url"] == o["url"])).collect();
             pages.extend(older);
         }
-        for e in pages.iter().filter(|e| !is_open(&e["url"]) && !marks.iter().any(|b| b["url"] == e["url"])).take(5 - marks.len().min(5)) {
+        for e in pages.iter().filter(|e| !marks.iter().any(|b| b["url"] == e["url"])).take(5 - marks.len().min(5)) {
             let url = e["url"].as_str().unwrap_or_default();
             let title = e["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
             // Shown without "https://", like Brave.

@@ -209,9 +209,7 @@ impl App {
             return Ok(());
         }
         match cmd {
-            // The address bar's list (menus.rs's suggest, actions.rs).
-            "suggest" => self.list_others(w),
-            "goto-tab" => return arg.parse().map_or(Ok(()), |id| self.go_to_tab(w, id)),
+            // Picked in the address bar's list (actions.rs).
             "act" => return self.act(w, arg, target),
             // Enter on what you typed yourself.
             "typed" => {

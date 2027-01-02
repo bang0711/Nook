@@ -1,4 +1,4 @@
-//! What Nook itself can do, typed in the address bar: "dark", "split", "clear history". And the tabs that are open already.
+//! What Nook itself can do, typed in the address bar: "dark", "split", "clear history".
 
 use crate::*;
 
@@ -84,33 +84,7 @@ impl Win {
     }
 }
 
-/// An open tab in the suggestions, from App's list for them (Win::others).
-pub(crate) fn tab_row(t: &Value, icon: Option<String>) -> Value {
-    let url = t["url"].as_str().unwrap_or_default();
-    let title = t["title"].as_str().filter(|t| !t.is_empty()).unwrap_or(url);
-    json!({ "label": title, "sub": url.strip_prefix("https://").unwrap_or(url), "hl": true, "icon": "globe", "img": icon, "kbd": "Switch to tab", "cmd": format!("goto-tab:{}", t["id"]), "value": url })
-}
-
-/// The open tab the address being filled in ("youtube.com", which goes to `url`) stands for: that very page, or the one
-/// on its site you used last. `tabs`: last used first.
-pub(crate) fn open_already<'a>(tabs: &'a [Value], typed: &str, url: &str) -> Option<&'a Value> {
-    let bare = |u: &str| store::host(u).map(|h| h.trim_start_matches("www.").to_ascii_lowercase());
-    let same = |t: &&Value| t["url"].as_str().is_some_and(|u| u.trim_end_matches('/') == url.trim_end_matches('/'));
-    let site = |t: &&Value| !typed.contains('/') && t["url"].as_str().and_then(bare).is_some_and(|h| Some(h) == bare(url));
-    tabs.iter().find(same).or_else(|| tabs.iter().find(site))
-}
-
 impl App {
-    /// The other tabs, for window `w`'s suggestions: in every window of its kind, last used first.
-    pub(crate) fn list_others(&mut self, w: usize) {
-        let private = self.wins[w].private;
-        let here = self.wins[w].tabs.get(self.wins[w].active).map(|t| t.id);
-        let mut tabs: Vec<_> = self.wins.iter().filter(|x| x.private == private && !x.quitting).flat_map(|x| &x.tabs).filter(|t| Some(t.id) != here).collect();
-        tabs.sort_by_key(|t| std::cmp::Reverse(t.last_used));
-        let list = tabs.into_iter().map(|t| (t, t.url())).filter(|(_, url)| is_web(url));
-        self.wins[w].others = list.map(|(t, url)| json!({ "id": t.id, "title": t.title, "url": url, "icon": t.icon })).collect();
-    }
-
     /// Something other than a page was picked in window `w`'s address bar: it shows the page's address again.
     pub(crate) fn leave_field(&mut self, w: usize) -> wry::Result<()> {
         self.wins[w].hide_overlay()?;
@@ -125,21 +99,6 @@ impl App {
             Some(set) => self.internal_message(w, 0, "set", set), // as nook://settings sends it (the tab isn't used)
             None => self.handle(Msg::Ui(self.wins[w].id(), inner.to_string()), target),
         }
-    }
-
-    /// Goes to tab `id`, in whichever window it is. An empty tab you typed in closes: you didn't need it.
-    pub(crate) fn go_to_tab(&mut self, w: usize, id: u32) -> wry::Result<()> {
-        self.leave_field(w)?;
-        let Some((to, i)) = self.find_tab(id) else { return Ok(()) };
-        let empty = self.wins[w].tabs.get(self.wins[w].active).filter(|t| t.id != id && internal(&t.url()) == Some("newtab")).map(|t| t.id);
-        if to != w {
-            self.front(to);
-        }
-        self.wins[to].select(&mut self.s, i)?;
-        if let Some(at) = empty.and_then(|id| self.wins[w].tabs.iter().position(|t| t.id == id)).filter(|_| self.wins[w].tabs.len() > 1) {
-            self.wins[w].close(&mut self.s, at)?;
-        }
-        self.wins[to].to_page()
     }
 }
 
@@ -160,15 +119,5 @@ mod tests {
         assert_eq!(run("cle"), (None, vec!["clear".to_string()]));
         assert_eq!(run("dark matter"), (None, vec![]));
         assert_eq!(run("da"), (None, vec![]));
-    }
-
-    #[test]
-    fn a_page_thats_open_already() {
-        let tabs = [json!({ "id": 1, "url": "https://www.youtube.com/watch?v=1" }), json!({ "id": 2, "url": "https://www.youtube.com/" }), json!({ "id": 3, "url": "https://a.com/x" })];
-        let id = |typed, url| open_already(&tabs, typed, url).map(|t| t["id"].clone());
-        assert_eq!(id("you", "https://www.youtube.com/"), Some(json!(2)), "the page itself first");
-        assert_eq!(id("a.c", "https://a.com/"), Some(json!(3)));
-        assert_eq!(id("a.com/", "https://a.com/y"), None, "another page of it");
-        assert_eq!(id("b", "https://b.com/"), None);
     }
 }

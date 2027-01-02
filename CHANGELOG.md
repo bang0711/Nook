@@ -2,6 +2,11 @@
 
 Each version's section becomes its GitHub Release description (see the release job in .github/workflows/build.yml), so write it for people using Nook. A tag with no section here doesn't release.
 
+## 2.7.1
+
+### Changed
+- The address bar no longer sends you to a tab that’s open already. Type `youtube.com` in a new tab and it opens there, also when YouTube is open in another one. To find an open tab, use the tab search button.
+
 ## 2.7.0
 
 ### New
